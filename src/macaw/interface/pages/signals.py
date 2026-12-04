@@ -385,8 +385,12 @@ def offsets_card(own, rid: str, files):
         else:
             state = ui.pill("kept by " + result.accepted.split(" ")[0] if result.accepted else "automatic", "ok" if result.accepted else "info")
         value = round(file_clock(result)[0], 3) if result is not None and result.method != UNALIGNED else None
-        keep = (ui.button("Keep", {"type": ACT, "action": "keep", "files": keys}, small=True)
-                if result is not None and result.method not in (MANUAL, UNALIGNED, FOLLOWS) and not result.accepted else "")
+        member = offsets.get(result.reference) if result is not None and result.method == FOLLOWS else None
+        # a series that follows is kept for its members' disagreement, once the member it follows waits no more
+        keepable = result is not None and result.method not in (MANUAL, UNALIGNED) and not result.accepted and (
+            result.method != FOLLOWS or (waiting and member is not None and not needs_person(member, own.signals))
+        )
+        keep = ui.button("Keep", {"type": ACT, "action": "keep", "files": keys}, small=True) if keepable else ""
         rows.append([
             people, ", ".join(_file_label(item) for item in items),
             dcc.Input(id={"type": OFFSET, "files": keys}, type="number", step="any", value=value, debounce=True, placeholder="seconds", style={"width": "11rem"},

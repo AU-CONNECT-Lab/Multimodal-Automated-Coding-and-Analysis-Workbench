@@ -70,15 +70,21 @@ def signal_offsets(config, recording_id: str) -> dict[str, AlignResult]:
     """Each file's offset as it stands: one a person set, else the one found, kept by a person while it has not changed;
     a file that follows a member's takes that member's offset as it stands."""
     found = {result.target: result for result in computed_offsets(config, recording_id)}
-    for decision in decided_offsets(config, recording_id):
+    decided = decided_offsets(config, recording_id)
+    for decision in decided:
         current = found.get(decision.target)
         if decision.method == MANUAL:
             found[decision.target] = decision
-        elif decision.accepted and current is not None and same_result(current, decision):
+        elif decision.accepted and current is not None and current.method != FOLLOWS and same_result(current, decision):
             current.accepted = decision.accepted
     for key, result in list(found.items()):
         if result.method == FOLLOWS:
             found[key] = _following(result, found, config.signals)
+    # a file that follows is kept as it stands on its members' offsets
+    for decision in decided:
+        current = found.get(decision.target)
+        if decision.accepted and current is not None and current.method == FOLLOWS and same_result(current, decision):
+            current.accepted = decision.accepted
     return found
 
 
@@ -111,7 +117,16 @@ def _following(result: AlignResult, found: dict[str, AlignResult], cfg) -> Align
 
 
 def same_result(a: AlignResult, b: AlignResult) -> bool:
-    return a.method == b.method and (a.method == UNALIGNED or abs(a.offset_s - b.offset_s) <= AGREEMENT_S)
+    """Whether a result a person kept still stands: found the same way, with the same doubts, placed along a line in both or
+    in neither, and putting the file within AGREEMENT_S of the same place at the start and the end of what it covers."""
+    if a.method != b.method:
+        return False
+    if a.method == UNALIGNED:
+        return True
+    if (a.doubt or None) != (b.doubt or None) or drift_corrected(a) != drift_corrected(b):
+        return False
+    span = max(a.overlap_s or 0.0, b.overlap_s or 0.0)
+    return abs(a.offset_s - b.offset_s) <= AGREEMENT_S and abs(signal_clock(a)[1] - signal_clock(b)[1]) * span <= AGREEMENT_S
 
 
 def drift_corrected(result: AlignResult) -> bool:

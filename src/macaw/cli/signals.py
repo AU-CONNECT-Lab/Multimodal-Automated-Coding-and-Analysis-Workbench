@@ -67,8 +67,9 @@ def accept(
             result = current.get(item.key)
             if result is None or needs_person(result, resolved.signals) is None:
                 continue
-            if result.method == FOLLOWS:
-                typer.echo(f"{recording_id}: {result.target} follows {result.reference}; it settles when that one does")
+            member = current.get(result.reference)
+            if result.method == FOLLOWS and member is not None and needs_person(member, resolved.signals):
+                typer.echo(f"{recording_id}: {result.target} follows {result.reference}, which waits; it is looked at again once that one is kept")
                 continue
             (cannot if result.method == UNALIGNED else kept).append(result)
         for result in cannot:

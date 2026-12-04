@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -408,6 +409,14 @@ def test_the_coherence_nirspipe_saved_follows_the_clock_of_a_member_it_was_compu
     assert needs_person(signal_offsets(config, "003")["all_wtc"], config.signals) is None
     runner.invoke(app, ["set-signal-offset", "-c", str(project), "-r", "003", "--person", "parent", "--offset", "-160", "--by", "tester"])
     assert "parent_raw's offset puts it -7." in needs_person(signal_offsets(config, "003")["all_wtc"], config.signals)
+    # the disagreement can be kept as it stands, until a member's offset changes it
+    said = runner.invoke(app, ["accept-signal-offset", "-c", str(project), "-r", "003", "--file", "all_wtc", "--by", "tester"])
+    assert said.exit_code == 0 and "kept all_wtc" in said.output, said.output
+    assert needs_person(signal_offsets(config, "003")["all_wtc"], config.signals) is None
+    runner.invoke(app, ["set-signal-offset", "-c", str(project), "-r", "003", "--person", "parent", "--offset", "-165", "--by", "tester"])
+    assert "parent_raw's offset puts it -12." in needs_person(signal_offsets(config, "003")["all_wtc"], config.signals)
+    card = str(page.offsets_card(config, "003", signal_files(config, "003")))
+    assert re.findall(r"'action': 'keep', 'files': '([^']*)'", card) == ["all_wtc"]
     assert SignalReviewGate(config).pending(recording) and signals_placed(config)["follows"] == 1
     assert "series of the wavelet coherence between participants" in _signals(signals_placed(config))
 
@@ -483,3 +492,18 @@ def test_a_coherence_series_counts_as_looked_at_where_the_file_it_follows_was():
     ]
     row = signal_decision(signals)
     assert row["by"] == "person" and "1 on the clock of one of these, 0 not looked at" in row["decided"]
+
+
+def test_a_kept_offset_is_looked_at_again_once_it_is_placed_along_a_line_or_doubted():
+    from macaw.media.align import AlignResult
+    from macaw.signals.align import MARKERS, same_result
+
+    kept = AlignResult(reference="recording", target="parent_raw", offset_s=-150.0, confidence=None, method=MARKERS, overlap_s=600.0)
+    assert same_result(AlignResult(**{**kept.__dict__, "offset_s": -150.2}), kept)
+    # four events spread out show a clock 1000 ppm fast: the mean offset barely moves, the end of the recording by 0.6 s
+    lined = AlignResult(**{**kept.__dict__, "offset_s": -150.1, "drift_ppm": 1000.0, "drift_r2": 0.99, "drift_intercept_s": -150.4})
+    assert not same_result(lined, kept)
+    assert same_result(AlignResult(**{**lined.__dict__, "drift_intercept_s": -150.35}), lined)
+    assert not same_result(AlignResult(**{**lined.__dict__, "drift_ppm": 2000.0}), lined)
+    doubted = AlignResult(**{**kept.__dict__, "doubt": "mark go finds no event of its name near it"})
+    assert not same_result(doubted, kept)
