@@ -467,3 +467,42 @@ def test_the_preparation_says_how_sound_was_kept_and_aligns_only_several_devices
 def test_the_methods_say_which_faces_the_blinks_were_not_read_from():
     said = boilerplate._movement(config(), None, [])
     assert "tilted more than 15°" in said and "narrower than 70% of the person's usual width" in said
+
+
+def test_the_methods_say_how_much_was_cut_out_and_that_it_counts_as_missing():
+    specs = manifest(spec("prep.media", "n_media"))
+    cut = {"recordings": 4, "cut_s": [12.04, 30.0], "names": {"cut", "sibling"}}
+    text, _ = render(describe(specs, config(), cut=cut), load_references())
+    assert "In two of the four recordings, stretches marked cut and sibling were cut out of the analysis by hand (42 s in all, 12.0 to 30.0 s per recording)" in text
+    assert "treated as missing rather than as silence" in text and "looked for again by name" not in text and "rating" not in text
+    assert "told how many minutes were kept" in boilerplate._cut(cut, config(), rated=True)
+    one = {"recordings": 1, "cut_s": [5.0], "names": set()}
+    text, _ = render(describe(manifest(spec("prep.media", "n_media")), config(objects={"names": ["ball"]}), cut=one), load_references())
+    assert "In the recording, stretches were cut out of the analysis by hand (5 s)" in text and "looked for again by name" in text
+    text, _ = render(describe(specs, config(), cut={"recordings": 4, "cut_s": [], "names": set()}), load_references())
+    assert "cut out of the analysis" not in text
+
+
+def test_the_recordings_cut_are_counted_from_their_preparation(tmp_path, monkeypatch):
+    from macaw.config.loader import resolve_config, scaffold_project_config
+    from macaw.extractors import prep as prep_module
+    from macaw.extractors.prep import PrepInfo
+    from macaw.interface import project_file
+    from setup_helpers import put
+
+    for rid in ("003", "004", "005"):
+        put(tmp_path / "raw", rid, "room_mic", "a.wav")
+    path = tmp_path / "project.yaml"
+    scaffold_project_config(path, name="demo", raw_dir=tmp_path / "raw", output_dir=tmp_path / "out", roles=("parent", "child"))
+    project_file.save_for_recording(path, "003", {"segment.cut_marks": ["cut"]})
+    (tmp_path / "marks.csv").write_text("recording,mark,start_s,end_s\n003,cut,2,4\n003,cut,9,9\n003,laughed,5,6\n", encoding="utf-8")
+    cuts = {"003": [[2.0, 4.0]], "004": []}
+
+    def load(config, rid):
+        if rid not in cuts:
+            raise prep_module.UnreadableMediaError(f"{rid} is not prepared")
+        return PrepInfo(recording_id=rid, t_origin_s=0.0, duration_s=60.0, sample_rate=16000, cuts=cuts[rid], root=tmp_path)
+
+    monkeypatch.setattr(prep_module, "load_prep", load)
+    found = boilerplate.recordings_cut(path, resolve_config(path))
+    assert found == {"recordings": 2, "cut_s": [2.0], "names": {"cut"}}

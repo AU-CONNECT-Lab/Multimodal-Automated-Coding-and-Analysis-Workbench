@@ -71,6 +71,30 @@ def recordings_short(config_path: Path, config) -> tuple[int, int]:
     return short, kept
 
 
+def recordings_cut(config_path: Path, config) -> dict:
+    """Over the prepared recordings: how many there are, the seconds cut out of each that had stretches cut out, and the
+    names of the marks that cut them."""
+    from macaw.config.loader import resolve_config
+    from macaw.exceptions import MacawError
+    from macaw.execution.runner import resolve_recordings
+    from macaw.extractors.prep import load_prep
+    from macaw.project.marks import marks_of
+
+    found = {"recordings": 0, "cut_s": [], "names": set()}
+    for rid in resolve_recordings(config, None):
+        own = resolve_config(config_path, recording_id=rid)
+        try:
+            prep = load_prep(own, rid)
+            marks = marks_of(own, rid)
+        except MacawError:
+            continue
+        found["recordings"] += 1
+        if prep.cuts:
+            found["cut_s"].append(float(sum(end - start for start, end in prep.cuts)))
+            found["names"] |= {mark.name for mark in marks if mark.name in own.segment.cut_marks and not mark.point}
+    return found
+
+
 def transcripts_corrected(config) -> tuple[int, int]:
     """(recordings whose last text.asr run read a corrected transcript, recordings text.asr ran on)."""
     from macaw.execution.runner import resolve_recordings
@@ -113,11 +137,12 @@ def load_references() -> dict[str, dict]:
 def write_methods(
     manifest: FeatureManifest, config, out_dir: Path, *, scaled: tuple[int, int] | None = None, looked: dict | None = None,
     corrected: tuple[int, int] | None = None, drifted: tuple[int, int, int] | None = None, own: str = "",
-    short: tuple[int, int] | None = None,
+    short: tuple[int, int] | None = None, cut: dict | None = None,
 ) -> tuple[Path, Path]:
     references = load_references()
     text, used = render(
-        describe(manifest, config, scaled=scaled, looked=looked, corrected=corrected, drifted=drifted, own=own, short=short), references
+        describe(manifest, config, scaled=scaled, looked=looked, corrected=corrected, drifted=drifted, own=own, short=short, cut=cut),
+        references,
     )
     out_dir.mkdir(parents=True, exist_ok=True)
     methods = out_dir / METHODS_NAME
@@ -130,10 +155,10 @@ def write_methods(
 def describe(
     manifest: FeatureManifest, config, *, scaled: tuple[int, int] | None = None, looked: dict | None = None,
     corrected: tuple[int, int] | None = None, drifted: tuple[int, int, int] | None = None, own: str = "",
-    short: tuple[int, int] | None = None,
+    short: tuple[int, int] | None = None, cut: dict | None = None,
 ) -> dict[str, list[str]]:
-    """scaled, corrected, drifted and short are what recordings_scaled, transcripts_corrected, drift_corrected_files and
-    recordings_short give;
+    """scaled, corrected, drifted, short and cut are what recordings_scaled, transcripts_corrected, drift_corrected_files,
+    recordings_short and recordings_cut give;
     looked is qc.look.project_summary's; own is what settings_by_recording says."""
     by_extractor: dict[str, list[FeatureSpec]] = {}
     for spec in manifest.specs.values():
@@ -160,6 +185,8 @@ def describe(
             text += " " + _drifted(*drifted)
         if name == "prep.media" and short and short[0]:
             text += " " + _short(*short)
+        if name == "prep.media" and cut and cut["cut_s"]:
+            text += " " + _cut(cut, config, rated=any(other.startswith("coding.rate.") for other in names))
         sections.setdefault("Ratings" if rating else SECTIONS.get(name.split(".")[0], "Other features"), []).append(text)
     in_pixels = any(pixel_power(spec.unit) for spec in manifest.specs.values())
     if scaled and scaled[0] and in_pixels:
@@ -324,6 +351,27 @@ def _corrected(corrected: int, transcribed: int) -> str:
 def _short(short: int, kept: int) -> str:
     were = "was" if short == 1 else "were"
     return f"{_count(short).capitalize()} of the {_count(kept)} recordings {were} shorter than the part to be kept and {were} analysed whole."
+
+
+def _cut(found: dict, config, rated: bool) -> str:
+    seconds, of = found["cut_s"], found["recordings"]
+    where = ("In the recording" if of == 1 else "In each recording") if len(seconds) == of else f"In {_count(len(seconds))} of the {_count(of)} recordings"
+    amount = _seconds(round(sum(seconds), 1))
+    if len(seconds) > 1:
+        amount += f" in all, {min(seconds):.1f} to {max(seconds):.1f} s per recording"
+    marked = f" marked {_listed(sorted(found['names']))}" if found["names"] else ""
+    text = (
+        f"{where}, stretches{marked} were cut out of the analysis by hand ({amount}): their sound was replaced by silence and "
+        "their picture by black frames, the recording's clock unchanged, and the time cut out was treated as missing rather "
+        "than as silence. Rates and shares were computed over the time kept, utterances within a cut were left out, and each "
+        "part kept was treated as a recording of its own, so that no turn, pause, floor transfer or other sequence was formed "
+        "across a cut."
+    )
+    if config.objects.names:
+        text += " Each object followed was looked for again by name in each part kept."
+    if rated:
+        text += " Models rating whole recordings were given only the utterances and frames of the parts kept and told how many minutes were kept."
+    return text
 
 
 def _drifted(files: int, recordings: int, aligned: int) -> str:
