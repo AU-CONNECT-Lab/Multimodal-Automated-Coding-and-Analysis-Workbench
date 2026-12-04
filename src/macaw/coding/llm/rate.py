@@ -267,7 +267,7 @@ class RatingExtractor(Extractor):
         except RecordingNotFoundError:
             # the run itself says so
             return made
-        return made + self._frame_inputs(other, self._lender_cut(lender, recording_id))
+        return made + self._frame_inputs(other, self._lender_cut(lender, recording_id)["crop"])
 
     def timed_by_voices(self, recording_id: str) -> bool:
         """Whether the pause or overlap before each line comes from the voices: shown, on a shared microphone, for the
@@ -313,18 +313,18 @@ class RatingExtractor(Extractor):
                 camera = None   # the run itself says so
             key["frames_from"] = {
                 "recording": lender, "segments": {name: spans.get(name) for name in own.segments},
-                "crop": canonical(self._lender_cut(lender, recording.recording_id)), "camera": camera,
+                "cut": canonical(self._lender_cut(lender, recording.recording_id)), "camera": camera,
             }
         return canonical(key)
 
-    def _lender_cut(self, lender: str, recording_id: str):
-        """How the other recording's frames are cut: as its own settings cut this rating's frames, with a box of its own or the
-        project's way; a box only this recording's settings give belongs to this recording's camera."""
+    def _lender_cut(self, lender: str, recording_id: str) -> dict:
+        """How the other recording's frames are cut, crop and margin: as its own settings cut this rating's frames, with a
+        box of its own or the project's way; a box only this recording's settings give belongs to this recording's camera."""
         theirs = self.settings(self.lender_settings(lender))[0].frames
         if theirs is not None:
-            return theirs.crop
-        ours = self.settings(self.config)[0].frames.crop
-        return PEOPLE if isinstance(ours, tuple) else ours
+            return {"crop": theirs.crop, "margin": theirs.margin}
+        ours = self.settings(self.config)[0].frames
+        return {"crop": PEOPLE if isinstance(ours.crop, tuple) else ours.crop, "margin": ours.margin}
 
     def backend_info(self) -> tuple[str | None, str | None]:
         backend = resolve_llm_backend(self.settings(self.config)[1])
@@ -553,7 +553,7 @@ class RatingExtractor(Extractor):
                 raise ConfigError(f"{said}, which has no segment {segment} to take them from")
             if where[segment][1] - where[segment][0] <= 0:
                 raise ConfigError(f"{said}, whose {segment or 'analysed part'} has no length")
-        return other, where, settings.model_copy(update={"crop": self._lender_cut(lender, rid)})
+        return other, where, settings.model_copy(update=self._lender_cut(lender, rid))
 
     def _parts(self, recording: Recording, note, skipped: list, every: list[str]) -> list[tuple[str, float, float]]:
         """(segment, start, end) to rate: the analysed window, or each named segment inside it."""

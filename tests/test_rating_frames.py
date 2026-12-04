@@ -455,15 +455,28 @@ class TestRun:
             settings = resolve_config(tmp_path / "project.yaml", recording_id="r1")
             return module._VERSIONS["seen"](settings)._lender_cut("r2", "r1")
 
-        assert cut() == "whole"
+        assert cut() == {"crop": "whole", "margin": 0.1}
         (own / "r2.yaml").write_text("coding: {ratings: {seen: {frames: {crop: people}}}}\n", encoding="utf-8")
-        assert cut() == PEOPLE
+        assert cut()["crop"] == PEOPLE
         # a box r1's own settings give belongs to r1's camera, so r2 is cut the project's way
         (own / "r2.yaml").unlink()
         (own / "r1.yaml").write_text("coding: {ratings: {seen: {frames: {crop: [0, 0, 100, 100]}}}}\n", encoding="utf-8")
-        assert cut() == "whole"
+        assert cut()["crop"] == "whole"
         (own / "r2.yaml").write_text("coding: {ratings: {seen: {frames: {crop: [10, 20, 110, 220]}}}}\n", encoding="utf-8")
-        assert cut() == (10.0, 20.0, 110.0, 220.0)
+        assert cut()["crop"] == (10.0, 20.0, 110.0, 220.0)
+
+    def test_the_paired_recording_s_frames_keep_its_own_margin(self, tmp_path, server):
+        config = self.framed(tmp_path, server, {"every_s": 5.0, "crop": "people", "from": "borrowed.csv"})
+        own = Path(config.project.recording_config_dir)
+        own.mkdir(parents=True, exist_ok=True)
+        # r1's own settings widen its margin; r2 has none of its own, so the project's stands for it
+        (own / "r1.yaml").write_text("coding: {ratings: {seen: {frames: {margin: 0.3}}}}\n", encoding="utf-8")
+        settings = resolve_config(tmp_path / "project.yaml", recording_id="r1")
+        step = module._VERSIONS["seen"](settings)
+        assert step.settings(settings)[0].frames.margin == 0.3
+        assert step._lender_cut("r2", "r1")["margin"] == 0.1
+        (own / "r2.yaml").write_text("coding: {ratings: {seen: {frames: {margin: 0.2}}}}\n", encoding="utf-8")
+        assert module._VERSIONS["seen"](settings)._lender_cut("r2", "r1")["margin"] == 0.2
 
     @pytest.mark.parametrize("row", [{"recording": ["r1x"], "from_recording": ["r2"]}, {"recording": ["r1"], "from_recording": ["r2x"]}])
     def test_a_recording_the_project_does_not_have_is_named_before_the_run(self, tmp_path, server, row):
