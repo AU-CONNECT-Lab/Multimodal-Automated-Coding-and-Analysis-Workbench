@@ -39,6 +39,8 @@ SHARED_MODE = "shared"
 DIARIZATION_NAME = "diarization.parquet"
 VOICES_NAME = "voices.json"
 FURTHER_NAME = "further_voice.json"
+# voices the diarizer heard beyond those kept
+DROPPED_NAME = "dropped_voices.json"
 NO_ONE = "none"
 # the one further speaker every voice named none becomes once text.extra_voices lets the room hold others
 OTHER = "other"
@@ -208,11 +210,12 @@ def diarizer_note(config) -> str:
 
 def turns_from_activity(probs: np.ndarray, step_s: float, keep: int | None = None) -> pd.DataFrame:
     """Turns from per-frame voice probabilities: each slot's speech, and the exclusive copy giving every frame to the
-    likeliest voice speaking in it. Only the keep slots that speak longest are kept."""
+    likeliest voice speaking in it. Only the keep slots that speak longest are kept; attrs["dropped"] tells of the others."""
     active = probs > _ACTIVE
     talk = active.sum(axis=0)
     ranked = [int(slot) for slot in np.argsort(-talk, kind="stable") if talk[slot] > 0]
     slots = sorted(ranked[:keep] if keep is not None else ranked)
+    dropped = dropped_slots(active, step_s, slots, [slot for slot in ranked if slot not in slots])
     rows = []
     for slot in slots:
         rows += [(a * step_s, b * step_s, f"SPEAKER_{slot:02d}", False) for a, b in _runs(active[:, slot])]
@@ -221,8 +224,24 @@ def turns_from_activity(probs: np.ndarray, step_s: float, keep: int | None = Non
         owner = np.where(active[:, slots].any(axis=1), np.argmax(chosen, axis=1), -1)
         for index, slot in enumerate(slots):
             rows += [(a * step_s, b * step_s, f"SPEAKER_{slot:02d}", True) for a, b in _runs(owner == index)]
-    turns = pd.DataFrame(rows, columns=["t_start", "t_end", "label", "exclusive"])
-    return turns.sort_values(["exclusive", "t_start", "label"], ignore_index=True)
+    turns = pd.DataFrame(rows, columns=["t_start", "t_end", "label", "exclusive"]).sort_values(["exclusive", "t_start", "label"], ignore_index=True)
+    turns.attrs["dropped"] = dropped
+    return turns
+
+
+def dropped_slots(active: np.ndarray, step_s: float, kept: list[int], dropped: list[int]) -> dict[str, dict[str, float]]:
+    """Per voice slot left out, how long it speaks, how much of that while no kept voice does, and when it first and last speaks."""
+    anyone_kept = active[:, kept].any(axis=1) if kept else np.zeros(len(active), dtype=bool)
+    found = {}
+    for slot in dropped:
+        frames = np.flatnonzero(active[:, slot])
+        found[f"SPEAKER_{slot:02d}"] = {
+            "speech_s": float(len(frames) * step_s),
+            "alone_s": float((active[:, slot] & ~anyone_kept).sum() * step_s),
+            "first_s": float(frames[0] * step_s),
+            "last_s": float((frames[-1] + 1) * step_s),
+        }
+    return found
 
 
 def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
@@ -504,7 +523,7 @@ class DiarizationExtractor(Extractor):
     """Who speaks when on a shared microphone, as anonymous voices; text.review says who they are."""
 
     name = "text.diarize"
-    version = "0.3.0"
+    version = "0.3.1"
     scale = Scale.RECORDING
     group = "text"
     config_sections = ("text.diarization", "text.diarizer", "text.diarization_model", "text.extra_voices", "text.device", "segment")
@@ -553,6 +572,10 @@ class DiarizationExtractor(Extractor):
         # one backend for both, so the further voice is looked for in the pass already made
         diarizer = resolve_diarizer(self.config)
         turns = diarizer.diarize(path, n_speakers=len(recording.subjects), extra_speakers=self.config.text.extra_voices)
+        dropped = {
+            label: {**slot, "first_s": slot["first_s"] + prep.t_origin_s, "last_s": slot["last_s"] + prep.t_origin_s}
+            for label, slot in turns.attrs.get("dropped", {}).items()
+        }
         turns["t_start"] = turns["t_start"] + prep.t_origin_s
         turns["t_end"] = turns["t_end"] + prep.t_origin_s
         turns["track"] = track
@@ -572,13 +595,14 @@ class DiarizationExtractor(Extractor):
             DIARIZATION_NAME: _io.write_file(turns, workspace / DIARIZATION_NAME, DIARIZATION_SCHEMA, "diarization"),
             VOICES_NAME: _write_json(workspace / VOICES_NAME, voices),
             FURTHER_NAME: _write_json(workspace / FURTHER_NAME, further),
+            DROPPED_NAME: _write_json(workspace / DROPPED_NAME, dropped),
         }
         artifacts.update({clip["file"]: workspace / clip["file"] for voice in (*voices.values(), further) for clip in voice.get("clips", [])})
         return ExtractorResult(
             rows=self._rows(recording, (prep.t_origin_s, prep.t_origin_s + prep.duration_s), values),
             specs=self._specs(values),
             artifacts=artifacts,
-            warnings=self._warnings(recording, voices, track),
+            warnings=self._warnings(recording, voices, track, dropped),
         )
 
     def summarise(self, recording: Recording, start_s: float, end_s: float) -> pd.DataFrame | None:
@@ -616,9 +640,22 @@ class DiarizationExtractor(Extractor):
             if name in values
         ]
 
-    def _warnings(self, recording: Recording, voices: dict, track: str) -> list[QCWarning]:
+    def _warnings(self, recording: Recording, voices: dict, track: str, dropped: dict) -> list[QCWarning]:
         rid = recording.recording_id
         warnings = []
+        if dropped:
+            speech = sum(slot["speech_s"] for slot in dropped.values())
+            alone = sum(slot["alone_s"] for slot in dropped.values())
+            each = ", ".join(f"{label} {slot['speech_s']:.0f} s between {slot['first_s']:.0f} and {slot['last_s']:.0f} s" for label, slot in dropped.items())
+            warnings.append(QCWarning(
+                check="diarization_voices_dropped", recording_id=rid, subject_id=None,
+                severity="warn" if alone >= _MIN_VOICE_S else "info",
+                message=(
+                    f"on {track}, the diarizer heard {len(voices) + len(dropped)} voices and kept the {len(voices)} that spoke longest; "
+                    f"the others ({each}) spoke {speech:.0f} s, {alone:.0f} s of it while no kept voice did, whose words fall in "
+                    "no one's turns"
+                ),
+            ))
         if note := diarizer_note(self.config):
             warnings.append(QCWarning(check="diarizer_gave_way", recording_id=rid, subject_id=None, severity="warn", message=note))
         faint = [label for label, voice in voices.items() if voice["speech_s"] < _MIN_VOICE_S]
@@ -637,7 +674,10 @@ class DiarizationExtractor(Extractor):
 
 _DIARIZATION_SPECS = {
     "n_shared_tracks_diarized": ("Shared audio files read for voices; 0 when every person has their own track.", "count"),
-    "n_voices_found": ("Distinct voices the diarizer found on the shared track.", "count"),
+    "n_voices_found": (
+        "Voices kept on the shared track: those that spoke longest, as many as there are people and text.extra_voices; "
+        "voices heard beyond them are listed in the quality report.", "count",
+    ),
     "overlapped_speech_fraction": ("Share of the time anyone speaks during which two or more voices do.", None),
 }
 _NOT_SHARED = "Empty for a recording whose text.diarization is not shared, as each person's voice then comes from their own track"

@@ -50,6 +50,13 @@ class TestTurnsFromActivity:
         assert sorted(kept["label"].unique()) == ["SPEAKER_00", "SPEAKER_02"]
         assert sorted(turns_from_activity(probs, STEP, keep=3)["label"].unique()) == ["SPEAKER_00", "SPEAKER_01", "SPEAKER_02"]
 
+    def test_the_voices_left_out_are_told_of(self):
+        probs = activity([(0, 40, 0.9)], [(30, 50, 0.9)], [(50, 90, 0.9)])
+        dropped = turns_from_activity(probs, STEP, keep=2).attrs["dropped"]
+        assert list(dropped) == ["SPEAKER_01"]
+        assert dropped["SPEAKER_01"] == pytest.approx({"speech_s": 0.2, "alone_s": 0.1, "first_s": 0.3, "last_s": 0.5})
+        assert turns_from_activity(probs, STEP, keep=3).attrs["dropped"] == {}
+
     def test_a_slot_that_never_speaks_is_no_voice(self):
         turns = turns_from_activity(activity([(0, 20, 0.9)], [(0, 100, 0.3)]), STEP)
         assert list(turns["label"].unique()) == ["SPEAKER_00"]

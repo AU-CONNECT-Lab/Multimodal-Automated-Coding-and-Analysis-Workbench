@@ -19,7 +19,7 @@ from macaw.extractors.audio.content.asr import (
     SHARED_ASR, SHARED_UTTERANCES_NAME, SHARED_WORDS_NAME, TRANSCRIPT_SCHEMA, WORD_SCHEMA, ASRExtractor, write_transcript,
 )
 from macaw.extractors.audio.content.diarization import (
-    CHANGED, DIARIZATION_NAME, DIARIZATION_SCHEMA, FURTHER_NAME, LINES_GATE, VOICES_NAME, DiarizationExtractor, SpeakerReviewGate,
+    CHANGED, DIARIZATION_NAME, DIARIZATION_SCHEMA, DROPPED_NAME, FURTHER_NAME, LINES_GATE, VOICES_NAME, DiarizationExtractor, SpeakerReviewGate,
     further_voice, read_diarization, voice_sources, with_changes,
 )
 from macaw.extractors.audio.content.line_speakers import (
@@ -399,6 +399,25 @@ class TestFurtherVoice:
         # the same backend answers both, so the model's pass is made once
         assert len(made) == 1
         assert json.loads(result.artifacts[FURTHER_NAME].read_text(encoding="utf-8")) == {}
+        assert json.loads(result.artifacts[DROPPED_NAME].read_text(encoding="utf-8")) == {}
+        assert "diarization_voices_dropped" not in {warning.check for warning in result.warnings}
+
+    def test_voices_heard_beyond_those_kept_go_to_the_report(self, project, monkeypatch, tmp_path):
+        class Fake:
+            def diarize(self, path, **counts):
+                turns = TestFurtherVoice.turns(None, ("SPEAKER_00", 0.0, 4.0), ("SPEAKER_02", 4.0, 8.0))
+                turns.attrs["dropped"] = {"SPEAKER_01": {"speech_s": 9.0, "alone_s": 6.0, "first_s": 1.0, "last_s": 12.0}}
+                return turns
+
+        monkeypatch.setattr(diarization_module, "resolve_diarizer", lambda config: Fake())
+        monkeypatch.setattr(diarization_module, "describe_voices", lambda turns, path, origin, workspace: {"SPEAKER_00": {"speech_s": 10.0}, "SPEAKER_02": {"speech_s": 10.0}})
+        config = project.resolved()
+        result = DiarizationExtractor(config).run(build_recording("003", config), tmp_path)
+        dropped = json.loads(result.artifacts[DROPPED_NAME].read_text(encoding="utf-8"))
+        assert dropped == {"SPEAKER_01": {"speech_s": 9.0, "alone_s": 6.0, "first_s": 1.0 + ORIGIN_S, "last_s": 12.0 + ORIGIN_S}}
+        note = next(warning for warning in result.warnings if warning.check == "diarization_voices_dropped")
+        assert note.severity == "warn" and "heard 3 voices and kept the 2 that spoke longest" in note.message
+        assert "spoke 9 s, 6 s of it while no kept voice did" in note.message
 
     def found(self, project):
         further = {"speech_s": 22.0, "first_s": 10.0, "last_s": 48.0, "spans": [[10.0, 30.0], [46.0, 48.0]], "held_by": {"S0": 22.0}, "clips": []}
