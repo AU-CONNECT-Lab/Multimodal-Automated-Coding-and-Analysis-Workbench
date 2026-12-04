@@ -42,6 +42,22 @@ def cut_seconds(cuts: Iterable[Span], start: float, end: float) -> float:
     return float(sum(max(min(b, end) - max(a, start), 0.0) for a, b in cuts))
 
 
+def outside_cuts(frame: pd.DataFrame, cuts: Iterable[Span], *, low: str = "t_start", high: str = "t_end") -> pd.DataFrame:
+    """The rows cut at the edge of every stretch cut out, a row across one split in two and one inside it gone."""
+    cuts = list(cuts)
+    if not cuts or frame.empty:
+        return frame
+    starts, ends = frame[low].to_numpy(dtype=float), frame[high].to_numpy(dtype=float)
+    pieces = []
+    for a, b in kept_spans(cuts, -math.inf, math.inf):
+        inside = (ends > a) & (starts < b)
+        piece = frame[inside].copy()
+        piece[low] = np.maximum(starts[inside], a)
+        piece[high] = np.minimum(ends[inside], b)
+        pieces.append(piece)
+    return pd.concat(pieces).sort_index(kind="stable").reset_index(drop=True)
+
+
 def in_cuts(times, cuts: Iterable[Span]) -> np.ndarray:
     """Whether each time lies in a cut, its start included and its end not."""
     times = np.asarray(times, dtype=float)

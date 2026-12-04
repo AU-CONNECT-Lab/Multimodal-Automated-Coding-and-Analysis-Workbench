@@ -59,11 +59,25 @@ def test_prep_silences_the_stretches_cut_out_and_keeps_them(project, monkeypatch
     assert loud(1.05, 2.95) == 0 and loud(0.1, 0.9) > 1000 and loud(3.1, 8.9) > 1000
     info = json.loads((tmp_path / "work" / "prep.json").read_text(encoding="utf-8"))
     assert info["cuts"] == [[2.0, 4.0]]
+    # the voices are told apart on the sound left whole
+    assert info["whole_shared"] == {"room_mic": "whole_shared_room_mic.wav"}
+    _, whole = wavfile.read(tmp_path / "work" / "whole_shared_room_mic.wav")
+    assert float(np.abs(whole[int(1.05 * rate):int(2.95 * rate)]).mean()) > 1000
+    assert np.array_equal(whole[int(3.1 * rate):], track[int(3.1 * rate):])
     notes = [warning for warning in result.warnings if warning.check == "cut_out"]
     assert "1 stretch(es) cut out" in notes[0].message and "2.0 s of the 9.0 s analysed" in notes[0].message
     assert notes[1].severity == "warn" and "cut at 6.0 s marks a moment" in notes[1].message
     cut_out = result.rows[result.rows["feature"] == "cut_out_s"]
     assert list(cut_out["value"]) == [2.0] and "cut_out_s" in {spec.name for spec in result.specs}
+
+
+def test_without_a_cut_prep_keeps_no_second_copy(project, monkeypatch, tmp_path):
+    config = project.resolved()
+    extractor = MediaPrepExtractor(config)
+    monkeypatch.setattr(extractor, "_apply_offsets", lambda recording, warnings: None)
+    result = extractor.run(build_recording("003", config), tmp_path / "work")
+    assert "whole_shared" not in json.loads((tmp_path / "work" / "prep.json").read_text(encoding="utf-8"))
+    assert not any(name.startswith("whole_") for name in result.artifacts)
 
 
 def test_only_a_recording_with_stretches_cut_out_has_them_in_every_step_s_key(project):

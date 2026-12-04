@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -42,6 +43,7 @@ PREP_INFO_NAME = "prep.json"
 SHORT_TOLERANCE_S = 0.05
 VIDEO_INFO_NAME = "video.json"
 SHARED_TRACK_PREFIX = "shared_"
+WHOLE_PREFIX = "whole_"
 
 
 @dataclass
@@ -58,6 +60,8 @@ class PrepInfo:
     media: list[dict] = field(default_factory=list)
     # stretches cut out of the analysis, on the recording clock: silent in the tracks, black in the video copies
     cuts: list[list[float]] = field(default_factory=list)
+    # shared sound left whole where stretches are cut out, for telling the voices apart on all of it
+    whole_shared: dict[str, str] = field(default_factory=dict)
     root: Path | None = None                # where the files above actually sit
 
     def track_path(self, subject_id: str) -> Path:
@@ -71,6 +75,10 @@ class PrepInfo:
     def shared_track_path(self, media_name: str) -> Path:
         return Path(self.root or ".") / self.shared_tracks[media_name]
 
+    def whole_shared_path(self, media_name: str) -> Path:
+        """The shared sound with nothing silenced: the same file as shared_track_path where nothing was cut out."""
+        return Path(self.root or ".") / self.whole_shared.get(media_name, self.shared_tracks[media_name])
+
     def to_dict(self) -> dict:
         return {
             "recording_id": self.recording_id,
@@ -82,6 +90,7 @@ class PrepInfo:
             "shared_tracks": self.shared_tracks,
             "media": self.media,
             "cuts": self.cuts,
+            **({"whole_shared": self.whole_shared} if self.whole_shared else {}),
         }
 
     @property
@@ -446,6 +455,7 @@ class MediaPrepExtractor(Extractor):
             for item in silent
         ]
         shared_tracks: dict[str, str] = {}
+        whole_shared: dict[str, str] = {}
         for item in recording.shared_sound():
             if item in silent:
                 continue
@@ -455,6 +465,10 @@ class MediaPrepExtractor(Extractor):
                 sample_rate=PREP_SAMPLE_RATE, clock_scale=item.clock_scale,
             )
             if silenced:
+                whole = f"{WHOLE_PREFIX}{name}"
+                shutil.copyfile(workspace / name, workspace / whole)
+                artifacts[whole] = workspace / whole
+                whole_shared[item.name] = whole
                 _silence(workspace / name, silenced, PREP_SAMPLE_RATE)
             artifacts[name] = workspace / name
             shared_tracks[item.name] = name
@@ -507,6 +521,7 @@ class MediaPrepExtractor(Extractor):
             shared_tracks=shared_tracks,
             media=[_media_entry(item) for item in recording.media],
             cuts=cuts,
+            whole_shared=whole_shared,
         )
         info_path = workspace / PREP_INFO_NAME
         info_path.write_text(json.dumps(info.to_dict(), indent=2), encoding="utf-8")
