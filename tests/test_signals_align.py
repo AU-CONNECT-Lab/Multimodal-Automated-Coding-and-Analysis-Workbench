@@ -471,3 +471,15 @@ def test_an_offset_set_by_hand_says_it_leaves_out_a_corrected_drift(aligned_proj
     said = CliRunner().invoke(app, ["set-signal-offset", "-c", str(project), "-r", "003", "--person", "parent", "--offset", "-140", "--by", "t"])
     assert said.exit_code == 0, said.output
     assert "had a drift corrected along a line, which an offset set by hand leaves out" in said.output
+
+
+def test_a_coherence_series_counts_as_looked_at_where_the_file_it_follows_was():
+    from macaw.qc.report import signal_decision
+
+    signals = [
+        {"target": "child_raw", "method": "markers", "accepted": "ann 2026-12-04", "follows": None},
+        {"target": "parent_raw", "method": "manual", "accepted": None, "follows": None},
+        {"target": "all_wtc", "method": "follows", "accepted": None, "follows": "child_raw"},
+    ]
+    row = signal_decision(signals)
+    assert row["by"] == "person" and "1 on the clock of one of these, 0 not looked at" in row["decided"]

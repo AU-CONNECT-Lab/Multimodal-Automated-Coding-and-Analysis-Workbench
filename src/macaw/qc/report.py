@@ -146,7 +146,7 @@ def _alignment(config: MacawConfig, layout, recording_id: str, page: Path) -> tu
 
 def _signals(config: MacawConfig, recording_id: str, page: Path) -> tuple[list[dict], list[dict]]:
     """Each signal file's offset on the recording's clock and how it was found, and each person's figure of the match."""
-    from macaw.signals.align import FIGURE_SUFFIX, computed_path, describe, needs_person, signal_offsets
+    from macaw.signals.align import FIGURE_SUFFIX, FOLLOWS, computed_path, describe, needs_person, signal_offsets
     from macaw.signals.table import signal_files
 
     try:
@@ -164,9 +164,25 @@ def _signals(config: MacawConfig, recording_id: str, page: Path) -> tuple[list[d
             "found": describe(result) if result else "signals.align has not run",
             "flag": "not aligned yet" if result is None else needs_person(result, config.signals),
             "accepted": result.accepted if result else None,
+            "follows": result.reference if result is not None and result.method == FOLLOWS else None,
         })
     figures = sorted(computed_path(config, recording_id).parent.glob(f"*{FIGURE_SUFFIX}"))
     return rows, [{"name": figure.name, "href": _href(figure, page)} for figure in figures]
+
+
+def signal_decision(signals: list[dict]) -> dict:
+    """The Decisions row of the signal files: a coherence series counts as looked at where the file it follows was."""
+    looked = {row["target"] for row in signals if row["accepted"] or row["method"] == "manual"}
+    kept = sum(1 for row in signals if row["accepted"])
+    manual = sum(1 for row in signals if row["method"] == "manual")
+    following = sum(1 for row in signals if row.get("follows") in looked)
+    automatic = len(signals) - kept - manual - following
+    on = f", {following} on the clock of one of these" if following else ""
+    return {
+        "what": "Where each signal file sits",
+        "decided": f"{len(signals)} file(s): {kept} kept by a person, {manual} set by hand{on}, {automatic} not looked at",
+        "by": "person" if not automatic else "software", "href": "#Signals",
+    }
 
 
 def _cameras(layout, results: RecordingResults, recording_id: str) -> list[dict]:
@@ -447,14 +463,7 @@ def _decisions(
             "by": "person" if not automatic else "software", "href": "#Alignment",
         })
     if signals:
-        kept = sum(1 for row in signals if row["accepted"])
-        manual = sum(1 for row in signals if row["method"] == "manual")
-        automatic = len(signals) - kept - manual
-        rows.append({
-            "what": "Where each signal file sits",
-            "decided": f"{len(signals)} file(s): {kept} kept by a person, {manual} set by hand, {automatic} not looked at",
-            "by": "person" if not automatic else "software", "href": "#Signals",
-        })
+        rows.append(signal_decision(signals))
     video = _prepared_video(config, recording_id)
     if video is not None:
         rows.append(video)
