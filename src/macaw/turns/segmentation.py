@@ -19,7 +19,8 @@ from macaw.extractors.audio.content.asr import (
 )
 from macaw.extractors.audio.content.diarization import OTHER
 from macaw.extractors.base import Extractor, ExtractorResult, QCWarning
-from macaw.extractors.prep import MediaPrepExtractor, load_prep, prep_info_path
+from macaw.extractors.prep import MediaPrepExtractor, cuts_of, load_prep, prep_info_path
+from macaw.project.cuts import TIME_NOT_COUNTED, by_piece, kept_seconds, piece_of
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -63,20 +64,22 @@ def _other_speaker_in(
     return bool(((speakers != speaker) & (ends > low) & (starts < high)).any())
 
 
-def _turn_index(frame: pd.DataFrame, cfg: TurnsSection) -> np.ndarray:
+def _turn_index(frame: pd.DataFrame, cfg: TurnsSection, cuts=()) -> np.ndarray:
     """The turn of each row of frame, in time order: one speaker's rows separated by less than max_gap_s.
 
     The gap also has to be uninterrupted: once somebody else speaks the floor has changed, so
     the turn ends there even if the same person picks up again straight away. Without that
     condition a turn is only a speaking spurt, and a floor transfer stops being a well defined
-    event for turns.transitions to measure."""
+    event for turns.transitions to measure. Nor does a turn reach across a stretch cut out."""
     starts = frame["t_start"].to_numpy(dtype=float)
     ends = frame["t_end"].to_numpy(dtype=float)
     speakers = frame["subject_id"].astype("object").to_numpy()
+    pieces = piece_of(starts, cuts)
 
     assigned = np.empty(len(frame), dtype=np.int64)
     open_turn: dict[object, int] = {}
     open_end: dict[object, float] = {}
+    open_piece: dict[object, int] = {}
     n_turns = 0
 
     for index in range(len(frame)):
@@ -85,6 +88,7 @@ def _turn_index(frame: pd.DataFrame, cfg: TurnsSection) -> np.ndarray:
         continues = (
             previous_end is not None
             and starts[index] - previous_end < cfg.max_gap_s
+            and open_piece[speaker] == pieces[index]
             and not _other_speaker_in(
                 speakers, starts, ends, speaker, previous_end, starts[index]
             )
@@ -96,17 +100,18 @@ def _turn_index(frame: pd.DataFrame, cfg: TurnsSection) -> np.ndarray:
             assigned[index] = n_turns
             open_turn[speaker] = n_turns
             open_end[speaker] = ends[index]
+            open_piece[speaker] = pieces[index]
             n_turns += 1
     return assigned
 
 
-def utterances_to_turns(transcript: pd.DataFrame, cfg: TurnsSection) -> pd.DataFrame:
+def utterances_to_turns(transcript: pd.DataFrame, cfg: TurnsSection, cuts=()) -> pd.DataFrame:
     """Merge consecutive same-speaker utterances separated by less than max_gap_s, nobody else speaking in between."""
     if transcript.empty:
         return empty_frame(TURN_SCHEMA).loc[:, _COLUMNS]
 
     frame = transcript.sort_values("t_start", kind="stable").reset_index(drop=True)
-    frame = frame.assign(turn_index=_turn_index(frame, cfg))
+    frame = frame.assign(turn_index=_turn_index(frame, cfg, cuts))
     turns = (
         frame.groupby("turn_index", sort=True)
         .agg(
@@ -122,7 +127,7 @@ def utterances_to_turns(transcript: pd.DataFrame, cfg: TurnsSection) -> pd.DataF
     return mark_within(turns.loc[:, _COLUMNS[:-1]])
 
 
-def talk_to_turns(talk: pd.DataFrame, said: pd.DataFrame, cfg: TurnsSection) -> pd.DataFrame:
+def talk_to_turns(talk: pd.DataFrame, said: pd.DataFrame, cfg: TurnsSection, cuts=()) -> pd.DataFrame:
     """Turns timed by the stretches of talk, merged as utterances are, each holding what its speaker said in it: a word
     or utterance goes to its speaker's turn holding its middle, else to their nearest. A turn in which nothing was
     recognised, such as a laugh or a murmur of assent, has no words."""
@@ -131,7 +136,7 @@ def talk_to_turns(talk: pd.DataFrame, said: pd.DataFrame, cfg: TurnsSection) -> 
 
     frame = talk.sort_values(["t_start", "t_end"], kind="stable").reset_index(drop=True)
     turns = (
-        frame.assign(turn_index=_turn_index(frame, cfg))
+        frame.assign(turn_index=_turn_index(frame, cfg, cuts))
         .groupby("turn_index", sort=True)
         .agg(subject_id=("subject_id", "first"), t_start=("t_start", "min"), t_end=("t_end", "max"))
         .reset_index()
@@ -203,23 +208,23 @@ def _merge_intervals(starts: np.ndarray, ends: np.ndarray) -> list[tuple[float, 
     return merged
 
 
-def silences(turns: pd.DataFrame, *, min_s: float) -> pd.DataFrame:
+def silences(turns: pd.DataFrame, *, min_s: float, cuts=()) -> pd.DataFrame:
     """Joint silence: gaps after merging all speakers' talk into one timeline.
 
     Fed the utterances rather than the turns, because a pause inside a turn is still nobody
     talking. Only gaps between talk are returned; whatever sits before the first word or
-    after the last is setup, not silence in the conversation."""
+    after the last is setup, not silence in the conversation, and so is a gap a stretch cut out lies in."""
     if turns.empty:
         return pd.DataFrame({"t_start": [], "t_end": [], "duration_s": []}, dtype=float)
 
-    merged = _merge_intervals(
-        turns["t_start"].to_numpy(dtype=float), turns["t_end"].to_numpy(dtype=float)
-    )
-    gaps = [
-        (previous[1], current[0])
-        for previous, current in zip(merged, merged[1:])
-        if current[0] - previous[1] >= min_s
-    ]
+    gaps = []
+    for piece in by_piece(turns, cuts):
+        merged = _merge_intervals(piece["t_start"].to_numpy(dtype=float), piece["t_end"].to_numpy(dtype=float))
+        gaps += [
+            (previous[1], current[0])
+            for previous, current in zip(merged, merged[1:])
+            if current[0] - previous[1] >= min_s
+        ]
     return pd.DataFrame(
         {
             "t_start": [gap[0] for gap in gaps],
@@ -251,10 +256,11 @@ def turns_saved(config, recording_id: str) -> bool:
 def build_turns(config, recording_id: str, transcript: pd.DataFrame, words: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """(talk, turns, record of every stretch of talk looked at) of a transcript and its words, OTHER included."""
     talk, record = talk_spans(config, recording_id, transcript, words)
+    cuts = cuts_of(config, recording_id)
     if voices_time_talk(config, recording_id):
-        turns = talk_to_turns(talk, said_units(transcript, words), config.turns)
+        turns = talk_to_turns(talk, said_units(transcript, words), config.turns, cuts)
     else:
-        turns = utterances_to_turns(transcript, config.turns)
+        turns = utterances_to_turns(transcript, config.turns, cuts)
     turns["recording_id"] = recording_id
     return talk, turns, record.assign(recording_id=recording_id)
 
@@ -262,8 +268,9 @@ def build_turns(config, recording_id: str, transcript: pd.DataFrame, words: pd.D
 def talk_between(config, recording_id: str, start_s: float, end_s: float) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """The transcript cut at both edges, OTHER included, and the talk and turns as from a recording cut there."""
     transcript = transcript_between(config, recording_id, start_s, end_s, others=True)
+    cuts = cuts_of(config, recording_id)
     if not voices_time_talk(config, recording_id):
-        turns = utterances_to_turns(transcript, config.turns)
+        turns = utterances_to_turns(transcript, config.turns, cuts)
         turns["recording_id"] = recording_id
         return transcript, talk_spans(config, recording_id, transcript, None)[0], turns
     words = load_words(config, recording_id)
@@ -271,7 +278,7 @@ def talk_between(config, recording_id: str, start_s: float, end_s: float) -> tup
     talk = clip_talk(talk, start_s, end_s)
     middle = (words["t_start"].to_numpy(dtype=float) + words["t_end"].to_numpy(dtype=float)) / 2.0
     words = words[(middle >= start_s) & (middle < end_s)]
-    turns = talk_to_turns(talk, said_units(transcript, words), config.turns)
+    turns = talk_to_turns(talk, said_units(transcript, words), config.turns, cuts)
     turns["recording_id"] = recording_id
     return transcript, talk, turns
 
@@ -311,7 +318,7 @@ _SUBJECT_SPECS = {
     ),
     "mean_turn_s": ("Mean turn length.", "s"),
     "median_turn_s": ("Median turn length, which a single long turn cannot move.", "s"),
-    "turns_per_minute": ("Turns per minute of the analysed part, or the segment.", "1/min"),
+    "turns_per_minute": (f"Turns per minute of the analysed part, or the segment. {TIME_NOT_COUNTED}", "1/min"),
 }
 
 _RECORDING_SPECS = {
@@ -320,7 +327,7 @@ _RECORDING_SPECS = {
     "joint_silence_total_s": (
         "Total length of those stretches; the time before the first word and after the last is not counted.", "s",
     ),
-    "joint_silence_fraction": ("joint_silence_total_s as a share of the analysed part, or of the segment.", None),
+    "joint_silence_fraction": (f"joint_silence_total_s as a share of the analysed part, or of the segment. {TIME_NOT_COUNTED}", None),
 }
 
 _NO_WORDS = "0 means the transcript gave the turn no words, as for a laugh or a murmur heard on a shared microphone."
@@ -374,7 +381,7 @@ class TurnStructureExtractor(Extractor):
         prep = load_prep(self.config, rid)
 
         talk, turns, record = build_turns(self.config, rid, transcript, load_words(self.config, rid))
-        quiet = silences(talk, min_s=cfg.silence_min_s)
+        quiet = silences(talk, min_s=cfg.silence_min_s, cuts=prep.cuts)
         left_out = int((~record["kept"].astype(bool)).sum())
 
         artifacts = {
@@ -392,7 +399,8 @@ class TurnStructureExtractor(Extractor):
         if not turns_saved(self.config, recording.recording_id):
             return None
         _, talk, turns = talk_between(self.config, recording.recording_id, start_s, end_s)
-        return self._summary(recording, turns, silences(talk, min_s=self.config.turns.silence_min_s), (start_s, end_s))
+        cuts = cuts_of(self.config, recording.recording_id)
+        return self._summary(recording, turns, silences(talk, min_s=self.config.turns.silence_min_s, cuts=cuts), (start_s, end_s), cuts)
 
     def segment_warnings(self, recording: Recording, segment: Segment) -> list[QCWarning]:
         if not turns_saved(self.config, recording.recording_id):
@@ -401,8 +409,7 @@ class TurnStructureExtractor(Extractor):
         return self._warnings_over(recording, turns, (segment.start_s, segment.end_s), f"segment {segment.name}")
 
     def _rows(self, recording: Recording, turns, quiet, prep) -> pd.DataFrame:
-        window = (prep.t_origin_s, prep.t_origin_s + prep.duration_s)
-        return concat_long_tables([self._events(recording, turns, quiet), self._summary(recording, turns, quiet, window)])
+        return concat_long_tables([self._events(recording, turns, quiet), self._summary(recording, turns, quiet, (prep.t_origin_s, prep.t_origin_s + prep.duration_s), prep.cuts)])
 
     def _events(self, recording: Recording, turns, quiet) -> pd.DataFrame:
         common = dict(recording_id=recording.recording_id, source=self.name, entities=recording.entities())
@@ -448,9 +455,9 @@ class TurnStructureExtractor(Extractor):
             )
         return concat_long_tables(frames)
 
-    def _summary(self, recording: Recording, turns, quiet, window: tuple[float, float]) -> pd.DataFrame:
+    def _summary(self, recording: Recording, turns, quiet, window: tuple[float, float], cuts=()) -> pd.DataFrame:
         common = dict(recording_id=recording.recording_id, source=self.name, entities=recording.entities())
-        length = window[1] - window[0]
+        length = kept_seconds(cuts, *window)
         minutes = length / 60.0
         turns = floor_turns(turns)
         shares = dominance(turns)

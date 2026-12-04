@@ -33,7 +33,7 @@ LEVELS = {
         Scale.FRAME.value: "one video or audio frame",
         Scale.EVENT.value: "one event, such as a turn or a gesture",
         Scale.WINDOW.value: "one window of fixed length",
-        Scale.RECORDING.value: "the whole analysed part of the recording, or one segment of it",
+        Scale.RECORDING.value: "the whole analysed part of the recording, or one segment of it, less any stretch cut out (segment.cut_marks)",
     },
 }
 
@@ -67,7 +67,10 @@ FIXED: dict[str, tuple[str, str | None, str]] = {
     "source": ("The step that wrote the row.", None, NEVER),
     "scale": ("What span the row covers.", None, NEVER),
     "feature": ("The measure; each one has an entry of its own in this dictionary.", None, NEVER),
-    "value": ("The measure's value, in the unit its own entry gives.", None, "See the measure's own entry."),
+    "value": (
+        "The measure's value, in the unit its own entry gives.", None,
+        "See the measure's own entry. A frame in a stretch cut out of the analysis (segment.cut_marks) has no rows.",
+    ),
     "execution_id": ("The run of macaw that wrote the row.", None, NEVER),
     "config_hash": ("A fingerprint of the settings the row was made under; rows with the same one share their settings.", None, NEVER),
 }

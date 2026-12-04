@@ -76,7 +76,7 @@ def run(monkeypatch, tmp_path, rows, **text):
 
     monkeypatch.setattr(module, "load_transcript", lambda config, rid, others=False: transcript(rows))
     monkeypatch.setattr(segmentation, "load_turns", lambda config, rid, others=False: segmentation.mark_within(transcript(rows)))
-    monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(t_origin_s=0.0, duration_s=60.0))
+    monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=60.0))
     recording = SimpleNamespace(recording_id="r1", entities=lambda: {"group_id": "1", "session_id": None, "task": None, "run": None})
     extractor = TextFeatureExtractor(SimpleNamespace(text=TextSection(**text)))
     return extractor, extractor.run(recording, tmp_path)

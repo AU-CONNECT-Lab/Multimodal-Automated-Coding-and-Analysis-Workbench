@@ -345,7 +345,7 @@ class TestRun:
             "r2": MediaFile(tiny_video(tmp_path / "lent.mp4", "color=c=blue"), "video", device="room", offset_s=100.0),
         }
         windows = {"r1": (0.0, 24.0), "r2": (100.0, 118.0)}
-        monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(t_origin_s=windows[rid][0], duration_s=windows[rid][1] - windows[rid][0]))
+        monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(cuts=[], t_origin_s=windows[rid][0], duration_s=windows[rid][1] - windows[rid][0]))
         monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
         monkeypatch.setattr(module, "frame_camera", lambda recording: cameras[recording.recording_id])
         monkeypatch.setattr(module, "load_video_prep", lambda config, rid: {"room": {}})
@@ -448,7 +448,7 @@ class TestRun:
             tmp_path / "segments.csv", index=False
         )
         windows = {"r1": (0.0, 24.0), "r2": (100.0, 118.0)}
-        monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(t_origin_s=windows[rid][0], duration_s=windows[rid][1] - windows[rid][0]))
+        monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(cuts=[], t_origin_s=windows[rid][0], duration_s=windows[rid][1] - windows[rid][0]))
         monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
         monkeypatch.setattr(module, "load_video_prep", lambda config, rid: {"room": {}})
         step = module._VERSIONS["seen"](config)

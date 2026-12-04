@@ -468,7 +468,7 @@ class TestTranscriptMatch:
         track = speaking_track(tmp_path / "parent.wav", spoken)
         monkeypatch.setattr(
             prep_module, "load_prep",
-            lambda config, rid: SimpleNamespace(t_origin_s=0.0, tracks={"parent": "parent.wav"}, track_path=lambda s: track),
+            lambda config, rid: SimpleNamespace(cuts=[], t_origin_s=0.0, tracks={"parent": "parent.wav"}, track_path=lambda s: track),
         )
         path = transcript_file(tmp_path / "transcript.parquet", written)
         return check_transcript_match(RECORDING, None, SimpleNamespace(artifact=lambda extractor, name: path))

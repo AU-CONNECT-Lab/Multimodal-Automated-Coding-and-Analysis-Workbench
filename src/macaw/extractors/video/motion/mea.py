@@ -12,6 +12,7 @@ from macaw.exceptions import BackendNotAvailableError, ConfigError, ExternalTool
 from macaw.extractors import register_extractor
 from macaw.extractors.base import Extractor, ExtractorResult, QCWarning
 from macaw.extractors.prep import MediaPrepExtractor, VideoPrepExtractor, apply_prep_timing
+from macaw.project.cuts import in_cuts
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -123,7 +124,13 @@ class MEAExtractor(Extractor):
                 continue
             energy, size = frame_difference_energy(item.frames_path, rois, threshold=cfg.threshold, frames=(first, stop))
             energy["t"] = energy["frame"] / fps + item.offset_s
-            energy = energy[(energy["t"] >= start) & (energy["t"] <= end)]
+            energy = energy[(energy["t"] >= start) & (energy["t"] <= end)].copy()
+            if prep.cuts:
+                # a frame cut out, or the first after one, differs from a black picture, not from what was filmed
+                times = energy["t"].to_numpy(dtype=float)
+                hidden = in_cuts(times, prep.cuts) | in_cuts(times - 1.0 / fps, prep.cuts)
+                energy.loc[hidden, [*rois, "whole_picture"]] = np.nan
+                energy.loc[hidden, "identical"] = False
             pictures.append(energy[["frame", "t", "whole_picture", "identical"]].assign(video=item.name))
             warnings += self._clip_warnings(recording, item.name, rois, size)
             n_jumps = int((energy["whole_picture"] > WHOLE_PICTURE_CHANGE).sum())

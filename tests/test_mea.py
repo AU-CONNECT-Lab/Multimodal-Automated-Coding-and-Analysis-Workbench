@@ -106,7 +106,7 @@ def recording(files, rois):
 def run(monkeypatch, tmp_path):
     def build(files, rois, *, start=0.0, duration=1.9, smoothing_s=0.0):
         monkeypatch.setattr(
-            mea_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(t_origin_s=start, duration_s=duration)
+            mea_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=start, duration_s=duration)
         )
         extractor = MEAExtractor(SimpleNamespace(motion=MotionSection(threshold=10, smoothing_s=smoothing_s)))
         return extractor.run(recording(files, rois), tmp_path)
@@ -219,3 +219,20 @@ def test_motion_settings_outside_their_range_are_refused(setting):
 
     with pytest.raises(ValidationError):
         MotionSection(**setting)
+
+
+def test_a_stretch_cut_out_is_neither_movement_nor_a_jump_nor_a_stall(monkeypatch, tmp_path):
+    def black_from_8_to_11(frame, image):
+        if not 8 <= frame < 12:
+            image[:] = 120
+            blinking_left(frame, image)
+
+    video = write_video(tmp_path / "room.avi", black_from_8_to_11)
+    monkeypatch.setattr(mea_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[[0.8, 1.2]], t_origin_s=0.0, duration_s=1.9))
+    extractor = MEAExtractor(SimpleNamespace(motion=MotionSection(threshold=10, smoothing_s=0.0)))
+    result = extractor.run(recording([media(video)], {"parent": (0, 0, 160, 240), "child": (160, 0, 160, 240)}), tmp_path)
+    raw = result.rows[(result.rows.feature == "motion_energy_raw") & (result.rows.subject_id == "parent")]
+    by_frame = dict(zip((raw.t_start * FPS).round().astype(int), raw.value))
+    # the frames cut out and the first after them differ from black, not from what the person did
+    assert all(np.isnan(by_frame[frame]) for frame in range(8, 13)) and by_frame[13] > 0 and by_frame[7] > 0
+    assert not any("whole picture changed" in w.message or "same picture" in w.message for w in result.warnings)

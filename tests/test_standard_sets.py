@@ -67,7 +67,7 @@ def test_the_extractor_writes_one_row_per_turn_and_feature(tmp_path, monkeypatch
         handle.setsampwidth(2)
         handle.setframerate(RATE)
         handle.writeframes((np.clip(track(), -1, 1) * 32767).astype("<i2").tobytes())
-    prep = SimpleNamespace(t_origin_s=10.0, tracks={"parent": "parent.wav"}, track_path=lambda subject: path)
+    prep = SimpleNamespace(cuts=[], t_origin_s=10.0, tracks={"parent": "parent.wav"}, track_path=lambda subject: path)
     turns = pd.DataFrame({"subject_id": ["parent", "parent", "child"], "t_start": [10.0, 12.2, 11.0], "t_end": [12.0, 13.8, 12.0]})
     monkeypatch.setattr(module, "load_prep", lambda config, rid: prep)
     monkeypatch.setattr(module, "load_turns", lambda config, rid: turns)

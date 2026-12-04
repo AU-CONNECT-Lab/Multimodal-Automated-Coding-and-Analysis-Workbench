@@ -89,7 +89,7 @@ def run(tmp_path, monkeypatch):
         backend = FakeFaceBackend(table)
         monkeypatch.setattr(au_module, "_keypoints_file", lambda config, rid: stored)
         monkeypatch.setattr(au_module, "resolve_backend", lambda name: backend)
-        monkeypatch.setattr(au_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(t_origin_s=0.0, duration_s=0.9))
+        monkeypatch.setattr(au_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=0.9))
         recording = recording_of(files, recording_id="r1", group_id="1", session_id=None)
         config = SimpleNamespace(face=FaceSection(landmarks=landmarks, gaze=gaze))
         return backend, FaceExtractor(config).run(recording, tmp_path)

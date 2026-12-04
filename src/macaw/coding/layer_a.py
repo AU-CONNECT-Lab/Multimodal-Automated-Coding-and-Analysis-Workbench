@@ -12,6 +12,8 @@ from macaw.config.schema import CodingSection, TurnsSection
 from macaw.extractors import register_extractor
 from macaw.extractors.audio.content.asr import TRANSCRIPT_NAME, ASRExtractor, load_transcript
 from macaw.extractors.base import Extractor, ExtractorResult, QCWarning
+from macaw.extractors.prep import cuts_of
+from macaw.project.cuts import by_piece
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -38,12 +40,17 @@ def _tokens(text) -> set[str]:
     return set(_TOKEN.findall(str(text).lower())) if text is not None else set()
 
 
-def code_backchannels(turns: pd.DataFrame, cfg: CodingSection) -> pd.DataFrame:
+def code_backchannels(turns: pd.DataFrame, cfg: CodingSection, cuts=()) -> pd.DataFrame:
     """Lexicon match, short duration, does not take the floor. Three rules is enough."""
     # an entry of several words, such as "uh huh", is cut into words as the turns are
     lexicon = set().union(*(_tokens(entry) for entry in cfg.backchannel_lexicon))
     if turns.empty or not lexicon:
         return _empty_intervals()
+    pieces = by_piece(turns, cuts)
+    if len(pieces) > 1:
+        # the floor is seen to come back only within a kept piece
+        found = [code_backchannels(piece, cfg) for piece in pieces]
+        return pd.concat([part for part in found if not part.empty] or [_empty_intervals()], ignore_index=True)
 
     frame = turns.sort_values("t_start", kind="stable").reset_index(drop=True)
     speakers = frame["subject_id"].astype(str).to_numpy()
@@ -66,7 +73,7 @@ def code_backchannels(turns: pd.DataFrame, cfg: CodingSection) -> pd.DataFrame:
 
 
 def code_pause_types(
-    turns: pd.DataFrame, cfg: TurnsSection, transcript: pd.DataFrame, *, min_internal_s: float = 0.0
+    turns: pd.DataFrame, cfg: TurnsSection, transcript: pd.DataFrame, *, min_internal_s: float = 0.0, cuts=()
 ) -> pd.DataFrame:
     """turn-internal vs switching pause; well established and highly reliable.
 
@@ -74,7 +81,7 @@ def code_pause_types(
     something is the analyst's assumption, not ours; the duration is on every row. Inside a turn,
     gaps under min_internal_s are left out: they are where the recogniser cut one stretch of
     speech into segments, not silence."""
-    parts = [_between_turn_pauses(turns, cfg), _within_turn_pauses(turns, transcript, min_internal_s)]
+    parts = [_between_turn_pauses(turns, cuts), _within_turn_pauses(turns, transcript, min_internal_s)]
     collected = [part for part in parts if not part.empty]
     if not collected:
         return _empty_intervals()
@@ -85,8 +92,8 @@ def code_pause_types(
     )
 
 
-def _between_turn_pauses(turns: pd.DataFrame, cfg: TurnsSection) -> pd.DataFrame:
-    transitions = detect_transitions(turns)
+def _between_turn_pauses(turns: pd.DataFrame, cuts=()) -> pd.DataFrame:
+    transitions = detect_transitions(turns, cuts)
     if transitions.empty:
         return _empty_intervals()
 
@@ -208,7 +215,7 @@ class LayerACodingExtractor(Extractor):
         transitions = load_transitions(self.config, recording.recording_id)
         transcript = load_transcript(self.config, recording.recording_id, others=True)
 
-        coded = self._code(turns, transitions, transcript)
+        coded = self._code(turns, transitions, transcript, cuts_of(self.config, recording.recording_id))
         return ExtractorResult(
             rows=self._rows(recording, turns, coded),
             specs=self._specs(),
@@ -220,13 +227,14 @@ class LayerACodingExtractor(Extractor):
         if not turns_saved(self.config, recording.recording_id):
             return None
         transcript, turns = turns_between(self.config, recording.recording_id, start_s, end_s)
-        return self._rows(recording, turns, self._code(turns, transitions_from(turns, self.config.turns), transcript))
+        cuts = cuts_of(self.config, recording.recording_id)
+        return self._rows(recording, turns, self._code(turns, transitions_from(turns, self.config.turns, cuts), transcript, cuts))
 
-    def _code(self, turns: pd.DataFrame, transitions: pd.DataFrame, transcript: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    def _code(self, turns: pd.DataFrame, transitions: pd.DataFrame, transcript: pd.DataFrame, cuts=()) -> dict[str, pd.DataFrame]:
         return {
-            BACKCHANNEL_TIER: code_backchannels(turns, self.config.coding),
+            BACKCHANNEL_TIER: code_backchannels(turns, self.config.coding, cuts),
             PAUSE_TIER: code_pause_types(
-                turns, self.config.turns, transcript, min_internal_s=self.config.coding.min_turn_internal_pause_s
+                turns, self.config.turns, transcript, min_internal_s=self.config.coding.min_turn_internal_pause_s, cuts=cuts
             ),
             INTERRUPTION_TIER: code_interruptions(transitions, self.config.coding),
         }

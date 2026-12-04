@@ -117,7 +117,7 @@ def run(tmp_path, monkeypatch):
             ))
         write_long_table(pd.concat(parts, ignore_index=True), angles_path / "face.au.parquet")
         monkeypatch.setattr(FaceMovementExtractor, "_files", lambda self, rid: (landmarks_path, angles_path / "face.au.parquet"))
-        monkeypatch.setattr(movement, "apply_prep_timing", lambda config, rec: SimpleNamespace(t_origin_s=0.0, duration_s=20.0))
+        monkeypatch.setattr(movement, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=20.0))
         recording = SimpleNamespace(
             recording_id="r1", entities=lambda: {"group_id": "1", "session_id": None, "task": None, "run": None}
         )

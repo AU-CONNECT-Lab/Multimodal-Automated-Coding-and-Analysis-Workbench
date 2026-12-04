@@ -146,8 +146,10 @@ def make_recording():
 
 @pytest.fixture
 def make_prep():
-    def build(t_origin_s=0.0, duration_s=60.0):
-        return SimpleNamespace(t_origin_s=t_origin_s, duration_s=duration_s)
+    from macaw.extractors.prep import PrepInfo
+
+    def build(t_origin_s=0.0, duration_s=60.0, cuts=()):
+        return PrepInfo(recording_id="r", t_origin_s=t_origin_s, duration_s=duration_s, sample_rate=SAMPLE_RATE, cuts=[list(cut) for cut in cuts])
 
     return build
 

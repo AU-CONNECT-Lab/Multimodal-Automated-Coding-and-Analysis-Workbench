@@ -108,7 +108,7 @@ def test_the_extractor_writes_one_row_per_turn_and_measure(tmp_path, monkeypatch
         handle.setsampwidth(2)
         handle.setframerate(RATE)
         handle.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
-    prep = SimpleNamespace(t_origin_s=10.0, tracks={"parent": "parent.wav"}, track_path=lambda subject: path)
+    prep = SimpleNamespace(cuts=[], t_origin_s=10.0, tracks={"parent": "parent.wav"}, track_path=lambda subject: path)
     turns = pd.DataFrame(
         {"subject_id": ["parent", "parent", "parent", "child"], "t_start": [10.0, 11.2, 12.0, 11.0], "t_end": [11.0, 11.8, 13.0, 12.0]}
     )

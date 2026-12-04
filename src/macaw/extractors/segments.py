@@ -11,6 +11,7 @@ from macaw.config.hashing import canonical
 from macaw.extractors import get_extractor, list_extractors, register_extractor
 from macaw.extractors.base import Extractor, ExtractorResult, Phase, QCWarning
 from macaw.extractors.prep import PREP_INFO_NAME, MediaPrepExtractor, load_prep
+from macaw.project.cuts import cut_seconds
 from macaw.project.layout import layout_for
 from macaw.project.recording import Recording
 from macaw.project.segments import SUMMARY_STEP, read_segments, segments_of
@@ -98,7 +99,9 @@ class SegmentSummaryExtractor(Extractor):
         kept, warnings = [], []
         for segment in segments:
             if segment.start_s >= low - _EDGE_S and segment.end_s <= high + _EDGE_S:
-                kept.append(segment)
+                warnings += self._cut_from(recording, segment, prep.cuts)
+                if prep.kept_s(segment.start_s, segment.end_s) > _EDGE_S:
+                    kept.append(segment)
                 continue
             warnings.append(
                 QCWarning(
@@ -112,6 +115,23 @@ class SegmentSummaryExtractor(Extractor):
                 )
             )
         return kept, warnings
+
+    def _cut_from(self, recording: Recording, segment, cuts) -> list[QCWarning]:
+        length = segment.end_s - segment.start_s
+        cut = cut_seconds(cuts, segment.start_s, segment.end_s)
+        if cut <= 0:
+            return []
+        whole = cut >= length - _EDGE_S
+        message = (
+            f"Segment {segment.name} lies wholly in stretches cut out (segment.cut_marks), so it was left out"
+            if whole else
+            f"{cut:.1f} s of segment {segment.name}'s {length:.1f} s lie in stretches cut out (segment.cut_marks); its measures "
+            f"rest on the {length - cut:.1f} s kept"
+        )
+        return [QCWarning(
+            check="segment_cut_out", recording_id=recording.recording_id, subject_id=None, severity="warn" if whole else "info",
+            message=message, t_start=segment.start_s, t_end=segment.end_s, details={"segment": segment.name, "cut_s": round(cut, 3)},
+        )]
 
     def _has_summaries(self, recording: Recording, name: str) -> bool:
         path = layout_for(self.config, create=False).long_table_path(recording.recording_id) / f"{name}.parquet"

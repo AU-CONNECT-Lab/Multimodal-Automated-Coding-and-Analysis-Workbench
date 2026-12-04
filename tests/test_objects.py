@@ -175,7 +175,7 @@ def run(tmp_path, monkeypatch):
             write_decisions(decisions, said)
         monkeypatch.setattr(track_module, "resolve_finder", lambda name: finder.named(name))
         monkeypatch.setattr(track_module, "resolve_tracker", lambda name: tracker.named(name))
-        monkeypatch.setattr(track_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(t_origin_s=0.0, duration_s=4.0))
+        monkeypatch.setattr(track_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=4.0))
         monkeypatch.setattr(track_module, "layout_for", lambda config, create=False: SimpleNamespace(objects_path=lambda rid: decisions))
         files = [video_file(name, fps=FPS, offset_s=0.0) for name in cameras]
         recording = recording_of(files, recording_id="r1")
@@ -638,7 +638,7 @@ class TestPosition:
             )
             monkeypatch.setattr(position_module, "load_objects", lambda config, rid, everything=False: things)
             monkeypatch.setattr(position_module, "load_starts", lambda config, rid: starts)
-            monkeypatch.setattr(position_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(t_origin_s=0.0, duration_s=3.0))
+            monkeypatch.setattr(position_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=3.0))
             files = [
                 video_file("front.mp4", ["parent"], fps=FPS, offset_s=0.5, duration_s=front_s),
                 video_file("side.mp4", ["child"], fps=FPS, offset_s=side_offset),
@@ -690,6 +690,7 @@ class TestPosition:
         result = run({"front.mp4": {"ball": followed}, "side.mp4": {"toy car": followed}})
         write_long_table(result.rows, tmp_path / "features")
         monkeypatch.setattr(position_module, "layout_for", lambda config, create=False: SimpleNamespace(long_table_path=lambda rid: tmp_path / "features"))
+        monkeypatch.setattr(position_module, "cuts_of", lambda config, rid: [])
         recording = SimpleNamespace(recording_id="r1", entities=lambda: {})
         part = ObjectPositionExtractor(SimpleNamespace(objects=ObjectsSection(names=["ball", "toy car"]))).summarise(recording, 0.9, 1.5)
         share = part[part.feature == "ball_front_mp4_in_view_share"]
@@ -706,6 +707,7 @@ class TestPosition:
         result = run({"front.mp4": {"ball": followed}, "side.mp4": {"toy car": followed}}, side_offset=0.03)
         write_long_table(result.rows, tmp_path / "features")
         monkeypatch.setattr(position_module, "layout_for", lambda config, create=False: SimpleNamespace(long_table_path=lambda rid: tmp_path / "features"))
+        monkeypatch.setattr(position_module, "cuts_of", lambda config, rid: [])
         recording = SimpleNamespace(recording_id="r1", entities=lambda: {})
         part = ObjectPositionExtractor(SimpleNamespace(objects=ObjectsSection(names=["ball", "toy car"]))).summarise(recording, 2.0, 3.0)
         value = lambda name: part[part.feature == name].value.item()

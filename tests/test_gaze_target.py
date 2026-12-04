@@ -193,7 +193,7 @@ def run(tmp_path, monkeypatch):
         backend = FakeGazeBackend(points)
         monkeypatch.setattr(target_module, "_keypoints_file", lambda config, rid: stored)
         monkeypatch.setattr(target_module, "resolve_backend", lambda name: backend)
-        monkeypatch.setattr(target_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(t_origin_s=0.0, duration_s=0.9))
+        monkeypatch.setattr(target_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=0.9))
         recording = recording_of(files, recording_id="r1", group_id="1", session_id=None)
         return backend, GazeTargetExtractor(SimpleNamespace(gaze=GazeSection(), objects=ObjectsSection(names=list(targets)))).run(recording, tmp_path)
 
@@ -334,7 +334,7 @@ def run_angles(tmp_path, monkeypatch):
         monkeypatch.setattr(target_module, "_keypoints_file", lambda config, rid: stored)
         monkeypatch.setattr(target_module, "_face_rows_file", lambda config, rid: face)
         monkeypatch.setattr(target_module, "layout_for", lambda config, create=False: SimpleNamespace(gaze_labels_path=lambda rid: label_file))
-        monkeypatch.setattr(target_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(t_origin_s=0.0, duration_s=0.9))
+        monkeypatch.setattr(target_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=0.9))
         recording = recording_of([video("room.mp4")], recording_id="r1", group_id="1", session_id=None)
         config = SimpleNamespace(gaze=GazeSection(backend="angles", tolerance_deg=tolerance), setup=SimpleNamespace(room=RoomSection(**room)))
         return GazeTargetExtractor(config).run(recording, tmp_path)
@@ -428,7 +428,7 @@ def test_people_measured_on_cameras_of_their_own_are_each_seen_from_theirs(tmp_p
     monkeypatch.setattr(target_module, "_keypoints_file", lambda config, rid: stored)
     monkeypatch.setattr(target_module, "_face_rows_file", lambda config, rid: face)
     monkeypatch.setattr(target_module, "layout_for", lambda config, create=False: SimpleNamespace(gaze_labels_path=lambda rid: tmp_path / "none.json"))
-    monkeypatch.setattr(target_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(t_origin_s=0.0, duration_s=0.9))
+    monkeypatch.setattr(target_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=0.9))
     recording = recording_of([video("parent.mp4", "parent"), video("child.mp4", "child")], recording_id="r1", group_id="1", session_id=None)
     room = RoomSection(
         cameras={"parent.mp4": {"at": [0, 200], "height": 100, "facing": 180}, "child.mp4": {"at": [100, 0], "height": 100, "facing": 0}},
@@ -491,7 +491,7 @@ def test_angles_are_set_against_the_camera_that_read_the_face(tmp_path, monkeypa
     monkeypatch.setattr(target_module, "_keypoints_file", lambda config, rid: stored)
     monkeypatch.setattr(target_module, "_face_rows_file", lambda config, rid: face)
     monkeypatch.setattr(target_module, "layout_for", lambda config, create=False: SimpleNamespace(gaze_labels_path=lambda rid: tmp_path / "none.json"))
-    monkeypatch.setattr(target_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(t_origin_s=0.0, duration_s=0.9))
+    monkeypatch.setattr(target_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=0.9))
     front = video_file("front.mp4", ("parent", "child"), uses=("body", "face"), fps=FPS, offset_s=0.0)
     side = video_file("side.mp4", ("parent", "child"), uses=("gaze",), fps=FPS, offset_s=0.0)
     recording = recording_of([front, side], recording_id="r1", group_id="1", session_id=None)

@@ -114,7 +114,7 @@ def recording():
 def fake_prep_timing(config, recording):
     """The fake media already carry fps and offset; prep only has to supply the window."""
     start, end = _window(recording)
-    return SimpleNamespace(t_origin_s=start, duration_s=end - start)
+    return SimpleNamespace(cuts=[], t_origin_s=start, duration_s=end - start)
 
 
 class AnyVideo(dict):
@@ -180,7 +180,7 @@ def extractor(monkeypatch, offsets):
         monkeypatch.setattr(pose_module, "get_backend", lambda group, name: type(backend))
         monkeypatch.setattr(pose_module, "apply_prep_timing", fake_prep_timing)
         monkeypatch.setattr(
-            pose_module, "load_prep", lambda config, rid: SimpleNamespace(tracks={}, t_origin_s=0.0, duration_s=N_FRAMES / FPS)
+            pose_module, "load_prep", lambda config, rid: SimpleNamespace(cuts=[], tracks={}, t_origin_s=0.0, duration_s=N_FRAMES / FPS)
         )
         return Chain(backend, look, ignore, **pose)
 

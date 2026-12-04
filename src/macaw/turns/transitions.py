@@ -11,7 +11,8 @@ from macaw.config.schema import TurnsSection
 from macaw.extractors import register_extractor
 from macaw.extractors.audio.content.diarization import SHARED_MODE, turn_takers
 from macaw.extractors.base import Extractor, ExtractorResult, QCWarning
-from macaw.extractors.prep import MediaPrepExtractor, load_prep, prep_info_path
+from macaw.extractors.prep import MediaPrepExtractor, cuts_of, load_prep, prep_info_path
+from macaw.project.cuts import TIME_NOT_COUNTED, by_piece, kept_seconds
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -47,14 +48,29 @@ _MIN_SWITCHES = 10
 _OVERLAP_WARN = 0.5
 
 
-def detect_transitions(turns: pd.DataFrame) -> pd.DataFrame:
-    """Gap is positive, overlap negative. Stored per speaker pair, never as A/B.
+def detect_transitions(turns: pd.DataFrame, cuts=()) -> pd.DataFrame:
+    """Gap is positive, overlap negative. Stored per speaker pair, never as A/B. The floor does not pass across a
+    stretch cut out: each kept piece has its own transitions.
 
     The floor passes between the turns that hold it, in order of their start. Consecutive ones are not always by
     different people: a speaker who pauses for longer than max_gap_s with nobody cutting in starts a new turn of their
     own. Those rows are kept as holds so the transition matrix has a diagonal, and every floor transfer statistic
     filters on is_switch. A turn that starts and ends inside a longer turn of somebody else's leaves the floor where it
     was: it gets a row marked within, from the turn it lies in, its offset minus its own length."""
+    pieces = by_piece(turns, cuts)
+    if len(pieces) > 1:
+        return _numbered([_detect(piece) for piece in pieces])
+    return _detect(turns)
+
+
+def _numbered(parts: list[pd.DataFrame]) -> pd.DataFrame:
+    parts = [part for part in parts if not part.empty]
+    out = pd.concat(parts, ignore_index=True) if parts else empty_frame(TRANSITION_SCHEMA).loc[:, _TRANSITION_COLUMNS]
+    out["transition_index"] = np.arange(len(out), dtype=np.int64)
+    return out.loc[:, _TRANSITION_COLUMNS]
+
+
+def _detect(turns: pd.DataFrame) -> pd.DataFrame:
     if len(turns) < 2:
         return empty_frame(TRANSITION_SCHEMA).loc[:, _TRANSITION_COLUMNS]
 
@@ -156,10 +172,13 @@ def classify_overlaps(transitions: pd.DataFrame, *, interruption_s: float, backc
     return out
 
 
-def transitions_from(turns: pd.DataFrame, cfg: TurnsSection) -> pd.DataFrame:
-    return classify_overlaps(
-        detect_transitions(turns), interruption_s=cfg.interruption_overlap_s, backchannel_s=cfg.backchannel_max_s
-    )
+def transitions_from(turns: pd.DataFrame, cfg: TurnsSection, cuts=()) -> pd.DataFrame:
+    """Each kept piece on its own, so whether the floor came back is not read across a stretch cut out."""
+    parts = [
+        classify_overlaps(detect_transitions(piece), interruption_s=cfg.interruption_overlap_s, backchannel_s=cfg.backchannel_max_s)
+        for piece in by_piece(turns, cuts)
+    ]
+    return parts[0] if len(parts) == 1 else _numbered(parts)
 
 
 def floor_rows(transitions: pd.DataFrame) -> pd.DataFrame:
@@ -206,22 +225,26 @@ def floor_transfer_efficiency(transitions: pd.DataFrame, cfg: TurnsSection) -> d
     }
 
 
-def transition_matrix(turns: pd.DataFrame, subject_ids: list[str]) -> pd.DataFrame:
-    """N x N: who held the floor after whom, so talk inside somebody else's turn is left out."""
+def transition_matrix(turns: pd.DataFrame, subject_ids: list[str], cuts=()) -> pd.DataFrame:
+    """N x N: who held the floor after whom, so talk inside somebody else's turn is left out, and within each kept piece."""
     matrix = pd.DataFrame(
         np.zeros((len(subject_ids), len(subject_ids)), dtype=np.int64),
         index=pd.Index(list(subject_ids), name="from_subject"),
         columns=pd.Index(list(subject_ids), name="to_subject"),
     )
-    turns = floor_turns(turns)
-    if len(turns) < 2:
-        return matrix
-
-    speakers = turns.sort_values("t_start", kind="stable")["subject_id"].astype(str).to_numpy()
-    for source, target in zip(speakers, speakers[1:]):
+    for source, target in floor_pairs(turns, cuts):
         if source in matrix.index and target in matrix.columns:
             matrix.loc[source, target] += 1
     return matrix
+
+
+def floor_pairs(turns: pd.DataFrame, cuts=()) -> list[tuple[str, str]]:
+    """(speaker, the next to hold the floor) for every two floor turns in a row that no stretch cut out lies between."""
+    pairs = []
+    for piece in by_piece(floor_turns(turns), cuts):
+        speakers = piece.sort_values("t_start", kind="stable")["subject_id"].astype(str).to_numpy()
+        pairs += list(zip(speakers, speakers[1:]))
+    return pairs
 
 
 def _switch_mask(transitions: pd.DataFrame) -> np.ndarray:
@@ -281,7 +304,7 @@ _SUBJECT_SPECS = {
         "count",
         "sum",
     ),
-    "interruptions_per_minute": ("Interruptions by subject_id per minute of the analysed part, or the segment.", "1/min", "mean"),
+    "interruptions_per_minute": (f"Interruptions by subject_id per minute of the analysed part, or the segment. {TIME_NOT_COUNTED}", "1/min", "mean"),
 }
 
 _PAIR_SPECS = {
@@ -386,7 +409,7 @@ class TransitionExtractor(Extractor):
         turns = load_turns(self.config, recording.recording_id, others=True)
         prep = load_prep(self.config, recording.recording_id)
 
-        transitions = transitions_from(turns, self.config.turns)
+        transitions = transitions_from(turns, self.config.turns, prep.cuts)
         transitions["recording_id"] = recording.recording_id
 
         artifacts = {
@@ -405,17 +428,18 @@ class TransitionExtractor(Extractor):
         if not turns_saved(self.config, recording.recording_id):
             return None
         _, turns = turns_between(self.config, recording.recording_id, start_s, end_s)
-        return self._summary(recording, turns, transitions_from(turns, self.config.turns), (start_s, end_s))
+        cuts = cuts_of(self.config, recording.recording_id)
+        return self._summary(recording, turns, transitions_from(turns, self.config.turns, cuts), (start_s, end_s), cuts)
 
     def segment_warnings(self, recording: Recording, segment: Segment) -> list[QCWarning]:
         if not turns_saved(self.config, recording.recording_id):
             return []
         _, turns = turns_between(self.config, recording.recording_id, segment.start_s, segment.end_s)
-        return self._warnings_over(recording, transitions_from(turns, self.config.turns), (segment.start_s, segment.end_s), f"segment {segment.name}")
+        transitions = transitions_from(turns, self.config.turns, cuts_of(self.config, recording.recording_id))
+        return self._warnings_over(recording, transitions, (segment.start_s, segment.end_s), f"segment {segment.name}")
 
     def _rows(self, recording: Recording, turns, transitions, prep) -> pd.DataFrame:
-        window = (prep.t_origin_s, prep.t_origin_s + prep.duration_s)
-        return concat_long_tables([self._events(recording, transitions), self._summary(recording, turns, transitions, window)])
+        return concat_long_tables([self._events(recording, transitions), self._summary(recording, turns, transitions, (prep.t_origin_s, prep.t_origin_s + prep.duration_s), prep.cuts)])
 
     def _events(self, recording: Recording, transitions) -> pd.DataFrame:
         common = dict(recording_id=recording.recording_id, source=self.name, entities=recording.entities())
@@ -447,9 +471,9 @@ class TransitionExtractor(Extractor):
             )
         return concat_long_tables(frames)
 
-    def _summary(self, recording: Recording, turns, transitions, window: tuple[float, float]) -> pd.DataFrame:
+    def _summary(self, recording: Recording, turns, transitions, window: tuple[float, float], cuts=()) -> pd.DataFrame:
         common = dict(recording_id=recording.recording_id, source=self.name, entities=recording.entities())
-        minutes = (window[1] - window[0]) / 60.0
+        minutes = kept_seconds(cuts, *window) / 60.0
         subject_ids = turn_takers(self.config, recording)
         switches = transitions[_switch_mask(transitions)]
         frames = []
@@ -491,7 +515,7 @@ class TransitionExtractor(Extractor):
                 )
             )
 
-        matrix = transition_matrix(turns, subject_ids)
+        matrix = transition_matrix(turns, subject_ids, cuts)
         pair_median = {
             (str(giver), str(taker)): float(value)
             for (giver, taker), value in switches.groupby(

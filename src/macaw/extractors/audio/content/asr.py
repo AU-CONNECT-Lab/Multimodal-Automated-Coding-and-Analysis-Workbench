@@ -31,7 +31,8 @@ from macaw.extractors.audio.content.diarization import (
 from macaw.extractors.audio.prosody.backends import load_audio
 from macaw.extractors.base import Backend, Extractor, ExtractorResult, QCWarning, distribution_version
 from macaw.extractors.hub import check_hub_model
-from macaw.extractors.prep import MediaPrepExtractor, load_prep
+from macaw.extractors.prep import MediaPrepExtractor, cuts_of, load_prep
+from macaw.project.cuts import TIME_NOT_COUNTED, in_cuts, kept_seconds
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -407,7 +408,7 @@ _EVENT_SPECS = {
 _SUMMARY_SPECS = {
     "n_utterances": ("Utterances attributed to this speaker.", "count"),
     "total_speech_s": ("Seconds this speaker held the floor.", "s"),
-    "speech_fraction": ("Share of the analysed part, or the segment, this speaker was talking.", None),
+    "speech_fraction": (f"Share of the analysed part, or the segment, this speaker was talking. {TIME_NOT_COUNTED}", None),
     "total_words": ("Words this speaker produced.", "count"),
     "words_per_minute": ("Words per minute of their own speech, not of the session.", "word/min"),
     "mean_utterance_s": ("Mean utterance length.", "s"),
@@ -770,6 +771,7 @@ class ASRExtractor(Extractor):
         utterances["n_words"] = (
             utterances["text"].fillna("").astype(str).str.split().str.len().astype("int64")
         )
+        utterances, words = self._without_cuts(recording, utterances, words, prep, warnings)
         dropped = _concat(self._dropped, DROPPED_SCHEMA)
         dropped["recording_id"] = recording.recording_id
         bleed = self._bleed_checks(recording.recording_id)
@@ -837,6 +839,25 @@ class ASRExtractor(Extractor):
             )
         )
         return kept.drop(columns="n_words"), _concat([], WORD_SCHEMA)
+
+    def _without_cuts(self, recording: Recording, utterances: pd.DataFrame, words: pd.DataFrame, prep, warnings: list[QCWarning]):
+        """Lines and words whose middle lies in a stretch cut out, on the prepared-track clock, are left out: the tracks are
+        silent there, so a recogniser's are its own invention, and a person's were cut out of the analysis."""
+        if not prep.cuts:
+            return utterances, words
+        cuts = [(a - prep.t_origin_s, b - prep.t_origin_s) for a, b in prep.cuts]
+        inside = in_cuts((utterances["t_start"].to_numpy(dtype=float) + utterances["t_end"].to_numpy(dtype=float)) / 2.0, cuts)
+        if inside.any():
+            self._keep_dropped(utterances[inside].assign(reason="cut out", detail="in a stretch segment.cut_marks names"))
+            warnings.append(QCWarning(
+                check="asr_cut_out", recording_id=recording.recording_id, subject_id=None, severity="info",
+                message=f"{int(inside.sum())} line(s) lie in a stretch cut out and were left out of the transcript",
+            ))
+            utterances = utterances[~inside].reset_index(drop=True)
+            words = _keep_utterances(words, utterances)
+        if not words.empty:
+            words = words[~in_cuts((words["t_start"].to_numpy(dtype=float) + words["t_end"].to_numpy(dtype=float)) / 2.0, cuts)]
+        return utterances, words.reset_index(drop=True)
 
     def _keep_dropped(self, frame: pd.DataFrame) -> None:
         self.__dict__.setdefault("_dropped", []).append(frame)
@@ -1078,14 +1099,13 @@ class ASRExtractor(Extractor):
         return warnings
 
     def _rows(self, recording: Recording, utterances: pd.DataFrame, prep) -> pd.DataFrame:
-        window = (prep.t_origin_s, prep.t_origin_s + prep.duration_s)
-        return concat_long_tables([self._events(recording, utterances), self._summary(recording, utterances, window)])
+        return concat_long_tables([self._events(recording, utterances), self._summary(recording, utterances, (prep.t_origin_s, prep.t_origin_s + prep.duration_s), prep.cuts)])
 
     def summarise(self, recording: Recording, start_s: float, end_s: float) -> pd.DataFrame | None:
         if not transcript_saved(self.config, recording.recording_id):
             return None
         utterances = transcript_between(self.config, recording.recording_id, start_s, end_s, others=True)
-        return self._summary(recording, utterances, (start_s, end_s))
+        return self._summary(recording, utterances, (start_s, end_s), cuts_of(self.config, recording.recording_id))
 
     def segment_warnings(self, recording: Recording, segment) -> list[QCWarning]:
         if not transcript_saved(self.config, recording.recording_id):
@@ -1121,9 +1141,9 @@ class ASRExtractor(Extractor):
             )
         return concat_long_tables(frames)
 
-    def _summary(self, recording: Recording, utterances: pd.DataFrame, window: tuple[float, float]) -> pd.DataFrame:
+    def _summary(self, recording: Recording, utterances: pd.DataFrame, window: tuple[float, float], cuts=()) -> pd.DataFrame:
         common = dict(recording_id=recording.recording_id, source=self.name, entities=recording.entities())
-        length = window[1] - window[0]
+        length = kept_seconds(cuts, *window)
         frames = []
         for subject_id, group in utterances.groupby("subject_id", dropna=False, observed=True):
             duration = (group["t_end"] - group["t_start"]).to_numpy(dtype=float)

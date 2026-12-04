@@ -11,7 +11,7 @@ import pandas as pd
 from macaw.exceptions import ConfigError, InputNotFoundError, MacawError, UnreadableMediaError
 from macaw.extractors import get_backend, register_extractor
 from macaw.extractors.base import PERSON, SOFTWARE, Backend, Extractor, ExtractorResult, Gate, QCWarning
-from macaw.extractors.prep import MediaPrepExtractor, SourceVideo, VideoPrepExtractor, apply_prep_timing, load_prep, load_video_prep
+from macaw.extractors.prep import MediaPrepExtractor, SourceVideo, VideoPrepExtractor, apply_prep_timing, cuts_of, load_prep, load_video_prep
 from macaw.extractors.video.pose.backends import BACKEND_GROUP, BACKEND_KEYPOINT_SCHEMA, named_backend, resolve_backend
 from macaw.extractors.video.pose.look_names import answer_key, named_by_look
 from macaw.extractors.video.pose.track_repair import (
@@ -29,6 +29,7 @@ from macaw.extractors.video.pose.track_repair import (
     track_quality,
 )
 from macaw.extractors.video.pose.voice_motion import bin_edges, head_motion, speech_activity
+from macaw.project.cuts import FRAMES_NOT_COUNTED, by_piece, frames_cut
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.names import read_names
@@ -193,7 +194,7 @@ BACKEND_NAME = "backend.json"
 
 _DETECT_SPECS = {
     "n_videos_read": ("Videos with frames in the span, which the pose backend was run on.", "count"),
-    "frames_with_anyone": ("Frames in which the backend found anyone, over frames processed.", None),
+    "frames_with_anyone": (f"Frames in which the backend found anyone, over frames processed. {FRAMES_NOT_COUNTED}", None),
 }
 _DETECT_MISSING = {
     "n_videos_read": "Never empty. 0 means no camera recorded in the span.",
@@ -320,7 +321,7 @@ class PoseDetectExtractor(Extractor):
             stop = math.ceil((end - item.offset_s) * fps) + 1
             if stop <= first:
                 continue
-            n_processed += _frames_between(item, start, end)
+            n_processed += _frames_between(item, start, end) - frames_cut(item, start, end, prep.cuts)
             # one more than the setup expects, so that someone else coming into view is seen
             expected = max(len(camera_people(item)), 1) + 1
             frames = backend.infer(
@@ -393,7 +394,8 @@ class PoseDetectExtractor(Extractor):
         times = detections["t"].to_numpy(dtype=float)
         inside = detections[(times >= start_s) & (times <= end_s)]
         n_with_anyone = int(inside.groupby("video", observed=True)["frame"].nunique().sum()) if not inside.empty else 0
-        n_processed = sum(_frames_between(item, start_s, end_s) for item in sources if item.fps)
+        cuts = cuts_of(self.config, recording.recording_id)
+        n_processed = sum(_frames_between(item, start_s, end_s) - frames_cut(item, start_s, end_s, cuts) for item in sources if item.fps)
         return self._summary(recording, _videos_with_frames(sources, start_s, end_s), n_with_anyone, n_processed, (start_s, end_s))
 
     def _summary(self, recording: Recording, n_videos: int, n_with_anyone: int, n_processed: int, window) -> pd.DataFrame:
@@ -525,7 +527,7 @@ class PoseExtractor(Extractor):
             artifacts["owners"] = self._write_json(workspace, "owners.json", owners)
         detections_path = layout_for(self.config, create=False).artifacts_dir(recording.recording_id, PoseDetectExtractor.name) / DETECTIONS_NAME
         boxes = person_boxes(detections_path, keypoints, recording)
-        rows = concat_long_tables([self._rows(recording, keypoints, swaps_by_file, warnings, boxes), self._box_rows(recording, boxes)])
+        rows = concat_long_tables([self._rows(recording, keypoints, swaps_by_file, warnings, boxes, prep.cuts), self._box_rows(recording, boxes)])
         return ExtractorResult(
             rows=rows,
             specs=self._specs(backend, boxed=not boxes.empty),
@@ -719,7 +721,7 @@ class PoseExtractor(Extractor):
         saved = layout.artifacts_dir(recording.recording_id, self.name) / SWAPS_NAME
         events = json.loads(saved.read_text(encoding="utf-8")) if saved.is_file() else {}
         swaps = {name: [event for event in found if start_s <= event["t"] < end_s] for name, found in events.items()}
-        return self._rows(recording, keypoints, swaps, [], self._saved_boxes(recording, start_s, end_s))
+        return self._rows(recording, keypoints, swaps, [], self._saved_boxes(recording, start_s, end_s), cuts_of(self.config, recording.recording_id))
 
     def _saved_boxes(self, recording: Recording, start_s: float, end_s: float) -> pd.DataFrame:
         path = layout_for(self.config, create=False).long_table_path(recording.recording_id) / f"{self.name}.parquet"
@@ -747,7 +749,7 @@ class PoseExtractor(Extractor):
         warnings: list[QCWarning] = []
         seen = set()
         if not keypoints.empty:
-            for subject_id, detection_rate, quality in self._people(recording, keypoints):
+            for subject_id, detection_rate, quality in self._people(recording, keypoints, cuts_of(self.config, recording.recording_id)):
                 seen.add(subject_id)
                 self._quality_warnings(recording, subject_id, detection_rate, quality, warnings, where)
         for person in sorted(set(recording.views("body")) - seen):
@@ -798,6 +800,7 @@ class PoseExtractor(Extractor):
         swaps_by_file: dict[str, list],
         warnings: list[QCWarning],
         boxes: pd.DataFrame | None = None,
+        cuts=(),
     ) -> pd.DataFrame:
         entities = recording.entities()
         common = dict(recording_id=recording.recording_id, source=self.name, entities=entities)
@@ -805,7 +808,7 @@ class PoseExtractor(Extractor):
         t_end = float(keypoints["t"].max())
 
         frames = []
-        for subject_id, detection_rate, quality in self._people(recording, keypoints):
+        for subject_id, detection_rate, quality in self._people(recording, keypoints, cuts):
             own_boxes = {} if boxes is None or boxes.empty else {
                 "mean_box_score": [float(boxes.loc[boxes["subject_id"] == subject_id, BOX_SCORE].mean())]
             }
@@ -856,14 +859,14 @@ class PoseExtractor(Extractor):
             )
         return concat_long_tables(frames)
 
-    def _people(self, recording: Recording, keypoints: pd.DataFrame):
+    def _people(self, recording: Recording, keypoints: pd.DataFrame, cuts=()):
         """Each named person's detection rate and track quality on the camera their body is measured on."""
         views = measured_views(keypoints, recording)
         for subject_id, group in keypoints.groupby("subject_id", dropna=True, observed=True):
             group = group[group["video"] == views[str(subject_id)]]
             n_frames = int(keypoints.loc[keypoints["video"] == views[str(subject_id)], "frame"].nunique())
-            # one person may be several tracker ids joined together; their gaps are what count
-            quality = track_quality(group.assign(track_id=0))
+            # one person may be several tracker ids joined together; their gaps are what count, within each kept piece
+            quality = pd.concat([track_quality(piece.assign(track_id=0)) for piece in by_piece(group, cuts, column="t")], ignore_index=True)
             seen = int(group.loc[group["x"].notna(), "frame"].nunique())
             yield str(subject_id), (seen / n_frames if n_frames else float("nan")), quality
 

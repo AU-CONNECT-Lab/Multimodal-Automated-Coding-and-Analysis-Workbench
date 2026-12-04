@@ -11,7 +11,8 @@ from macaw.config.schema import FaceSection, KinematicsSection, TextSection
 from macaw.exceptions import ConfigError
 from macaw.extractors.audio.content import features as text_module
 from macaw.extractors.audio.content.features import TextFeatureExtractor, any_phrase, is_question, read_phrases, sentences, tokenize
-from macaw.extractors.video.face.shares import FaceShareExtractor, frames_between
+from macaw.extractors.video.face.shares import FaceShareExtractor
+from macaw.project.cuts import frames_between
 from macaw.extractors.video.pose import listening as listening_module
 from macaw.extractors.video.pose.kinematics import UPPER_BODY, upper_body_speed, velocity
 from macaw.extractors.video.pose.listening import ListeningExtractor, alone_spans, within
@@ -48,7 +49,7 @@ def run_text(monkeypatch, tmp_path, rows, **text):
     frame["utterance_index"] = frame.groupby("subject_id").cumcount()
     monkeypatch.setattr(text_module, "load_transcript", lambda config, rid, others=False: frame)
     monkeypatch.setattr(segmentation, "load_turns", lambda config, rid, others=False: segmentation.mark_within(frame))
-    monkeypatch.setattr(text_module, "load_prep", lambda config, rid: SimpleNamespace(t_origin_s=0.0, duration_s=120.0))
+    monkeypatch.setattr(text_module, "load_prep", lambda config, rid: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=120.0))
     recording = SimpleNamespace(recording_id="r1", entities=lambda: ENTITIES)
     extractor = TextFeatureExtractor(SimpleNamespace(text=TextSection(**text)))
     return extractor, extractor.run(recording, tmp_path)

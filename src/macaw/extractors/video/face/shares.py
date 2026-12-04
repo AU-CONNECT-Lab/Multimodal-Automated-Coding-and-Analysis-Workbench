@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import numpy as np
@@ -13,9 +12,10 @@ from macaw.extractors import register_extractor
 from macaw.extractors.base import Extractor, ExtractorResult, Phase, QCWarning
 from macaw.extractors.prep import PREP_INFO_NAME, MediaPrepExtractor, apply_prep_timing
 from macaw.extractors.video.face.au import ACTION_UNITS, FaceExtractor, _face_rows_file
+from macaw.project.cuts import FRAMES_NOT_COUNTED, frames_kept
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
-from macaw.project.recording import MediaFile, Recording
+from macaw.project.recording import Recording
 from macaw.project.segments import clip_points
 from macaw.store.longtable import build_long_rows, concat_long_tables, read_long_table
 from macaw.store.schema import Scale
@@ -57,7 +57,7 @@ class FaceShareExtractor(Extractor):
     def run(self, recording: Recording, workspace: Path) -> ExtractorResult:
         prep = apply_prep_timing(self.config, recording)
         faces = read_long_table(_face_rows_file(self.config, recording.recording_id), recording_id=recording.recording_id)
-        rows = self._rows(recording, faces, prep.t_origin_s, prep.t_origin_s + prep.duration_s)
+        rows = self._rows(recording, faces, prep.t_origin_s, prep.t_origin_s + prep.duration_s, prep.cuts)
         given = set(faces["feature"].astype(str))
         missing = sorted(set(self.config.face.au_above) - given)
         warnings = [
@@ -72,16 +72,16 @@ class FaceShareExtractor(Extractor):
         path = _face_rows_file(self.config, recording.recording_id)
         if not path.is_file():
             return None
-        apply_prep_timing(self.config, recording)
-        return self._rows(recording, read_long_table(path, recording_id=recording.recording_id), start_s, end_s)
+        prep = apply_prep_timing(self.config, recording)
+        return self._rows(recording, read_long_table(path, recording_id=recording.recording_id), start_s, end_s, prep.cuts)
 
-    def _rows(self, recording: Recording, faces: pd.DataFrame, start_s: float, end_s: float) -> pd.DataFrame:
+    def _rows(self, recording: Recording, faces: pd.DataFrame, start_s: float, end_s: float, cuts=()) -> pd.DataFrame:
         faces = clip_points(faces, start_s, end_s, column="t_start")
         thresholds = self.config.face.au_above
         frames = []
         for person, item in sorted(recording.views("face").items()):
             mine = faces[faces["subject_id"].astype(str) == person]
-            total = frames_between(item, start_s, end_s)
+            total = frames_kept(item, start_s, end_s, cuts)
             values = {"t_start": [start_s], "t_end": [end_s], _FOUND: [mine["t_start"].nunique() / total if total else np.nan]}
             for unit, threshold in thresholds.items():
                 measured = mine.loc[mine["feature"].astype(str) == unit, "value"].to_numpy(dtype=float)
@@ -97,7 +97,10 @@ class FaceShareExtractor(Extractor):
 
     def _specs(self) -> list[FeatureSpec]:
         described = {
-            _FOUND: "Share of the frames of the analysed part, on the camera this person's face is read from, in which a face was found and given to them.",
+            _FOUND: (
+                "Share of the frames of the analysed part, on the camera this person's face is read from, in which a face was found "
+                f"and given to them. {FRAMES_NOT_COUNTED}"
+            ),
             **{
                 f"{unit}_above_share": (
                     f"Share of the frames with this person's face in which action unit {int(unit[2:])} ({ACTION_UNITS[unit.upper()]}) "
@@ -115,14 +118,3 @@ class FaceShareExtractor(Extractor):
             )
             for name, description in described.items()
         ]
-
-
-def frames_between(item: MediaFile, start_s: float, end_s: float) -> int:
-    """Frames of a video whose time on the recording clock falls in start_s to end_s, end excluded."""
-    if not item.fps:
-        return 0
-    first = max(math.ceil((start_s - item.offset_s) * item.fps - 1e-9), 0)
-    stop = math.ceil((end_s - item.offset_s) * item.fps - 1e-9)
-    if item.span_s is not None:
-        stop = min(stop, math.floor(item.span_s * item.fps + 1e-9))
-    return max(stop - first, 0)

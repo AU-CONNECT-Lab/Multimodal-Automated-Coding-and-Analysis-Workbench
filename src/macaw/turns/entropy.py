@@ -11,7 +11,8 @@ import pandas as pd
 from macaw.extractors import register_extractor
 from macaw.extractors.audio.content.diarization import turn_takers
 from macaw.extractors.base import Extractor, ExtractorResult, QCWarning
-from macaw.extractors.prep import MediaPrepExtractor, load_prep, prep_info_path
+from macaw.extractors.prep import MediaPrepExtractor, cuts_of, load_prep, prep_info_path
+from macaw.project.cuts import by_piece
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -22,6 +23,7 @@ from macaw.turns.segmentation import TURNS_NAME, TurnStructureExtractor, floor_t
 from macaw.turns.transitions import (
     TRANSITIONS_NAME,
     TransitionExtractor,
+    floor_pairs,
     load_transitions,
     transition_matrix,
     transitions_from,
@@ -64,12 +66,20 @@ def transition_entropy(matrix: pd.DataFrame, *, correct: bool = True) -> float:
 def permutation_entropy(
     series: np.ndarray, *, order: int = 3, normalise: bool = True, correct: bool = True
 ) -> float:
-    values = np.asarray(series, dtype=float)
-    values = values[np.isfinite(values)]
-    if order < 2 or len(values) - order + 1 < 1:
+    return pooled_permutation_entropy([series], order=order, normalise=normalise, correct=correct)
+
+
+def pooled_permutation_entropy(
+    pieces: list[np.ndarray], *, order: int = 3, normalise: bool = True, correct: bool = True
+) -> float:
+    """The patterns of each series counted together, none reaching from one series into the next."""
+    found = [np.asarray(series, dtype=float) for series in pieces]
+    found = [values[np.isfinite(values)] for values in found]
+    found = [values for values in found if len(values) >= order]
+    if order < 2 or not found:
         return np.nan
 
-    windows = np.lib.stride_tricks.sliding_window_view(values, order)
+    windows = np.concatenate([np.lib.stride_tricks.sliding_window_view(values, order) for values in found])
     patterns = np.argsort(windows, axis=1, kind="stable")
     _, counts = np.unique(patterns, axis=0, return_counts=True)
 
@@ -101,12 +111,6 @@ def _talk_time(turns: pd.DataFrame) -> dict[str, float]:
     held = (turns["t_end"] - turns["t_start"]).groupby(turns["subject_id"].astype(str)).sum()
     return {str(name): float(value) for name, value in held.items()}
 
-
-def _speaker_sequence(turns: pd.DataFrame) -> np.ndarray:
-    turns = floor_turns(turns)
-    if turns.empty:
-        return np.empty(0, dtype=object)
-    return turns.sort_values("t_start", kind="stable")["subject_id"].astype(str).to_numpy()
 
 
 _RECORDING_SPECS = {
@@ -259,11 +263,15 @@ class EntropyExtractor(Extractor):
             warnings=self._warnings(recording, turns, transitions, prep),
         )
 
-    def _fto_series(self, transitions: pd.DataFrame) -> np.ndarray:
+    def _fto_series(self, transitions: pd.DataFrame, cuts=()) -> list[np.ndarray]:
+        """The floor transfer offsets in order, a series for each kept piece."""
         if transitions.empty:
-            return np.empty(0, dtype=float)
+            return [np.empty(0, dtype=float)]
         switches = transitions[transitions["is_switch"].astype(bool).to_numpy()]
-        return switches["fto_s"].to_numpy(dtype=float)
+        return [piece["fto_s"].to_numpy(dtype=float) for piece in by_piece(switches, cuts, column="next_start")]
+
+    def _patterns(self, fto: list[np.ndarray]) -> int:
+        return sum(max(len(series) - self.config.turns.permutation_entropy_order + 1, 0) for series in fto)
 
     def _window_edges(self, prep) -> list[tuple[float, float]]:
         cfg = self.config.turns
@@ -271,26 +279,24 @@ class EntropyExtractor(Extractor):
             return []
         hop = window_hop(cfg)
         # entropy cannot be averaged, so windows are recomputed from the turns they contain
-        # rather than rolled up out of the recording-level rows
-        span = prep.duration_s - cfg.window_s
-        if span < 0:
-            return []
-        count = int(math.floor(span / hop)) + 1
-        return [
-            (
-                prep.t_origin_s + index * hop,
-                prep.t_origin_s + index * hop + cfg.window_s,
-            )
-            for index in range(count)
-        ]
+        # rather than rolled up out of the recording-level rows; each kept piece is laid out on its own
+        pieces = [(prep.t_origin_s, prep.duration_s)] if not prep.cuts else [(low, high - low) for low, high in prep.kept()]
+        edges = []
+        for origin, length in pieces:
+            span = length - cfg.window_s
+            if span < 0:
+                continue
+            count = int(math.floor(span / hop)) + 1
+            edges += [(origin + index * hop, origin + index * hop + cfg.window_s) for index in range(count)]
+        return edges
 
-    def _state_values(self, turns: pd.DataFrame, subject_ids: list[str]) -> dict[str, float]:
-        matrix = transition_matrix(turns, subject_ids)
-        speakers = _speaker_sequence(turns)
+    def _state_values(self, turns: pd.DataFrame, subject_ids: list[str], cuts=()) -> dict[str, float]:
+        matrix = transition_matrix(turns, subject_ids, cuts)
+        pairs = floor_pairs(turns, cuts)
         n_states = max(len(subject_ids), 1)
 
         joint = transition_entropy(matrix)
-        conditional = conditional_entropy(speakers[:-1], speakers[1:])
+        conditional = conditional_entropy([a for a, _ in pairs], [b for _, b in pairs])
         even = speaker_entropy(_talk_time(turns))
         return {
             "transition_entropy_bits": joint,
@@ -305,37 +311,36 @@ class EntropyExtractor(Extractor):
         if not turns_saved(self.config, recording.recording_id):
             return None
         _, turns = turns_between(self.config, recording.recording_id, start_s, end_s)
-        return self._summary(recording, turns, transitions_from(turns, self.config.turns), (start_s, end_s))
+        cuts = cuts_of(self.config, recording.recording_id)
+        return self._summary(recording, turns, transitions_from(turns, self.config.turns, cuts), (start_s, end_s), cuts)
 
     def segment_warnings(self, recording: Recording, segment: Segment) -> list[QCWarning]:
         if not turns_saved(self.config, recording.recording_id):
             return []
         _, turns = turns_between(self.config, recording.recording_id, segment.start_s, segment.end_s)
-        transitions = transitions_from(turns, self.config.turns)
-        return self._sample_warnings(recording, turns, transitions, (segment.start_s, segment.end_s), f"segment {segment.name}")
+        cuts = cuts_of(self.config, recording.recording_id)
+        transitions = transitions_from(turns, self.config.turns, cuts)
+        return self._sample_warnings(recording, turns, transitions, (segment.start_s, segment.end_s), f"segment {segment.name}", cuts)
 
     def _rows(self, recording: Recording, turns, transitions, prep) -> pd.DataFrame:
-        window = (prep.t_origin_s, prep.t_origin_s + prep.duration_s)
-        return concat_long_tables([self._summary(recording, turns, transitions, window), self._window_rows(recording, turns, prep)])
+        return concat_long_tables([self._summary(recording, turns, transitions, (prep.t_origin_s, prep.t_origin_s + prep.duration_s), prep.cuts), self._window_rows(recording, turns, prep)])
 
-    def _summary(self, recording: Recording, turns, transitions, window: tuple[float, float]) -> pd.DataFrame:
+    def _summary(self, recording: Recording, turns, transitions, window: tuple[float, float], cuts=()) -> pd.DataFrame:
         cfg = self.config.turns
         common = dict(recording_id=recording.recording_id, source=self.name, entities=recording.entities())
         subject_ids = turn_takers(self.config, recording)
         n_states = max(len(subject_ids), 1)
         frames = []
 
-        fto = self._fto_series(transitions)
-        overall = self._state_values(turns, subject_ids)
-        overall["permutation_entropy_fto_bits"] = permutation_entropy(
+        fto = self._fto_series(transitions, cuts)
+        overall = self._state_values(turns, subject_ids, cuts)
+        overall["permutation_entropy_fto_bits"] = pooled_permutation_entropy(
             fto, order=cfg.permutation_entropy_order, normalise=False
         )
-        overall["permutation_entropy_fto_norm"] = permutation_entropy(
+        overall["permutation_entropy_fto_norm"] = pooled_permutation_entropy(
             fto, order=cfg.permutation_entropy_order, normalise=True
         )
-        overall["permutation_entropy_n"] = float(
-            max(len(fto) - cfg.permutation_entropy_order + 1, 0)
-        )
+        overall["permutation_entropy_n"] = float(self._patterns(fto))
         frames.append(
             build_long_rows(
                 values=pd.DataFrame(
@@ -352,7 +357,7 @@ class EntropyExtractor(Extractor):
 
         # the per-speaker row is the entropy of that speaker's own row of the matrix, which is
         # what makes the two directions comparable
-        matrix = transition_matrix(turns, subject_ids)
+        matrix = transition_matrix(turns, subject_ids, cuts)
         for subject_id in subject_ids:
             given = _shannon(matrix.loc[subject_id])
             frames.append(
@@ -399,12 +404,11 @@ class EntropyExtractor(Extractor):
             )
         return concat_long_tables(frames)
 
-    def _sample_warnings(self, recording: Recording, turns, transitions, window: tuple[float, float], scope: str) -> list[QCWarning]:
+    def _sample_warnings(self, recording: Recording, turns, transitions, window: tuple[float, float], scope: str, cuts=()) -> list[QCWarning]:
         cfg = self.config.turns
         n_states = max(len(turn_takers(self.config, recording)), 1) ** 2
-        n_transitions = max(len(floor_turns(turns)) - 1, 0)
-        fto = self._fto_series(transitions)
-        patterns = max(len(fto) - cfg.permutation_entropy_order + 1, 0)
+        n_transitions = len(floor_pairs(turns, cuts))
+        patterns = self._patterns(self._fto_series(transitions, cuts))
         needed_patterns = _MIN_PER_STATE * math.factorial(cfg.permutation_entropy_order)
         warnings = []
 
@@ -447,7 +451,7 @@ class EntropyExtractor(Extractor):
         cfg = self.config.turns
         window = (prep.t_origin_s, prep.t_origin_s + prep.duration_s)
         n_states = max(len(turn_takers(self.config, recording)), 1) ** 2
-        warnings = self._sample_warnings(recording, turns, transitions, window, "the task window")
+        warnings = self._sample_warnings(recording, turns, transitions, window, "the task window", prep.cuts)
 
         edges = self._window_edges(prep)
         if cfg.window_s and len(edges) < _MIN_WINDOWS:

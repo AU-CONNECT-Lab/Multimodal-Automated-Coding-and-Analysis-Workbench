@@ -10,10 +10,11 @@ import pandas as pd
 from macaw.extractors import register_extractor
 from macaw.extractors.base import Extractor, ExtractorResult, Phase, QCWarning
 from macaw.exceptions import ConfigError
-from macaw.extractors.prep import apply_prep_timing
+from macaw.extractors.prep import apply_prep_timing, cuts_of
 from macaw.extractors.video.objects.review import ObjectReviewGate
 from macaw.extractors.video.objects.touch import slug
 from macaw.extractors.video.objects.track import frame_span, load_objects, load_starts, object_cameras, objects_file, starts_file
+from macaw.project.cuts import FRAMES_NOT_COUNTED, in_cuts, piece_of
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -33,7 +34,7 @@ MEASURES = {
 }
 # measure: (description, unit), one value for the recording or a segment
 SPAN_MEASURES = {
-    "in_view_share": ("Share of the frames in which {thing} is in view on camera {camera}.", None),
+    "in_view_share": ("Share of the frames in which {thing} is in view on camera {camera}. " + FRAMES_NOT_COUNTED, None),
     "longest_gap_s": ("Longest stretch in which {thing} is out of view on camera {camera}.", "s"),
 }
 
@@ -101,7 +102,7 @@ class ObjectPositionExtractor(Extractor):
                 named.append((name, item.name))
                 spans[feature(name, item.name, "in_view")] = values[feature(name, item.name, "in_view")]
             frames.append(build_long_rows(values=values, scale=Scale.FRAME, camera=item.name, **common))
-            frames.append(_coverage(values["t_start"], {key: spans[key] for key in spans if key in values}, common, (prep.t_origin_s, prep.t_origin_s + prep.duration_s)))
+            frames.append(_coverage(values["t_start"], {key: spans[key] for key in spans if key in values}, common, (prep.t_origin_s, prep.t_origin_s + prep.duration_s), prep.cuts))
         warnings = [] if named else [QCWarning(
             check=self.name, recording_id=recording.recording_id, subject_id=None, severity="info",
             message="no thing was followed on any camera, so there are no places to give",
@@ -117,11 +118,12 @@ class ObjectPositionExtractor(Extractor):
         if saved.empty:
             return None
         common = dict(recording_id=recording.recording_id, source=self.name, entities=recording.entities(), subject_id=None)
+        cuts = cuts_of(self.config, recording.recording_id)
         parts = []
         # each camera on its own frames, as the whole run counts them
         for _, own in saved.groupby(saved["camera"].astype(str), sort=True):
             wide = own.pivot_table(index="t_start", columns="feature", values="value", observed=True).sort_index()
-            parts.append(_coverage(pd.Series(wide.index.to_numpy(dtype=float)), {str(key): wide[key].to_numpy() for key in wide.columns}, common, (start_s, end_s)))
+            parts.append(_coverage(pd.Series(wide.index.to_numpy(dtype=float)), {str(key): wide[key].to_numpy() for key in wide.columns}, common, (start_s, end_s), cuts))
         return concat_long_tables(parts)
 
     def _specs(self, named: list[tuple[str, str]], starts: dict) -> list[FeatureSpec]:
@@ -176,15 +178,22 @@ class ObjectPositionExtractor(Extractor):
         ]
 
 
-def _coverage(times: pd.Series, in_view: dict[str, np.ndarray], common: dict, window: tuple[float, float]) -> pd.DataFrame:
-    """Each thing's share of frames in view and its longest time out of view, from its 0/1 in_view per frame."""
+def _coverage(times: pd.Series, in_view: dict[str, np.ndarray], common: dict, window: tuple[float, float], cuts=()) -> pd.DataFrame:
+    """Each thing's share of frames in view and its longest time out of view, from its 0/1 in_view per frame; a frame cut out
+    counts for neither, and no time out of view reaches across a stretch cut out."""
     times = np.asarray(times, dtype=float)
+    kept = ~in_cuts(times, cuts)
+    pieces = piece_of(times, cuts)[kept]
+    times = times[kept]
     period = float(np.median(np.diff(times))) if len(times) > 1 else 0.0
     values = {"t_start": [window[0]], "t_end": [window[1]]}
     for name, seen in in_view.items():
-        seen = np.asarray(seen, dtype=float) > 0.5
+        seen = np.asarray(seen, dtype=float)[kept] > 0.5
         stem = name[: -len("_in_view")]
         values[f"{stem}_in_view_share"] = [float(seen.mean()) if len(seen) else np.nan]
-        gaps = np.diff(np.flatnonzero(np.r_[True, seen, True])) - 1
-        values[f"{stem}_longest_gap_s"] = [float(gaps.max(initial=0)) * period]
+        longest = 0
+        for piece in np.unique(pieces):
+            gaps = np.diff(np.flatnonzero(np.r_[True, seen[pieces == piece], True])) - 1
+            longest = max(longest, int(gaps.max(initial=0)))
+        values[f"{stem}_longest_gap_s"] = [float(longest) * period]
     return build_long_rows(values=pd.DataFrame(values), scale=Scale.RECORDING, **common)

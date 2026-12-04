@@ -16,6 +16,7 @@ from macaw.extractors.audio.prosody.backends import (
 )
 from macaw.extractors.base import Backend, Extractor, ExtractorResult, QCWarning
 from macaw.extractors.prep import MediaPrepExtractor, load_prep
+from macaw.project.cuts import FRAMES_NOT_COUNTED, in_cuts
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording, Subject
@@ -66,7 +67,7 @@ _SUMMARY_SPECS = {
     ),
     "voiced_fraction": (
         "Share of the frames in the analysed part, or the segment, that carried pitch; on a microphone of their own, of the "
-        "frames within their transcribed words.",
+        f"frames within their transcribed words. {FRAMES_NOT_COUNTED}",
         None,
     ),
 }
@@ -179,12 +180,16 @@ class FrameProsodyExtractor(Extractor):
                 measured[key] = self._contours(backend, audio, sr, cfg.frame_step_s, f0_min, f0_max)
             contours = measured[key].copy()
             own = subject.subject_id in prep.tracks
-            counted = len(contours)
+            measures = [column for column in contours.columns if column != "t_start"]
+            # a frame in a stretch cut out was not analysed, so it is neither voiced nor unvoiced
+            kept = ~in_cuts(contours["t_start"].to_numpy(dtype=float) + prep.t_origin_s, prep.cuts)
+            counted = int(kept.sum())
             if spans is not None:
                 alone = inside(contours["t_start"].to_numpy(dtype=float) + prep.t_origin_s, spans)
-                contours.loc[~alone, [column for column in contours.columns if column != "t_start"]] = np.nan
+                contours.loc[~alone, measures] = np.nan
                 # on one's own microphone only one's words count, while a shared one counts every frame
-                counted = int(alone.sum()) if own else counted
+                counted = int((alone & kept).sum()) if own else counted
+            contours.loc[~kept, measures] = np.nan
 
             voiced = contours["f0_hz"].to_numpy(dtype=float)
             median = float(np.nanmedian(voiced)) if np.any(np.isfinite(voiced)) else np.nan
@@ -249,7 +254,7 @@ class FrameProsodyExtractor(Extractor):
             times = mine["t_start"].to_numpy(dtype=float)
             voiced = mine["value"].to_numpy(dtype=float)[(times >= start_s) & (times < high)]
             own = subject_id in prep.tracks
-            counted = (grid >= start_s) & (grid < high) & (inside(grid, spans) if own and spans is not None else True)
+            counted = (grid >= start_s) & (grid < high) & (inside(grid, spans) if own and spans is not None else True) & ~in_cuts(grid, prep.cuts)
             found[subject_id] = (voiced, int(counted.sum()), not own)
         return found
 

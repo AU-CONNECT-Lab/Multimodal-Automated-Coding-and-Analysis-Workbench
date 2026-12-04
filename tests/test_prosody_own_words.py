@@ -56,7 +56,7 @@ def test_a_line_without_word_times_counts_whole(monkeypatch):
 def run_frame(tmp_path, monkeypatch, audio):
     path = tmp_path / "parent.wav"
     write(path, audio)
-    prep = SimpleNamespace(t_origin_s=10.0, duration_s=audio.size / RATE, tracks={"parent": "parent.wav"}, track_path=lambda subject: path)
+    prep = SimpleNamespace(cuts=[], t_origin_s=10.0, duration_s=audio.size / RATE, tracks={"parent": "parent.wav"}, track_path=lambda subject: path)
     monkeypatch.setattr(frame, "load_prep", lambda config, rid: prep)
     recording = SimpleNamespace(
         recording_id="r1",

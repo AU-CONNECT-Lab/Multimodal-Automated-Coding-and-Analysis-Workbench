@@ -15,7 +15,8 @@ from macaw.extractors.audio.content.asr import (
 from macaw.extractors.audio.content.diarization import OTHER
 from macaw.extractors.base import Extractor, ExtractorResult
 from macaw.extractors.hub import check_hub_model
-from macaw.extractors.prep import load_prep
+from macaw.extractors.prep import cuts_of, load_prep
+from macaw.project.cuts import TIME_NOT_COUNTED, kept_seconds, piece_of
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -44,7 +45,7 @@ _SPECS = {
     ),
     "questions_per_minute": (
         "Sentences this speaker ended with a question mark, per minute of the analysed part; it rests on the transcript's "
-        "punctuation.",
+        f"punctuation. {TIME_NOT_COUNTED}",
         "1/min",
     ),
 }
@@ -171,7 +172,7 @@ class TextFeatureExtractor(Extractor):
         from macaw.turns.segmentation import load_turns
 
         turns = load_turns(self.config, recording.recording_id, others=True)
-        frames = [self._summary(recording, transcript, window), self._overlap(recording, turns, window)]
+        frames = [self._summary(recording, transcript, window, prep.cuts), self._overlap(recording, turns, window, prep.cuts)]
         artifacts = {}
         model = self.config.text.embedding_model
         if model is not None:
@@ -181,7 +182,7 @@ class TextFeatureExtractor(Extractor):
             pd.concat([embedded, vectors], axis=1).to_parquet(path, index=False)
             artifacts[EMBEDDINGS_NAME] = path
             every = load_transcript(self.config, recording.recording_id, others=True)
-            frames.append(self._following(recording, window, every, _by_utterance(embedded, vectors)))
+            frames.append(self._following(recording, window, every, _by_utterance(embedded, vectors), prep.cuts))
         return ExtractorResult(rows=concat_long_tables(frames), specs=self._specs(), artifacts=artifacts)
 
     def summarise(self, recording: Recording, start_s: float, end_s: float) -> pd.DataFrame | None:
@@ -190,8 +191,9 @@ class TextFeatureExtractor(Extractor):
         from macaw.turns.segmentation import turns_between
 
         every, turns = turns_between(self.config, recording.recording_id, start_s, end_s)
-        overlap = self._overlap(recording, turns, (start_s, end_s))
-        frames = [self._summary(recording, every[every["subject_id"] != OTHER], (start_s, end_s)), overlap[overlap["scale"] == Scale.RECORDING.value]]
+        cuts = cuts_of(self.config, recording.recording_id)
+        overlap = self._overlap(recording, turns, (start_s, end_s), cuts)
+        frames = [self._summary(recording, every[every["subject_id"] != OTHER], (start_s, end_s), cuts), overlap[overlap["scale"] == Scale.RECORDING.value]]
         path = layout_for(self.config, create=False).artifacts_dir(recording.recording_id, self.name) / EMBEDDINGS_NAME
         if self.config.text.embedding_model is not None and path.is_file():
             saved = pd.read_parquet(path)
@@ -203,10 +205,10 @@ class TextFeatureExtractor(Extractor):
             if cut:
                 again = sentence_embeddings([str(row.text) for row in cut], self.config.text.embedding_model, device=self.config.text.device)
                 vectors.update({(str(row.subject_id), int(row.utterance_index)): again.iloc[i].to_numpy(dtype=float) for i, row in enumerate(cut)})
-            frames.append(self._following(recording, (start_s, end_s), every, vectors))
+            frames.append(self._following(recording, (start_s, end_s), every, vectors, cuts))
         return concat_long_tables(frames)
 
-    def _summary(self, recording: Recording, transcript: pd.DataFrame, window: tuple[float, float]) -> pd.DataFrame:
+    def _summary(self, recording: Recording, transcript: pd.DataFrame, window: tuple[float, float], cuts=()) -> pd.DataFrame:
         transcript = transcript.assign(tokens=transcript["text"].fillna("").astype(str).map(tokenize))
         text = self.config.text
         first = first_use_share(
@@ -216,7 +218,7 @@ class TextFeatureExtractor(Extractor):
             only=None if text.first_use_words is None else read_word_list(text.first_use_words),
         )
         lists = {name: read_phrases(path) for name, path in text.word_lists.items()}
-        minutes = (window[1] - window[0]) / 60.0
+        minutes = kept_seconds(cuts, *window) / 60.0
         frames = []
         for subject_id, spoken in transcript.groupby("subject_id", observed=True):
             tokens = [token for tokens in spoken["tokens"] for token in tokens]
@@ -246,8 +248,8 @@ class TextFeatureExtractor(Extractor):
             )
         return concat_long_tables(frames)
 
-    def _overlap(self, recording: Recording, turns: pd.DataFrame, window: tuple[float, float]) -> pd.DataFrame:
-        found = lexical_overlap(turns, excluded_words(self.config.text.exclude_words))
+    def _overlap(self, recording: Recording, turns: pd.DataFrame, window: tuple[float, float], cuts=()) -> pd.DataFrame:
+        found = lexical_overlap(turns, excluded_words(self.config.text.exclude_words), cuts)
         found = found[(found["taker"] != OTHER) & (found["giver"] != OTHER)]
         common = dict(recording_id=recording.recording_id, source=self.name, entities=recording.entities())
         frames = []
@@ -267,7 +269,7 @@ class TextFeatureExtractor(Extractor):
         return concat_long_tables(frames)
 
     def _following(
-        self, recording: Recording, window: tuple[float, float], every: pd.DataFrame, vectors: dict[tuple[str, int], np.ndarray],
+        self, recording: Recording, window: tuple[float, float], every: pd.DataFrame, vectors: dict[tuple[str, int], np.ndarray], cuts=(),
     ) -> pd.DataFrame:
         # a line in a voice that is no participant's breaks the chain rather than being skipped over
         every = every.sort_values(["t_start", "t_end"], kind="stable")
@@ -276,6 +278,7 @@ class TextFeatureExtractor(Extractor):
         missing = np.full(len(next(iter(vectors.values()))), np.nan)
         keys = [(str(who), int(index)) for who, index in zip(every["subject_id"], every["utterance_index"])]
         ordered = np.array([vectors.get(key, missing) for key in keys])
+        pieces = piece_of(every["t_start"].to_numpy(dtype=float), cuts)
         span = {"t_start": [window[0]], "t_end": [window[1]]}
         return concat_long_tables([
             build_long_rows(
@@ -283,14 +286,14 @@ class TextFeatureExtractor(Extractor):
                 recording_id=recording.recording_id, source=self.name, entities=recording.entities(), subject_id=follower,
                 subject_id_b=followed,
             )
-            for (follower, followed), value in sorted(semantic_following([who for who, _ in keys], ordered).items())
+            for (follower, followed), value in sorted(semantic_following([who for who, _ in keys], ordered, pieces).items())
         ])
 
     def _specs(self) -> list[FeatureSpec]:
         listed = {
             f"{name}_per_minute": (
                 f"Sentences of this speaker holding a word or phrase of the word list {path.name} (text.word_lists {name}), per "
-                "minute of the analysed part.",
+                f"minute of the analysed part. {TIME_NOT_COUNTED}",
                 "1/min", Scale.RECORDING,
             )
             for name, path in self.config.text.word_lists.items()
@@ -430,9 +433,9 @@ def first_use_share(
     return {subject: float(introduced.get(subject, 0)) / len(shared) for subject in speakers}
 
 
-def lexical_overlap(turns: pd.DataFrame, exclude: frozenset[str]) -> pd.DataFrame:
-    """A row per turn taken straight after someone else's: taker, giver, the taker's t_start and t_end, and overlap,
-    the share of the taker's distinct counted words found in the giver's turn."""
+def lexical_overlap(turns: pd.DataFrame, exclude: frozenset[str], cuts=()) -> pd.DataFrame:
+    """A row per turn taken straight after someone else's, with no stretch cut out between them: taker, giver, the
+    taker's t_start and t_end, and overlap, the share of the taker's distinct counted words found in the giver's turn."""
     columns = ["taker", "giver", "t_start", "t_end", "overlap"]
     # only turns that held the floor and said something follow one another in words
     spoken = turns["text"].fillna("").astype(str).str.strip() != ""
@@ -440,22 +443,27 @@ def lexical_overlap(turns: pd.DataFrame, exclude: frozenset[str]) -> pd.DataFram
     turns = turns[spoken].sort_values(["t_start", "t_end"], kind="stable").reset_index(drop=True)
     words = [set(tokenize(str(text))) - exclude for text in turns["text"].fillna("")]
     speakers = turns["subject_id"].astype(str).tolist()
+    pieces = piece_of(turns["t_start"].to_numpy(dtype=float), cuts)
     rows = [
         (speakers[i], speakers[i - 1], float(turns.at[i, "t_start"]), float(turns.at[i, "t_end"]),
          len(words[i] & words[i - 1]) / len(words[i]) if words[i] else np.nan)
         for i in range(1, len(turns))
-        if speakers[i] != speakers[i - 1]
+        if speakers[i] != speakers[i - 1] and pieces[i] == pieces[i - 1]
     ]
     return pd.DataFrame(rows, columns=columns)
 
 
-def semantic_following(speakers: list[str], vectors: np.ndarray) -> dict[tuple[str, str], float]:
-    """Per (follower, followed), the mean cosine similarity of a line to the line just before it by someone else; lines in time order, NaN for one not measured."""
+def semantic_following(speakers: list[str], vectors: np.ndarray, pieces=None) -> dict[tuple[str, str], float]:
+    """Per (follower, followed), the mean cosine similarity of a line to the line just before it by someone else; lines in time order, NaN for one not measured.
+    With pieces, the kept piece of each line, a line does not follow one across a stretch cut out."""
     with np.errstate(invalid="ignore", divide="ignore"):
         unit = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+    pieces = np.zeros(len(speakers), dtype=int) if pieces is None else np.asarray(pieces)
     found: dict[tuple[str, str], list[float]] = {}
     for index in range(1, len(speakers)):
-        if speakers[index] == speakers[index - 1] or not (np.isfinite(unit[index]).all() and np.isfinite(unit[index - 1]).all()):
+        if speakers[index] == speakers[index - 1] or pieces[index] != pieces[index - 1]:
+            continue
+        if not (np.isfinite(unit[index]).all() and np.isfinite(unit[index - 1]).all()):
             continue
         found.setdefault((speakers[index], speakers[index - 1]), []).append(float(unit[index] @ unit[index - 1]))
     return {pair: float(np.mean(values)) for pair, values in found.items()}
