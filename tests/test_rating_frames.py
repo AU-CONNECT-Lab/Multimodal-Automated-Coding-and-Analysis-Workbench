@@ -558,7 +558,12 @@ class TestReports:
 class TestPlan:
     def test_the_plan_gives_what_a_frame_takes_when_the_model_is_loaded(self, monkeypatch, tmp_path, server):
         config = TestRun().framed(tmp_path, server, {"every_s": 5.0, "long_side": 320})
-        monkeypatch.setattr(module, "build_recording", lambda rid, config: None)
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(module, "build_recording", lambda rid, config: SimpleNamespace(recording_id=rid))
+        prepared = []
+        monkeypatch.setattr(module, "load_video_prep", lambda config, rid: {"room": {}})
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: prepared.append(recording.recording_id))
         monkeypatch.setattr(module, "frame_camera", lambda recording: MediaFile(tmp_path / "room.mp4", "video"))
         monkeypatch.setattr(module, "picture_size", lambda path: (640, 480))
         asked = []
@@ -566,6 +571,8 @@ class TestPlan:
         notice = module.frame_cost_notice(config, "coding.rate.seen", ["r1"])
         # the test server serves the model, so it counts as loaded; the frame is scaled to long_side as the step would
         assert "about 1000 tokens" in notice and "grey 320x240 frame" in notice and "12000 tokens a minute" in notice
+        # sized from the prepared copy the frames are taken from, not the camera's own file
+        assert prepared == ["r1"]
         monkeypatch.setattr(VLLMBackend, "loaded", lambda self: False)
         assert module.frame_cost_notice(config, "coding.rate.seen", ["r1"]) is None and len(asked) == 1
 

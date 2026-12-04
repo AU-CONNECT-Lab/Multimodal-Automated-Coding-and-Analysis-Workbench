@@ -769,7 +769,11 @@ def frame_cost_notice(config: MacawConfig, step: str, recording_ids: list[str]) 
     if own.frames is None or not recording_ids or not backend.loaded():
         return None
     try:
-        width, height = picture_size(frame_camera(build_recording(recording_ids[0], config)).frames_path)
+        recording = build_recording(recording_ids[0], config)
+        if load_video_prep(config, recording.recording_id):
+            # the prepared copy, upright and with square pixels, is what the frames are taken from
+            apply_prep_timing(config, recording)
+        width, height = picture_size(frame_camera(recording).frames_path)
         side = own.frames.long_side
         if side and max(width, height) > side:
             width, height = (side, max(round(height * side / width), 1)) if width >= height else (max(round(width * side / height), 1), side)
