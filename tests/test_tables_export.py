@@ -156,6 +156,20 @@ def test_the_marks_come_out_with_their_length_and_notes(project):
     assert pd.isna(found["note"].iloc[0]) and found["note"].iloc[1] == "long one"
     said = pd.read_csv(out / "marks_dictionary.csv").set_index("column")
     assert "0 for a mark of a moment" in said.loc["duration_s", "meaning"] and said.loc["mark", "step"] == "marks.csv"
+    assert found["cut_out"].tolist() == [False, False] and "segment.cut_marks" in said.loc["cut_out", "meaning"]
+
+
+def test_the_marks_cut_out_say_so(project):
+    import yaml
+
+    data = yaml.safe_load(project.config.read_text(encoding="utf-8"))
+    data.setdefault("segment", {})["cut_marks"] = ["talk", "go"]
+    project.config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    rows = ["recording,mark,start_s,end_s,note", "003,talk,4,9,", "003,go,2,2,", "003,cried,10,12,"]
+    Path(project.resolved.project.marks).write_text("\n".join(rows) + "\n", encoding="utf-8")
+    found = pd.read_csv(export(project, "marks") / "marks.csv", dtype={"recording_id": str})
+    # a moment cuts nothing
+    assert dict(zip(found["mark"], found["cut_out"])) == {"go": False, "talk": True, "cried": False}
 
 
 def test_the_voices_heard_come_out_as_the_diarizer_gave_them(project):
