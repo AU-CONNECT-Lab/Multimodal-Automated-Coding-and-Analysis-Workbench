@@ -21,6 +21,7 @@ dependencies = [
   "pympi-ling>=1.70",       # .eaf round trip; pure python and tiny
   "jinja2>=3.1",            # QC report pages
   "openpyxl>=3.1",          # people's coding brought in from Excel
+  "Pillow>=10.0",           # a rating's frames: what one takes on the server, and the crop drawn on one to check
   "tomli>=2.0; python_version < '3.11'",   # camera calibration files
 ]
 

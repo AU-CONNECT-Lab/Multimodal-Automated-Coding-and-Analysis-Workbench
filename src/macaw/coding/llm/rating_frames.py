@@ -190,19 +190,20 @@ def take_frames(
 
 def write_preview(camera: MediaFile, moment: float, crop: Crop, dest: Path, length_s: float) -> Path | None:
     """The whole picture at moment with the crop drawn on it, for a person to check; None where the video does not reach."""
-    from macaw.media.images import read_image, write_image
+    from PIL import Image, ImageDraw, UnidentifiedImageError
 
     at = min(max(camera.own_time(moment), 0.0), max(length_s, 0.0))
     picture = extract_frame(camera.frames_path, at, dest.with_name(f"whole_{dest.name}"), long_side=_PREVIEW_SIDE)
-    image = read_image(picture)
-    picture.unlink(missing_ok=True)
-    if image is None:
+    try:
+        with Image.open(picture) as opened:
+            image = opened.convert("RGB")
+    except (OSError, UnidentifiedImageError):
         return None
-    import cv2
-
-    scale = image.shape[1] / crop.width
+    finally:
+        picture.unlink(missing_ok=True)
+    scale = image.width / crop.width
     x0, y0, x1, y1 = (int(round(value * scale)) for value in crop.box)
-    cv2.rectangle(image, (x0, y0), (x1 - 1, y1 - 1), (40, 200, 255), max(2, image.shape[1] // 320))
-    write_image(dest, image)
+    ImageDraw.Draw(image).rectangle((x0, y0, x1 - 1, y1 - 1), outline=(255, 200, 40), width=max(2, image.width // 320))
+    image.save(dest, "JPEG", quality=90)
     return dest
 

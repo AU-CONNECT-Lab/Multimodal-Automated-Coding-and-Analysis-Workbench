@@ -448,6 +448,16 @@ class TestRun:
         checks = {warning.check: warning.message for warning in result.warnings}
         assert "rating_frames_whole" in checks and "700 tokens" in checks["rating_frame_tokens"]
 
+    def test_the_crop_is_drawn_for_a_person_to_check_without_opencv(self, monkeypatch, tmp_path):
+        from PIL import Image
+
+        monkeypatch.setitem(__import__("sys").modules, "cv2", None)
+        camera = MediaFile(tiny_video(tmp_path / "room.mp4", "color=c=black"), "video", device="room")
+        crop = rating_frames.Crop((80, 60, 240, 180), rating_frames.GIVEN, 320, 240)
+        drawn = rating_frames.write_preview(camera, 5.0, crop, tmp_path / "frames_crop.jpg", 30.0)
+        with Image.open(drawn) as image:
+            assert image.getpixel((81, 120))[0] > 200 and image.getpixel((160, 120))[0] < 40
+
     def test_a_moment_the_video_does_not_reach_shows_no_frame(self, monkeypatch, tmp_path, server):
         config = self.framed(tmp_path, server, {"every_s": 10.0, "crop": "whole"})
         camera = MediaFile(tiny_video(tmp_path / "room.mp4"), "video", device="room", offset_s=15.0)
