@@ -107,4 +107,4 @@ def _write_frame(frame: pd.DataFrame, path: Path) -> None:
         ["recording", "_start", "mark"], kind="stable"
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    order.drop(columns="_start").to_csv(path, index=False, encoding="utf-8")
+    people_tables.write_csv(order.drop(columns="_start"), path)

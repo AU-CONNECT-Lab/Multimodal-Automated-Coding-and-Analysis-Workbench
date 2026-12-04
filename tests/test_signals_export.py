@@ -30,6 +30,9 @@ def test_marks_of_one_name_are_kept_apart_moved_and_removed(tmp_path):
     # a table written by hand needs no note column
     (tmp_path / "marks.csv").write_text("recording,mark,start_s,end_s\n004,cried,3,9\n", encoding="utf-8")
     assert marks_of(config, "004") == [Mark("cried", 3.0, 9.0, "")]
+    # written as the other tables people fill, so a spreadsheet program shows é as é
+    set_mark(config, "004", Mark("pleuré", 10.0, 11.0))
+    assert config.project.marks.read_bytes().startswith(b"\xef\xbb\xbf") and marks_of(config, "004")[-1].name == "pleuré"
 
 
 def test_frame_measures_are_averaged_over_each_sample_and_empty_beyond_the_video():
