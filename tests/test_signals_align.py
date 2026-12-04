@@ -435,3 +435,13 @@ def test_coherence_whose_member_has_no_start_is_said_plainly(tmp_path):
     path = write_coherence(tmp_path / "nirs", {"sub-c003": 10.0, "sub-p003": None})
     with pytest.raises(UnreadableSignalError, match="no start on the shared clock for sub-p003"):
         read_coherence(path)
+
+
+def test_the_video_and_its_offset_that_give_the_search_its_hint_are_inputs(aligned_project):
+    from macaw.project.recording import build_recording
+    from macaw.signals.align import SignalAlignExtractor
+
+    project, config, layout = aligned_project
+    recording = build_recording("003", config)
+    inputs = SignalAlignExtractor(config).inputs_for(recording)
+    assert any(item.path in inputs for item in recording.media if item.kind == "video")

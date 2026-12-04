@@ -257,6 +257,9 @@ class SignalAlignExtractor(Extractor):
         features = layout_for(self.config, create=False).long_table_path(rid)
         paths += [features / f"{step}.parquet" for step, _, _ in HEAD_SOURCES]
         paths.append(marks_path(self.config))
+        # a video's creation time and its offset give the hint the search starts from
+        paths += sorted(item.path for item in recording.media if item.kind == "video")
+        paths.append(layout_for(self.config, create=False).offset_table_path(rid))
         return [path for path in paths if path.is_file()]
 
     def extra_key(self, recording: Recording) -> str:
