@@ -254,6 +254,13 @@ class TestServer:
         assert [part["type"] for part in content] == ["text", "image_url", "text", "image_url"]
         assert content[1]["image_url"]["url"].endswith(backends_module._base64(b"x"))
 
+    def test_a_frame_s_file_name_is_not_part_of_the_question(self):
+        backend, cfg = VLLMBackend(LLMSection(provider="vllm", model="m")), LLMSection(provider="vllm", model="m")
+        first = backends_module.request_key(backend, cfg, "s", "a <frame f00003.jpg> b", 0, 1, [b"x"])
+        # another scale's excerpts moved the frame along in the recording's numbering; the model is sent the same
+        assert backends_module.request_key(backend, cfg, "s", "a <frame f00007.jpg> b", 0, 1, [b"x"]) == first
+        assert backends_module.request_key(backend, cfg, "s", "a <frame f00007.jpg> b", 0, 1, [b"y"]) != first
+
     def test_ollama_says_whether_the_model_reads_pictures_and_what_one_takes(self, monkeypatch):
         backend = OllamaBackend(LLMSection(provider="ollama", model="qwen3-vl:8b"))
         monkeypatch.setattr(OllamaBackend, "_post", lambda self, url, body, headers: {"capabilities": ["completion", "vision"]})

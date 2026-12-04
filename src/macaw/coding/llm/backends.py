@@ -226,7 +226,8 @@ def request_key(
     """Everything an answer depends on; the same key is the same question to the same model."""
     return hash_value({
         "provider": backend.name, "model": backend.key_model(), "temperature": cfg.temperature, "max_tokens": cfg.max_tokens,
-        "think": cfg.think, "system": system, "user": user, "sample": sample, "seed": seed,
+        # a picture's file name never reaches the model, which is sent the picture in its place
+        "think": cfg.think, "system": system, "user": PICTURE_MARK.sub("<frame>", user), "sample": sample, "seed": seed,
         "images": [hashlib.sha256(image).hexdigest() for image in images],
     })
 
