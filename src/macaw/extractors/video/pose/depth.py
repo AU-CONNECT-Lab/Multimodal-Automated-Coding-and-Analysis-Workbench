@@ -19,11 +19,10 @@ from macaw.extractors.prep import VideoPrepExtractor, load_video_prep
 from macaw.extractors.video.pose.cameras import Camera
 from macaw.extractors.video.pose.skeleton import STANDARD_JOINTS
 from macaw.project.layout import layout_for
-from macaw.project.recording import Recording
+from macaw.project.recording import DEPTH_FOLDER, Recording
 from macaw.store import keypoints as keypoints_store
 from macaw.store.schema import KEYPOINT_SCHEMA, LONG_TABLE_SCHEMA, Scale, coerce_frame, empty_frame
 
-DEPTH_FOLDER = "depth"          # in a depth camera's device folder, beside its video
 LENS_FILE = "depth.yaml"
 INFO_NAME = "depth.json"
 QUALITY_NAME = "depth.csv"

@@ -94,6 +94,21 @@ class TestDeviceFolders:
         assert "the side folder also holds a.mxf, which the package does not read as audio or video, so it was left out" in notes
         assert not any(".hidden" in note for note in notes)
 
+    def test_a_depth_camera_s_depth_folder_is_read_not_left_out_and_long_lists_are_cut(self, project):
+        raw = project.parent / "raw"
+        put(raw, "003", "kinect", "color.mp4")
+        (raw / "003" / "kinect" / "depth").mkdir()
+        put(raw, "003", "kinect", "depth/depth.yaml")
+        for frame in range(3):
+            put(raw, "003", "kinect", f"depth/{frame:06d}.png")
+        put(raw, "003", "side", "a.mp4")
+        for index in range(7):
+            put(raw, "003", "side", f"note{index}.txt")
+        write_devices(project, cameras={"kinect": {**camera(), "depth": True}, "side": camera(uses=("body",))})
+        notes = built(project).metadata["setup_notes"]
+        assert not any("kinect" in note for note in notes)
+        assert "the side folder also holds note0.txt, note1.txt, note2.txt, note3.txt, note4.txt and 2 more, which" in notes[0]
+
     def test_the_run_plan_says_what_was_left_unread(self, project):
         put(project.parent / "raw", "003", "front", "clip.vob")
         put(project.parent / "raw", "003", "side", "a.mp4")

@@ -255,12 +255,25 @@ def playable_files(folder: Path) -> list[Path]:
     )
 
 
-def unread_files(folder: Path) -> list[Path]:
-    """Files in folder whose kind the package does not read as audio or video, hidden ones aside."""
+DEPTH_FOLDER = "depth"          # in a depth camera's device folder, beside its video
+# the files a note names before it gives how many more there are
+_NAMED_FILES = 5
+
+
+def unread_files(folder: Path, *, depth: bool = False) -> list[Path]:
+    """Files in folder whose kind the package does not read as audio or video, hidden ones aside, and for a depth camera
+    those in its depth folder, which the depth step reads."""
+    def left_out(parts: tuple[str, ...]) -> bool:
+        return any(part.startswith(".") for part in parts) or (depth and len(parts) > 1 and parts[0] == DEPTH_FOLDER)
+
     return sorted(
-        path for path in folder.rglob("*")
-        if path.is_file() and not any(part.startswith(".") for part in path.relative_to(folder).parts) and media_kind(path) is None
+        path for path in folder.rglob("*") if path.is_file() and not left_out(path.relative_to(folder).parts) and media_kind(path) is None
     )
+
+
+def _named(paths: list[str]) -> str:
+    more = len(paths) - _NAMED_FILES
+    return ", ".join(paths[:_NAMED_FILES]) + (f" and {more} more" if more > 0 else "")
 
 
 def _kinds_read() -> str:
@@ -287,19 +300,19 @@ def scan_devices(root: Path, setup: SetupSection) -> tuple[list[MediaFile], list
     Nothing is read from file names: the folder says which device a file is, the setup whom it records."""
     media: list[MediaFile] = []
     notes: list[str] = []
-    for device in setup.devices():
+    for device, settings in setup.devices().items():
         folder = root / device
         if not folder.is_dir():
             notes.append(f"no {device} folder, so this recording has no {device}")
             continue
         files = playable_files(folder)
-        unread = [path.relative_to(folder).as_posix() for path in unread_files(folder)]
+        unread = [path.relative_to(folder).as_posix() for path in unread_files(folder, depth=bool(getattr(settings, "depth", False)))]
         if not files:
-            held = f"holds only {', '.join(unread)}, which the package does not read as audio or video" if unread else "holds no audio or video file"
+            held = f"holds only {_named(unread)}, which the package does not read as audio or video" if unread else "holds no audio or video file"
             notes.append(f"the {device} folder {held}, so this recording has no {device}" + (f"; it reads {_kinds_read()}" if unread else ""))
             continue
         if unread:
-            notes.append(f"the {device} folder also holds {', '.join(unread)}, which the package does not read as audio or video, so it was left out")
+            notes.append(f"the {device} folder also holds {_named(unread)}, which the package does not read as audio or video, so it was left out")
         if len(files) > 1:
             listed = ", ".join(path.relative_to(folder).as_posix() for path in files)
             raise RecordingNotFoundError(
