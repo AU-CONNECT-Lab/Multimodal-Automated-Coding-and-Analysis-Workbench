@@ -456,3 +456,18 @@ def test_the_methods_say_which_files_were_placed_along_a_line_and_which_coherenc
     assert "drifting apart were placed along a line fitted to the stretches" in text
     assert "none inside the cone of influence, as nirspipe was asked" in text
     assert "inside the cone of influence and in excluded stretches" not in text
+
+
+def test_an_offset_set_by_hand_says_it_leaves_out_a_corrected_drift(aligned_project, monkeypatch):
+    from typer.testing import CliRunner
+
+    from macaw.cli import signals as commands
+    from macaw.cli.main import app
+
+    project, config, layout = aligned_project
+    run_steps(config, layout)
+    # as if the parent's file had been placed along a line for a clock running 300 ppm fast
+    monkeypatch.setattr(commands, "signal_clock", lambda result: (result.offset_s, 1.0003))
+    said = CliRunner().invoke(app, ["set-signal-offset", "-c", str(project), "-r", "003", "--person", "parent", "--offset", "-140", "--by", "t"])
+    assert said.exit_code == 0, said.output
+    assert "had a drift corrected along a line, which an offset set by hand leaves out" in said.output

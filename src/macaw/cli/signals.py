@@ -12,7 +12,7 @@ from macaw.exceptions import MacawError
 from macaw.execution.runner import resolve_recordings
 from macaw.media.align import MANUAL, UNALIGNED, AlignResult, replacing, write_offset_table
 from macaw.project.layout import layout_for
-from macaw.signals.align import FOLLOWS, RECORDING_CLOCK, decided_offsets, describe, needs_person, signal_offsets
+from macaw.signals.align import FOLLOWS, RECORDING_CLOCK, decided_offsets, describe, needs_person, signal_clock, signal_offsets
 from macaw.signals.table import EVERYONE, signal_files, stream_mates
 
 app = typer.Typer()
@@ -117,6 +117,9 @@ def set_offset(
         raise MacawError(f"{person}'s files in {recording} run on {len(clocks)} clocks ({groups}); set each with --file or --stage")
     stamp = datetime.now().isoformat(timespec="seconds")
     decisions = {decision.target: decision for decision in decided_offsets(resolved, recording)}
+    current = signal_offsets(resolved, recording)
+    # an offset by hand is one number, so a clock found running at another rate loses its line
+    lined = [item.key for item in files if item.key in current and abs(signal_clock(current[item.key])[1] - 1.0) > 1e-12]
     for item in files:
         entry = AlignResult(
             reference=RECORDING_CLOCK, target=item.key, offset_s=offset, confidence=None, method=MANUAL,
@@ -125,3 +128,5 @@ def set_offset(
         decisions[item.key] = replacing(entry, decisions.get(item.key), "set by hand")
     write_offset_table(list(decisions.values()), layout.signal_offsets_path(recording))
     typer.echo(f"{recording}: {', '.join(item.key for item in files)} set to {offset:+.3f} s")
+    if lined:
+        typer.echo(f"{recording}: {', '.join(lined)} had a drift corrected along a line, which an offset set by hand leaves out")

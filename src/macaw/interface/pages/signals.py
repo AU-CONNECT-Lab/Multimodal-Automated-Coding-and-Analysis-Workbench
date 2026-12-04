@@ -404,7 +404,8 @@ def offsets_card(own, rid: str, files):
         "Where each file sits",
         ui.table(["Who", "Files", "Offset (s)", "Found", "", ""], rows),
         desc="Recording time = the file's own time + the offset. Files on one row share a clock (a person's SNIRF files, an XDF "
-             "file's streams) and were placed alike, so one offset sets them all; type another to set it by hand.",
+             "file's streams) and were placed alike, so one offset sets them all; type another to set it by hand, which "
+             "leaves out a drift corrected along a line.",
     )
 
 
