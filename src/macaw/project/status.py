@@ -38,8 +38,10 @@ def task_grid(config_path, recordings: list[str]) -> tuple[list[str], list[str],
     """Every step in run order, the ones this project runs, the state of each (recording, step), and what each step needs."""
     config = _settings(config_path)
     everything = build_dag(config, steps())
-    project = set(build_dag(config).topological_order())
-    states = task_states(config, everything, recordings)
+    runs = build_dag(config)
+    project = set(runs.topological_order())
+    # a step of the project's own run waits only on steps that run with it, not on every step that could
+    states = {**task_states(config, everything, recordings), **task_states(config, runs, recordings)}
     failed = failed_last_time(config_path)
     order = [name for name in everything.topological_order() if not issubclass(get_extractor(name), Gate)]
     grid = {}

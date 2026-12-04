@@ -376,7 +376,7 @@ def test_the_status_table_of_a_run_into_another_folder_tells_that_folder(project
     elsewhere, seen, real = resolve_config(project, output_dir=tmp_path / "out2"), [], status.task_states
     monkeypatch.setattr(status, "task_states", lambda config, dag, recordings: seen.append(config.project.output_dir) or real(config, dag, recordings))
     status.write_status(elsewhere, tmp_path / "status.csv")
-    assert [Path(found) for found in seen] == [tmp_path / "out2"]
+    assert seen and {Path(found) for found in seen} == {tmp_path / "out2"}
 
 
 def test_a_failed_step_shows_on_its_own_tile_and_row(project, monkeypatch):
@@ -1569,3 +1569,19 @@ def test_a_command_shown_pastes_as_the_same_arguments():
         assert shown == 'macaw note --text "said \\"stop\\" for $5" ""'
     else:
         assert shlex.split(shown) == argv
+
+
+def test_a_step_of_the_run_is_judged_on_the_steps_that_run_with_it(project, monkeypatch):
+    from macaw.execution.dag import build_dag
+
+    runs = set(build_dag(resolve_config(project)).topological_order())
+
+    def states(config, dag, recordings):
+        # on the dag of every step, a step ordered after one the project never runs looks out of date
+        everything = set(dag.topological_order()) - runs
+        return {task_id_for(rid, name): "stale" if everything else "current" for rid in recordings for name in dag.topological_order()}
+
+    monkeypatch.setattr(status, "task_states", states)
+    _, steps_run, grid, _ = status.task_grid(project, ["003"])
+    assert {grid["003", name] for name in steps_run} == {"current"}
+    assert {state for (_, name), state in grid.items() if name not in runs} == {"stale"}
