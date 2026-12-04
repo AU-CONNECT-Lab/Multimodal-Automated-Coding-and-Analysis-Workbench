@@ -507,3 +507,42 @@ def test_a_kept_offset_is_looked_at_again_once_it_is_placed_along_a_line_or_doub
     assert not same_result(AlignResult(**{**lined.__dict__, "drift_ppm": 2000.0}), lined)
     doubted = AlignResult(**{**kept.__dict__, "doubt": "mark go finds no event of its name near it"})
     assert not same_result(doubted, kept)
+
+
+def marked_line(intercept, ppm, events, **extra):
+    from macaw.media.align import AlignResult
+    from macaw.signals.align import MARKERS
+
+    offsets = [(at, intercept + ppm * 1e-6 * at, 1.0) for at in events]
+    return AlignResult(
+        reference="recording", target="parent_raw", offset_s=float(np.mean([o for _, o, _ in offsets])), confidence=None, method=MARKERS,
+        overlap_s=max(events) - min(events), drift_ppm=ppm, drift_r2=0.99, drift_intercept_s=intercept, segment_offsets=offsets, **extra,
+    )
+
+
+def test_a_kept_line_stands_while_both_ends_of_what_it_covers_stay_put():
+    from macaw.signals.align import same_result
+
+    kept = marked_line(-150.0, 1500.0, [0.0, 100.0, 200.0, 300.0])
+    # more events later on the same line move the mean offset by 0.45 s but the file not at all
+    assert same_result(marked_line(-150.0, 1500.0, [0.0, 100.0, 200.0, 300.0, 600.0, 900.0]), kept)
+    # 0.12 s later at the start and 0.42 s at the end, though the mean moves 0.27 s
+    kept = marked_line(-150.0, 1000.0, [0.0, 200.0, 400.0, 600.0])
+    assert not same_result(marked_line(-149.88, 1500.0, [0.0, 200.0, 400.0, 600.0]), kept)
+
+
+def test_a_doubt_kept_stands_while_only_its_numbers_change():
+    from macaw.media.align import AlignResult
+    from macaw.signals.align import FOLLOWS, same_result
+
+    def doubted(*doubts, method=None):
+        found = marked_line(-150.0, 0.0, [0.0, 300.0], doubt="; ".join(doubts) or None)
+        return AlignResult(**{**found.__dict__, "method": method or found.method})
+
+    kept = doubted("marked go, stop found no event of that name near the others' offset", "the marked events disagree by up to 0.42 s")
+    assert same_result(doubted("marked go found no event of that name near the others' offset", "the marked events disagree by up to 0.43 s"), kept)
+    assert not same_result(doubted("marked go, wave found no event of that name near the others' offset"), kept)
+    assert not same_result(doubted("the marked events disagree by up to 0.43 s", "the IMU finds +1.23 s, 0.51 s away"), kept)
+    # a series following a member keeps the gap it was kept with
+    gap = "child_raw's offset puts it {:+.2f} s from where parent_raw's does"
+    assert not same_result(doubted(gap.format(0.51), method=FOLLOWS), doubted(gap.format(0.52), method=FOLLOWS))

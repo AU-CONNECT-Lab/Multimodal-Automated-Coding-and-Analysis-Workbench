@@ -116,17 +116,50 @@ def _following(result: AlignResult, found: dict[str, AlignResult], cfg) -> Align
     return out
 
 
-def same_result(a: AlignResult, b: AlignResult) -> bool:
-    """Whether a result a person kept still stands: found the same way, with the same doubts, placed along a line in both or
-    in neither, and putting the file within AGREEMENT_S of the same place at the start and the end of what it covers."""
-    if a.method != b.method:
+def same_result(now: AlignResult, kept: AlignResult) -> bool:
+    """Whether a result a person kept still stands: found the same way, with no doubt it did not have, placed along a line in
+    both or in neither, and putting the file within AGREEMENT_S of the same place at the start and the end of what either covers."""
+    if now.method != kept.method:
         return False
-    if a.method == UNALIGNED:
+    if now.method == UNALIGNED:
         return True
-    if (a.doubt or None) != (b.doubt or None) or drift_corrected(a) != drift_corrected(b):
+    if not doubt_kinds(now) <= doubt_kinds(kept) or drift_corrected(now) != drift_corrected(kept):
         return False
-    span = max(a.overlap_s or 0.0, b.overlap_s or 0.0)
-    return abs(a.offset_s - b.offset_s) <= AGREEMENT_S and abs(signal_clock(a)[1] - signal_clock(b)[1]) * span <= AGREEMENT_S
+    (start, end), (other_start, other_end) = _covered(now), _covered(kept)
+    return all(abs(_placed_at(now, kept, at)) <= AGREEMENT_S for at in (min(start, other_start), max(end, other_end)))
+
+
+# a doubt's kind is how it opens, so the number it gives may change without asking again
+_DOUBT_KINDS = ("the marked events disagree", "the IMU finds", "the marks fit")
+_UNPAIRED = re.compile(r"^marked (.+) found no event of that name")
+
+
+def doubt_kinds(result: AlignResult) -> set[str]:
+    """The kinds of doubt a result holds, each mark without a partner a kind of its own; a file that follows a member's
+    keeps its doubts whole, since they say how far the members lie apart."""
+    doubts = [doubt for doubt in (result.doubt or "").split("; ") if doubt]
+    if result.method == FOLLOWS:
+        return set(doubts)
+    kinds = set()
+    for doubt in doubts:
+        if unpaired := _UNPAIRED.match(doubt):
+            kinds |= {f"marked {name}" for name in unpaired.group(1).split(", ")}
+        else:
+            kinds.add(next((kind for kind in _DOUBT_KINDS if doubt.startswith(kind)), doubt))
+    return kinds
+
+
+def _covered(result: AlignResult) -> tuple[float, float]:
+    """Where on the recording clock what placed the file lies: its paired events or matched stretches, else overlap_s from 0."""
+    points = [point[0] for point in result.segment_offsets or ()]
+    return (min(points), max(points)) if points else (0.0, result.overlap_s or 0.0)
+
+
+def _placed_at(now: AlignResult, kept: AlignResult, at: float) -> float:
+    """How much later now than kept puts the moment of the file that kept puts at this time of the recording."""
+    kept_offset, kept_scale = signal_clock(kept)
+    offset, scale = signal_clock(now)
+    return offset + (at - kept_offset) / kept_scale * scale - at
 
 
 def drift_corrected(result: AlignResult) -> bool:
