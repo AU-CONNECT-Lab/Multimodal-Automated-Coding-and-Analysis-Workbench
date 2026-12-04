@@ -260,6 +260,8 @@ def resolve_config(
         sources.update({key: KeySource("cli") for key in _dotted_keys(overrides)})
 
     config = _validate(merged, sources)
+    if recording_data:
+        config._project = resolve_config(project_yaml, cli_overrides=cli_overrides, output_dir=output_dir, work_dir=work_dir)
     # relative paths follow the project's folder, not the shell's cwd, so a project directory
     # keeps working after being copied to another machine
     root = _root(config, project_yaml)

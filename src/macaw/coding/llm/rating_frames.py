@@ -90,20 +90,6 @@ def borrowed_moment(moment: float, start: float, low: float, high: float) -> tup
     return low + offset % length, True
 
 
-def own_crop(config: MacawConfig, recording_id: str, rating: str):
-    """The crop a recording's own settings give a rating's frames; None where they give none."""
-    import yaml
-
-    path = Path(config.project.recording_config_dir) / f"{recording_id}.yaml"
-    if not path.is_file():
-        return None
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    for key in ("coding", "ratings", rating, "frames"):
-        data = data.get(key) if isinstance(data, dict) else None
-    crop = data.get("crop") if isinstance(data, dict) else None
-    return None if crop is None else RatingFrames(crop=crop).crop
-
-
 def frame_camera(recording: Recording) -> MediaFile:
     """The camera read for most people's bodies, the first in the setup among equals, else the recording's main video."""
     videos = [item for item in recording.media if item.kind == "video"]

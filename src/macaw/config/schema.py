@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from macaw.config.fields import added
 
@@ -920,6 +920,8 @@ class MacawConfig(_Section):
     pipeline: PipelineSection = Field(default_factory=PipelineSection)
     # parameters for extractors installed from other packages, keyed by extractor name
     plugins: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    # the project's settings a recording's own file was laid over, from which another recording's are made
+    _project: MacawConfig | None = PrivateAttr(default=None)
     primary: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")

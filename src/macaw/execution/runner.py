@@ -206,6 +206,12 @@ def recording_configs(config: MacawConfig, recording_ids: list[str]) -> dict[str
     return configs
 
 
+def recording_settings(config: MacawConfig, recording_id: str) -> MacawConfig:
+    """Another recording's settings, from those of any: the project's, with that recording's own file laid over them."""
+    project = config._project or config
+    return recording_configs(project, [recording_id])[recording_id]
+
+
 def check_recording_steps(config: MacawConfig, dag, recording_ids: list[str], extractors: list[str] | None) -> None:
     """Steps are planned once for the project, so a recording's own file may not need a step or an input step the plan lacks."""
     planned = {name: dag.dependencies(name) for name in dag.nodes}

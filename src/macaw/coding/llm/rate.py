@@ -24,13 +24,14 @@ from macaw.coding.llm.parsing import parse_rating
 from macaw.coding.llm.prompts import PICTURE_MARK, VOICE, build_rating_prompt
 from macaw.coding.llm.rating_frames import (
     CROP_NAME, FRAME_COLUMNS, FRAMES_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME, borrowed_moment, crop_for, frame_camera,
-    frame_times, own_crop, picture_size, read_borrowed, take_frames, write_preview,
+    frame_times, picture_size, read_borrowed, take_frames, write_preview,
 )
 from macaw.coding.scales import RatingScale, ScaleExample, ScaleSet, read_examples, read_scales, validate_scales
 from macaw.config.hashing import canonical
 from macaw.config.schema import RUN_ONLY_KEYS, LLMSection, MacawConfig, RatingFrames, RatingVersion
 from macaw.exceptions import (
     BackendNotAvailableError, CodebookError, ConfigError, InputNotFoundError, LLMBackendError, RecordingNotFoundError,
+    UnreadableMediaError,
 )
 from macaw.extractors import register_extractor
 from macaw.extractors.audio.content.asr import (
@@ -193,6 +194,15 @@ class RatingExtractor(Extractor):
         rows = rows[rows["recording"] == recording_id].sort_values(["scale", "start_s", "end_s"])
         return {scale: list(zip(group["start_s"], group["end_s"])) for scale, group in rows.groupby("scale", sort=True)}
 
+    def lender_settings(self, lender: str) -> MacawConfig:
+        """The settings the other recording's own steps run with, which choose its camera."""
+        from macaw.execution.runner import recording_settings
+
+        made = self.__dict__.setdefault("_lent", {})
+        if lender not in made:
+            made[lender] = recording_settings(self.config, lender)
+        return made[lender]
+
     def lender(self, recording_id: str) -> str | None:
         """The recording whose frames this one is shown, as frames.from gives; None for its own."""
         own, _ = self.settings(self.config)
@@ -243,7 +253,7 @@ class RatingExtractor(Extractor):
         ]
         made = [path for path in made if path.is_file()]
         try:
-            other = build_recording(lender, self.config)
+            other = build_recording(lender, self.lender_settings(lender))
         except RecordingNotFoundError:
             # the run itself says so
             return made
@@ -286,20 +296,25 @@ class RatingExtractor(Extractor):
         if lender is not None:
             # only this recording's row of the table, and where the other recording's parts lie and how they are cut
             spans = {segment.name: [segment.start_s, segment.end_s] for segment in segments_of(self.config, lender)}
+            try:
+                # the other recording's own setup chooses its camera
+                camera = frame_camera(build_recording(lender, self.lender_settings(lender))).name
+            except (RecordingNotFoundError, UnreadableMediaError):
+                camera = None   # the run itself says so
             key["frames_from"] = {
                 "recording": lender, "segments": {name: spans.get(name) for name in own.segments},
-                "crop": canonical(self._lender_cut(lender, recording.recording_id)),
+                "crop": canonical(self._lender_cut(lender, recording.recording_id)), "camera": camera,
             }
         return canonical(key)
 
     def _lender_cut(self, lender: str, recording_id: str):
-        """How the other recording's frames are cut: a crop its own settings give, else this rating's, except that a box this
-        recording's own settings give belongs to its own camera, so the other's people are cut round instead."""
-        frames = self.settings(self.config)[0].frames
-        given = own_crop(self.config, lender, self.rating)
-        if given is not None:
-            return given
-        return PEOPLE if isinstance(own_crop(self.config, recording_id, self.rating), tuple) else frames.crop
+        """How the other recording's frames are cut: as its own settings cut this rating's frames, with a box of its own or the
+        project's way; a box only this recording's settings give belongs to this recording's camera."""
+        theirs = self.settings(self.lender_settings(lender))[0].frames
+        if theirs is not None:
+            return theirs.crop
+        ours = self.settings(self.config)[0].frames.crop
+        return PEOPLE if isinstance(ours, tuple) else ours
 
     def backend_info(self) -> tuple[str | None, str | None]:
         backend = resolve_llm_backend(self.settings(self.config)[1])
@@ -481,13 +496,14 @@ class RatingExtractor(Extractor):
         if lender is None:
             return recording, {segment: (start, end) for segment, start, end in parts}, settings
         said = f"{rid} is shown the frames of {lender}, as {settings.from_} gives"
+        settings_of_lender = self.lender_settings(lender)
         try:
-            other = build_recording(lender, self.config)
+            other = build_recording(lender, settings_of_lender)
         except RecordingNotFoundError as error:
             raise ConfigError(f"{said}, which is not one of this project's recordings ({error})") from None
         if not load_video_prep(self.config, lender):
             raise InputNotFoundError(f"{said}, whose video is not prepared yet; run prep.video for {lender}, then this step again")
-        apply_prep_timing(self.config, other)
+        apply_prep_timing(settings_of_lender, other)
         prep = load_prep(self.config, lender)
         named = {segment.name: segment for segment in segments_of(self.config, lender)}
         where = {}

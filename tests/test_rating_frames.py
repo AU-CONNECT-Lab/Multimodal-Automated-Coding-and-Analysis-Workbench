@@ -374,22 +374,58 @@ class TestRun:
         pd.DataFrame({"recording": ["r1"], "from_recording": ["r3"]}).to_csv(table_path, index=False)
         assert step.extra_key(build_recording("r1", config)) != before
 
+    def test_the_paired_recording_s_camera_is_chosen_by_its_own_setup(self, tmp_path, server):
+        """r2 was filmed with another setup, where the right camera reads the bodies; r1's setup reads them on the left."""
+        import yaml
+        from setup_helpers import camera, put, write_setup
+
+        from macaw.project.recording import build_recording
+
+        pd.DataFrame({"recording": ["r1"], "from_recording": ["r2"]}).to_csv(tmp_path / "borrowed.csv", index=False)
+        config = self.framed(tmp_path, server, {"every_s": 5.0, "crop": "whole", "from": "borrowed.csv"})
+        project_yaml = tmp_path / "project.yaml"
+        write_setup(project_yaml, cameras={"left": camera(uses=("body",)), "right": camera(uses=("face",))})
+        write_setup(project_yaml, cameras={"left": camera(uses=("face",)), "right": camera(uses=("body",))}, name="other")
+        for rid in ("r1", "r2"):
+            for device in ("left", "right"):
+                put(tmp_path / "raw", rid, device, "a.mp4")
+        own = Path(config.project.recording_config_dir)
+        own.mkdir(parents=True, exist_ok=True)
+
+        def camera_lent(rid_file):
+            for path in own.glob("*.yaml"):
+                path.unlink()
+            if rid_file:
+                (own / f"{rid_file}.yaml").write_text(yaml.safe_dump({"setup": {"name": "other"}}), encoding="utf-8")
+            settings = resolve_config(project_yaml, recording_id="r1")
+            return json.loads(module._VERSIONS["seen"](settings).extra_key(build_recording("r1", settings)))["frames_from"]["camera"]
+
+        # r2's own file chooses its setup, though r1 runs the project's
+        assert camera_lent("r2") == "right"
+        # r1's own file chooses another setup for r1 alone, so r2 keeps the project's
+        assert camera_lent("r1") == "left"
+        assert camera_lent(None) == "left"
+
     def test_the_paired_recording_s_frames_are_cut_to_its_own_box(self, tmp_path, server):
         from macaw.coding.llm.rating_frames import PEOPLE
 
         config = self.framed(tmp_path, server, {"every_s": 5.0, "crop": "whole", "from": "borrowed.csv"})
         own = Path(config.project.recording_config_dir)
         own.mkdir(parents=True, exist_ok=True)
-        step = module._VERSIONS["seen"](config)
-        assert step._lender_cut("r2", "r1") == "whole"
-        # whole and people say how to cut, not where, so they hold on the other camera too
-        (own / "r1.yaml").write_text("coding: {ratings: {seen: {frames: {crop: whole}}}}\n", encoding="utf-8")
-        assert step._lender_cut("r2", "r1") == "whole"
-        # a box r1's own settings give belongs to r1's camera
+
+        def cut():
+            settings = resolve_config(tmp_path / "project.yaml", recording_id="r1")
+            return module._VERSIONS["seen"](settings)._lender_cut("r2", "r1")
+
+        assert cut() == "whole"
+        (own / "r2.yaml").write_text("coding: {ratings: {seen: {frames: {crop: people}}}}\n", encoding="utf-8")
+        assert cut() == PEOPLE
+        # a box r1's own settings give belongs to r1's camera, so r2 is cut the project's way
+        (own / "r2.yaml").unlink()
         (own / "r1.yaml").write_text("coding: {ratings: {seen: {frames: {crop: [0, 0, 100, 100]}}}}\n", encoding="utf-8")
-        assert step._lender_cut("r2", "r1") == PEOPLE
+        assert cut() == "whole"
         (own / "r2.yaml").write_text("coding: {ratings: {seen: {frames: {crop: [10, 20, 110, 220]}}}}\n", encoding="utf-8")
-        assert step._lender_cut("r2", "r1") == (10.0, 20.0, 110.0, 220.0)
+        assert cut() == (10.0, 20.0, 110.0, 220.0)
 
     @pytest.mark.parametrize("row", [{"recording": ["r1x"], "from_recording": ["r2"]}, {"recording": ["r1"], "from_recording": ["r2x"]}])
     def test_a_recording_the_project_does_not_have_is_named_before_the_run(self, tmp_path, server, row):
