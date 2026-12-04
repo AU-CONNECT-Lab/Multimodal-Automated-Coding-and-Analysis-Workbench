@@ -332,6 +332,13 @@ def test_a_table_from_another_device_keeps_its_own_clock_and_its_events_place_it
     run_steps(config, layout)
     found = {entry.target: entry for entry in computed_offsets(config, "003")}
     assert found["child_ecg"].method == MARKERS and found["child_ecg"].offset_s == pytest.approx(-50.0)
+    # one offset for all the child's files would move the table off the place its own events gave it
+    from typer.testing import CliRunner
+
+    from macaw.cli.main import app
+
+    said = CliRunner().invoke(app, ["set-signal-offset", "-c", str(project), "-r", "003", "--person", "child", "--offset", "3.2"])
+    assert said.exit_code != 0 and "run on 2 clocks" in str(said.exception) and "child_ecg" in str(said.exception)
 
 
 def test_coherence_is_averaged_over_the_band_outside_the_cone_as_nirspipe_does():

@@ -91,7 +91,7 @@ def set_offset(
     recording: str = typer.Option(..., "--recording", "-r", help="The recording's id."),
     person: str = typer.Option(None, "--person", help=f"Whose files, as project.roles names them; {EVERYONE} for a file of the whole recording."),
     offset: float = typer.Option(..., "--offset", help="Seconds: recording time = the file's own time + this."),
-    stage: str = typer.Option(None, "--stage", help="Only this stage of theirs. Default: every file of theirs, which share one clock."),
+    stage: str = typer.Option(None, "--stage", help="Only this stage of theirs. Default: every file of theirs, when they share one clock."),
     file: list[str] = typer.Option(None, "--file", help="Instead of --person: a file as signal-offsets names it, repeatable."),
     by: str = typer.Option(None, "--by", help="Who set it. Default: the login name."),
 ) -> None:
@@ -108,6 +108,13 @@ def set_offset(
     if not files:
         said = ", ".join(file) if file else f"a file of {person}{f' at stage {stage}' if stage else ''}"
         raise MacawError(f"the signals table has no {said} in {recording}")
+    clocks: dict[str, list[str]] = {}
+    for item in files:
+        clocks.setdefault(item.clock, []).append(item.key)
+    if not file and len(clocks) > 1:
+        # a table or an XDF stream of theirs keeps a clock of its own, which one offset would move wrongly
+        groups = "; ".join(", ".join(keys) for keys in clocks.values())
+        raise MacawError(f"{person}'s files in {recording} run on {len(clocks)} clocks ({groups}); set each with --file or --stage")
     stamp = datetime.now().isoformat(timespec="seconds")
     decisions = {decision.target: decision for decision in decided_offsets(resolved, recording)}
     for item in files:
