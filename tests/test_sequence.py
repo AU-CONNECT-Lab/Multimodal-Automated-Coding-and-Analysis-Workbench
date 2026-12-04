@@ -203,7 +203,7 @@ def test_each_recordings_annotations_are_sampled_over_its_own_analysed_part(make
     monkeypatch.setattr(export, "_annotation_frames", lambda layout, ids: found)
     monkeypatch.setattr(export, "resolve_config", lambda path, recording_id=None: recording_id)
     windows = {"a": (0.0, 2.0), "b": (100.0, 3.0)}
-    monkeypatch.setattr(prep, "load_prep", lambda config, rid: SimpleNamespace(t_origin_s=windows[rid][0], duration_s=windows[rid][1]))
+    monkeypatch.setattr(prep, "load_prep", lambda config, rid: SimpleNamespace(cuts=[], t_origin_s=windows[rid][0], duration_s=windows[rid][1]))
     export._export_sequence("project.yaml", SimpleNamespace(recordings_dir=tmp_path, output_dir=tmp_path), ["a", "b"], 1.0, tmp_path / "s.csv")
     sequence = pd.read_csv(tmp_path / "s.csv")
     assert list(sequence.loc[sequence["recording_id"] == "a", "t"]) == [0.0, 1.0]
@@ -218,3 +218,14 @@ def test_a_recording_where_nobody_spoke_keeps_everyones_series():
     filled = _with_silent_people(empty, ["p1", "p2"], "r", state_grid(10.0, 12.0, 1.0))
     assert len(filled) == 4 and set(filled["series"]) == {"p1", "p2"} and set(filled["state"]) == {EMPTY_STATE}
     assert list(filled.loc[filled["series"] == "p1", "t"]) == [10.0, 11.0]
+
+
+def test_a_cell_mostly_cut_out_has_no_state():
+    from macaw.store.sequence import to_joint_sequence, to_state_sequence
+
+    talk = pd.DataFrame({"recording_id": "r", "subject_id": ["A", "B"], "t_start": [0.0, 0.0], "t_end": [6.0, 1.0], "label": "speaking"})
+    sequence = to_state_sequence(talk, step_s=1.0, state_column="label", series_columns=("subject_id",), t_start=0.0, t_end=6.0, cuts=[(2.4, 4.0)])
+    a = sequence[sequence["series"] == "A"]["state"]
+    assert a.isna().tolist() == [False, False, True, True, False, False] and set(a.dropna()) == {"speaking"}
+    joint = to_joint_sequence(sequence)["state"]
+    assert joint[0] == "speakingspeaking" and pd.isna(joint[2]) and joint[4] == "speakingnone"

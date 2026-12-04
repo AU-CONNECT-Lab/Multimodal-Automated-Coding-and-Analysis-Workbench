@@ -34,12 +34,14 @@ def to_state_sequence(
     t_start: float | None = None,
     t_end: float | None = None,
     empty_state: str = EMPTY_STATE,
+    cuts=(),
 ) -> pd.DataFrame:
     """Labelled intervals resampled onto a fixed grid: recording_id | series | t | state.
 
     A cell takes the state covering most of it, ties going alphabetically, which is the rule the
     agreement grid already uses. Cells nobody covered get empty_state rather than being left out,
-    because a sequence with holes is not a sequence.
+    because a sequence with holes is not a sequence. A cell at least half in a stretch cut out has
+    no state: nothing was analysed there, which is not the same as nobody doing anything.
     """
     if step_s <= 0:
         raise ValueError("step_s must be positive")
@@ -65,6 +67,7 @@ def to_state_sequence(
         frame["recording_id"] = ""
     present = [column for column in series_columns if column in frame.columns]
 
+    hidden = cut_cells(origin, step_s, n_cells, cuts)
     rows: list[tuple] = []
     for key, group in frame.groupby(["recording_id"] + present, dropna=False, sort=True):
         parts = key if isinstance(key, tuple) else (key,)
@@ -72,7 +75,8 @@ def to_state_sequence(
         series = "|".join(str(part) for part in parts[1:]) or "all"
         coverage = _coverage(group, origin, step_s, n_cells, state_column)
         for index in range(n_cells):
-            rows.append((recording_id, series, origin + index * step_s, _winner(coverage[index], empty_state)))
+            state = None if hidden[index] else _winner(coverage[index], empty_state)
+            rows.append((recording_id, series, origin + index * step_s, state))
 
     return pd.DataFrame(rows, columns=list(SEQUENCE_COLUMNS))
 
@@ -80,6 +84,15 @@ def to_state_sequence(
 def state_grid(t_start: float, t_end: float, step_s: float) -> np.ndarray:
     """The start of every cell from t_start up to t_end."""
     return t_start + np.arange(max(int(np.ceil((t_end - t_start) / step_s - 1e-9)), 0)) * step_s
+
+
+def cut_cells(origin: float, step_s: float, n_cells: int, cuts=()) -> np.ndarray:
+    """Whether each cell of the grid lies at least half in a stretch cut out."""
+    low = origin + np.arange(n_cells) * step_s
+    covered = np.zeros(n_cells)
+    for start, end in cuts:
+        covered += np.clip(np.minimum(low + step_s, end) - np.maximum(low, start), 0.0, None)
+    return covered >= step_s / 2.0
 
 
 def _coverage(
@@ -144,7 +157,8 @@ def to_joint_sequence(sequence: pd.DataFrame, *, separator: str = "") -> pd.Data
     ordered = sequence.sort_values(["recording_id", "t", "series"], kind="stable")
     joined = (
         ordered.groupby(["recording_id", "t"], sort=True)["state"]
-        .apply(lambda states: separator.join(states.astype(str)))
+        # a step cut out in one series is cut out in all of them
+        .apply(lambda states: None if states.isna().any() else separator.join(states.astype(str)))
         .reset_index()
     )
     return joined.loc[:, list(JOINT_COLUMNS)]

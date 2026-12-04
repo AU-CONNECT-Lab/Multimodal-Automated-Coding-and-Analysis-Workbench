@@ -29,6 +29,7 @@ from macaw.store.sequence import (
     EMPTY_STATE,
     floor_intervals,
     speaking_intervals,
+    cut_cells,
     state_grid,
     to_state_sequence,
 )
@@ -548,7 +549,7 @@ def _export_sequence(config_path: Path, layout, recording_ids: list[str], step: 
     for recording_id, frame in found:
         try:
             prep = load_prep(resolve_config(config_path, recording_id=recording_id), recording_id)
-            window = {"t_start": prep.t_origin_s, "t_end": prep.t_origin_s + prep.duration_s}
+            window = {"t_start": prep.t_origin_s, "t_end": prep.t_origin_s + prep.duration_s, "cuts": prep.cuts}
         except MacawError:   # before prep.media the recording's own annotations span it
             window = {}
         pieces.append(to_state_sequence(frame.assign(recording_id=recording_id), step_s=step, **window))
@@ -597,11 +598,12 @@ def _export_talk_sequence(config_path: Path, layout, recording_ids: list[str], o
         series = to_state_sequence(
             intervals, step_s=step, state_column="label",
             series_columns=("subject_id",) if of == "speech" else ("series",),
-            t_start=prep.t_origin_s, t_end=prep.t_origin_s + prep.duration_s,
+            t_start=prep.t_origin_s, t_end=prep.t_origin_s + prep.duration_s, cuts=prep.cuts,
         )
         if of == "speech":
             grid = state_grid(prep.t_origin_s, prep.t_origin_s + prep.duration_s, step)
-            series = _with_silent_people(series, subjects, recording_id, grid)
+            hidden = cut_cells(prep.t_origin_s, step, len(grid), prep.cuts)
+            series = _with_silent_people(series, subjects, recording_id, grid, hidden)
         pieces.append(series)
     if not pieces:
         raise MacawError(f"No {source} output to export. Run it first.")
@@ -612,11 +614,12 @@ def _export_talk_sequence(config_path: Path, layout, recording_ids: list[str], o
     typer.echo(str(out))
 
 
-def _with_silent_people(sequence: pd.DataFrame, subjects: list[str], recording_id: str, grid) -> pd.DataFrame:
-    """Someone who never spoke still gets their series, all none, as do all in a recording where nobody spoke."""
+def _with_silent_people(sequence: pd.DataFrame, subjects: list[str], recording_id: str, grid, hidden=None) -> pd.DataFrame:
+    """Someone who never spoke still gets their series, all none but where a stretch was cut out, as do all in a recording
+    where nobody spoke."""
     missing = [subject for subject in subjects if sequence.empty or subject not in set(sequence["series"])]
     filler = [
-        pd.DataFrame({"recording_id": recording_id, "series": subject, "t": grid, "state": EMPTY_STATE})
+        pd.DataFrame({"recording_id": recording_id, "series": subject, "t": grid, "state": [None if cut else EMPTY_STATE for cut in (hidden if hidden is not None else [False] * len(grid))]})
         for subject in missing
     ]
     return pd.concat([sequence, *filler], ignore_index=True) if filler else sequence
