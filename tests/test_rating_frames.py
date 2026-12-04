@@ -395,6 +395,26 @@ class TestRun:
         with pytest.raises(ConfigError, match="does not have: r[12]x"):
             module._VERSIONS["seen"](config).check_available()
 
+    def test_a_paired_segment_reaching_outside_the_other_s_analysed_part_stops(self, monkeypatch, tmp_path, server):
+        from types import SimpleNamespace
+
+        from macaw.project.layout import layout_for
+        from macaw.project.recording import build_recording
+
+        (tmp_path / "raw" / "r2").mkdir(parents=True)
+        pd.DataFrame({"recording": ["r1"], "from_recording": ["r2"]}).to_csv(tmp_path / "borrowed.csv", index=False)
+        config = self.framed(tmp_path, server, {"every_s": 5.0, "crop": "whole", "from": "borrowed.csv"}, segments=["play"])
+        pd.DataFrame({"recording": ["r1", "r2"], "segment": ["play", "play"], "start_s": [0.0, 90.0], "end_s": [20.0, 130.0]}).to_csv(
+            tmp_path / "segments.csv", index=False
+        )
+        windows = {"r1": (0.0, 24.0), "r2": (100.0, 118.0)}
+        monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(t_origin_s=windows[rid][0], duration_s=windows[rid][1] - windows[rid][0]))
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "load_video_prep", lambda config, rid: {"room": {}})
+        step = module._VERSIONS["seen"](config)
+        with pytest.raises(ConfigError, match="segment play \(90 to 130 s\) reaches outside its analysed part \(100 to 118 s\)"):
+            step.run(build_recording("r1", config), layout_for(config).recording_dir("r1"))
+
     def test_frames_from_a_recording_without_a_prepared_video_stop_with_what_to_run(self, monkeypatch, tmp_path, server):
         from macaw.exceptions import InputNotFoundError
 

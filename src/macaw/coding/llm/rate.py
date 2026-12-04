@@ -495,6 +495,12 @@ class RatingExtractor(Extractor):
                 where[segment] = (prep.t_origin_s, prep.t_origin_s + prep.duration_s)
             elif segment in named:
                 where[segment] = (named[segment].start_s, named[segment].end_s)
+                low, high = prep.t_origin_s, prep.t_origin_s + prep.duration_s
+                if where[segment][0] < low - _EDGE_S or where[segment][1] > high + _EDGE_S:
+                    raise ConfigError(
+                        f"{said}, whose segment {segment} ({where[segment][0]:g} to {where[segment][1]:g} s) reaches outside its "
+                        f"analysed part ({low:g} to {high:g} s), where it has no frames"
+                    )
             else:
                 raise ConfigError(f"{said}, which has no segment {segment} to take them from")
             if where[segment][1] - where[segment][0] <= 0:
