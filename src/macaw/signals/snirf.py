@@ -160,6 +160,12 @@ def read_snirf(path: Path) -> Snirf:
             blocks = _numbered(handle, "nirs")
             if not blocks:
                 raise UnreadableSignalError(f"{path} has no nirs group, so it is not a SNIRF file")
+            if len(blocks) > 1:
+                # such as two people of a hyperscan in one file, which would each be read as the first
+                raise UnreadableSignalError(
+                    f"{path} holds {len(blocks)} measurements ({', '.join(blocks)}), and one file is read as one; save each in "
+                    "a SNIRF file of its own and list each in the signals table"
+                )
             nirs = handle[blocks[0]]
             tags = nirs["metaDataTags"] if "metaDataTags" in nirs else {}
             unit = _text(tags["TimeUnit"]) if "TimeUnit" in tags else "s"
@@ -170,6 +176,11 @@ def read_snirf(path: Path) -> Snirf:
             datas = _numbered(nirs, "data")
             if not datas:
                 raise UnreadableSignalError(f"{path} has no data block")
+            if len(datas) > 1:
+                raise UnreadableSignalError(
+                    f"{path} holds {len(datas)} data blocks ({', '.join(datas)}), and one is read per file; save each in a SNIRF "
+                    "file of its own"
+                )
             block = nirs[datas[0]]
             values = np.asarray(block["dataTimeSeries"][()], dtype=float)
             values = values[:, None] if values.ndim == 1 else values

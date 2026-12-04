@@ -171,3 +171,18 @@ def test_a_table_out_of_time_order_is_read_in_it(tmp_path):
     found, _ = read_table(tmp_path / "hr.csv")
     assert found.times.tolist() == [0.0, 1.0, 2.0, 3.0] and found.data[:, 0].tolist() == [10.0, 11.0, 12.0, 13.0]
     assert found.markers["name"].tolist() == ["a", "b"]
+
+
+@pytest.mark.parametrize("group,copy", [("nirs2", "nirs"), ("data2", "nirs/data1")])
+def test_a_snirf_holding_two_measurements_is_refused_not_read_as_its_first(tmp_path, group, copy):
+    import h5py
+
+    from macaw.exceptions import UnreadableSignalError
+    from macaw.signals.snirf import read_snirf
+
+    path = write_snirf(tmp_path / "hyper.snirf")
+    with h5py.File(path, "a") as handle:
+        parent = handle if group.startswith("nirs") else handle["nirs"]
+        handle.copy(handle[copy], parent, name=group)
+    with pytest.raises(UnreadableSignalError, match=f"holds 2 .*{group}"):
+        read_snirf(path)
