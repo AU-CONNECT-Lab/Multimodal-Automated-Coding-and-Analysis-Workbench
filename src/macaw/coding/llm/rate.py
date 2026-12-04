@@ -41,8 +41,9 @@ from macaw.extractors.audio.content.diarization import OTHER, SHARED_MODE
 from macaw.extractors.audio.prosody.frame import FrameProsodyExtractor
 from macaw.extractors.base import Backend, Extractor, ExtractorResult, QCWarning
 from macaw.extractors.prep import (
-    PREP_INFO_NAME, VIDEO_INFO_NAME, MediaPrepExtractor, VideoPrepExtractor, apply_prep_timing, load_prep, load_video_prep,
+    PREP_INFO_NAME, VIDEO_INFO_NAME, MediaPrepExtractor, VideoPrepExtractor, apply_prep_timing, cuts_of, load_prep, load_video_prep,
 )
+from macaw.project.cuts import in_cuts, kept_seconds, kept_spans, piece_of
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording, build_recording, detect_recordings
@@ -368,27 +369,30 @@ class RatingExtractor(Extractor):
         shot = self._shoot(recording, parts, scales, marked, workspace, note) if own.frames is not None and parts else None
         if parts:
             transcript = read_transcript(files[0])
+            cuts = cuts_of(self.config, rid)
+            # a transcript kept from before a stretch was cut out still has its lines
             lines = rating_lines(transcript)
+            lines = lines[~in_cuts((lines["t_start"].to_numpy(dtype=float) + lines["t_end"].to_numpy(dtype=float)) / 2.0, cuts)].reset_index(drop=True)
             words = read_words(files[1]) if files[1].is_file() else pd.DataFrame()
             talk = talk_spans(self.config, rid, transcript, words, by_voices=True)[0] if self.timed_by_voices(rid) else None
             if set(VOICE) & set(cfg.show):
                 lines = voice_figures(self.config, rid, lines, cfg.show)
             people = [subject.subject_id for subject in recording.subjects]
             for segment, start, end in parts:
-                shown = part_lines(lines, words, start, end, talk)
+                shown = part_lines(lines, words, start, end, talk, cuts)
                 if shown.empty:
                     note("rating_skipped", "info", f"nothing was said in {segment or 'the analysed window'}, so it was not rated")
                     skipped.append((segment, start, end, every, "nothing was said"))
                     continue
                 unmarked = []
                 for scale in scales.scales:
-                    asked = shown if marked is None else excerpt_lines(shown, marked.get(scale.scale, []))
+                    asked = shown if marked is None else excerpt_lines(shown, marked.get(scale.scale, []), cuts)
                     if asked.empty:
                         unmarked.append(scale.scale)
                         continue
                     frames, numbered = shot.shown(segment, scale.scale) if shot else ([], None)
                     system, user = build_rating_prompt(
-                        scale, asked, people=people, minutes=(end - start) / 60.0, show=cfg.show, notes=told, reasons=cfg.reasons,
+                        scale, asked, people=people, minutes=kept_seconds(cuts, start, end) / 60.0, show=cfg.show, notes=told, reasons=cfg.reasons,
                         evidence=own.evidence, examples=examples.get(scale.scale, ()), excerpts=marked is not None,
                         start=start, end=end, frames=frames, every_s=own.frames.every_s if own.frames else None,
                         cropped={PEOPLE: "people", GIVEN: "box"}.get(shot.crop["source"]) if shot else None,
@@ -455,10 +459,14 @@ class RatingExtractor(Extractor):
             )
         wanted: dict[tuple[str, str], list[float]] = {}
         starts = {segment: start for segment, start, _ in parts}
+        cuts = cuts_of(self.config, recording.recording_id)
         for segment, start, end in parts:
             for scale in scales.scales:
                 spans = None if marked is None else marked.get(scale.scale, [])
                 if spans is None or spans:
+                    # no frame is taken in a stretch cut out, which is black; each kept piece starts its own
+                    if cuts:
+                        spans = [kept for low, high in (spans or [(start, end)]) for kept in kept_spans(cuts, low, high)]
                     wanted[(segment, scale.scale)] = frame_times(start, end, settings.every_s, spans)
         # each (segment, moment) shown: the moment it is taken at on the source's clock, and whether that went round
         at: dict[tuple[str, float], tuple[float, bool]] = {}
@@ -637,9 +645,9 @@ def rating_lines(transcript: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def part_lines(lines: pd.DataFrame, words: pd.DataFrame, start: float, end: float, talk: pd.DataFrame | None = None) -> pd.DataFrame:
+def part_lines(lines: pd.DataFrame, words: pd.DataFrame, start: float, end: float, talk: pd.DataFrame | None = None, cuts=()) -> pd.DataFrame:
     """The lines within start to end, cut at its edges, on the recording's clock, with the pause or overlap before each: by
-    the lines themselves, or with talk by the voices they were said in."""
+    the lines themselves, or with talk by the voices they were said in; none before the first line after a stretch cut out."""
     columns = ["n_words"] if "n_words" not in lines.columns else []
     source = lines.assign(n_words=lines["text"].str.split().str.len()) if columns else lines
     cut = cut_transcript(source, words, start, end)
@@ -647,18 +655,23 @@ def part_lines(lines: pd.DataFrame, words: pd.DataFrame, start: float, end: floa
     cut["line"] = np.arange(1, len(cut) + 1)
     gaps = voice_gaps(cut, clip_talk(talk, start, end)) if talk is not None else cut["t_start"] - cut["t_end"].cummax().shift()
     cut["gap_before"] = gaps
+    if len(cuts) and len(cut):
+        pieces = piece_of(cut["t_start"].to_numpy(dtype=float), cuts)
+        cut.loc[np.r_[False, pieces[1:] != pieces[:-1]], "gap_before"] = np.nan
     return cut
 
 
-def excerpt_lines(shown: pd.DataFrame, spans: list[tuple[float, float]]) -> pd.DataFrame:
+def excerpt_lines(shown: pd.DataFrame, spans: list[tuple[float, float]], cuts=()) -> pd.DataFrame:
     """The lines of shown that overlap one of spans, both on the recording's clock, whole and numbered again; opens marks
-    the first line of each run of lines that followed one another."""
+    the first line of each run of lines that followed one another, with no stretch cut out between them."""
     keep = np.zeros(len(shown), dtype=bool)
     for low, high in spans:
         keep |= (shown["t_end"].to_numpy(dtype=float) >= low) & (shown["t_start"].to_numpy(dtype=float) <= high)
     position = np.flatnonzero(keep)
     kept = shown.iloc[position].reset_index(drop=True)
-    return kept.assign(opens=np.r_[True, np.diff(position) > 1][: len(kept)], line=np.arange(1, len(kept) + 1))
+    pieces = piece_of(kept["t_start"].to_numpy(dtype=float), cuts)
+    opens = np.r_[True, (np.diff(position) > 1) | (pieces[1:] != pieces[:-1])][: len(kept)]
+    return kept.assign(opens=opens, line=np.arange(1, len(kept) + 1))
 
 
 EXCERPT_COLUMNS = ("recording", "scale", "start_s", "end_s")

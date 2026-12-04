@@ -173,7 +173,7 @@ def transcribed(config_path, talk=TALK, *, where=None, rid="r1"):
 
 
 def rate(monkeypatch, config, name, window=(0.0, 60.0), rid="r1"):
-    monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(t_origin_s=window[0], duration_s=window[1] - window[0]))
+    monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(cuts=[], t_origin_s=window[0], duration_s=window[1] - window[0]))
     step = module._VERSIONS[name](config)
     result = step.run(build_recording(rid, config), layout_for(config).recording_dir(rid))
     # as the runner does once a task has finished
@@ -1144,3 +1144,16 @@ class TestExcerpts:
     def test_excerpts_and_segments_do_not_go_together(self):
         with pytest.raises(ValidationError, match="excerpts or segments"):
             CodingSection.model_validate({"ratings": {"both": {"scales": "s.yaml", "excerpts": "e.csv", "segments": ["a"]}}})
+
+
+def test_no_pause_is_shown_across_a_stretch_cut_out_and_an_excerpt_opens_again_after_one():
+    from macaw.coding.llm.rate import excerpt_lines, part_lines
+
+    lines = pd.DataFrame({
+        "subject_id": ["parent", "child", "parent"], "speaker": ["parent", "child", "parent"], "utterance_index": [0, 0, 1],
+        "t_start": [1.0, 3.0, 12.0], "t_end": [2.0, 4.0, 13.0], "text": ["one", "two", "three"],
+    })
+    shown = part_lines(lines, pd.DataFrame(), 0.0, 20.0, cuts=[[5.0, 10.0]])
+    assert shown["gap_before"].isna().tolist() == [True, False, True] and shown.loc[1, "gap_before"] == pytest.approx(1.0)
+    assert part_lines(lines, pd.DataFrame(), 0.0, 20.0).loc[2, "gap_before"] == pytest.approx(8.0)
+    assert excerpt_lines(shown, [(0.0, 20.0)], [[5.0, 10.0]])["opens"].tolist() == [True, False, True]
