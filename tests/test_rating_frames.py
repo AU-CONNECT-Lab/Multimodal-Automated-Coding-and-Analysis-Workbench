@@ -400,6 +400,8 @@ class TestRun:
         table = pd.read_parquet(result.artifacts["frames.parquet"])
         assert table["from_t"].tolist() == [100.0, 105.0, 110.0, 115.0, 102.0]
         assert table["shown"].tolist() == [True, False, False, True, True] and len(sent_pictures(server.requests[0])) == 3
+        checks = {warning.check: warning.message for warning in result.warnings}
+        assert checks["rating_frames_lent_cut"].startswith("2 of 5 moments fall in a stretch cut out of r2") and "rating_frames_unseen" not in checks
 
     def test_the_moments_of_a_part_kept_stay_on_its_own_frames(self):
         from macaw.coding.llm.rating_frames import nearest_frame_cut, on_kept_frames
@@ -575,6 +577,25 @@ class TestRun:
         drawn = rating_frames.write_preview(camera, 5.0, crop, tmp_path / "frames_crop.jpg", 30.0)
         with Image.open(drawn) as image:
             assert image.getpixel((81, 120))[0] > 200 and image.getpixel((160, 120))[0] < 40
+
+    def test_moments_are_told_of_only_for_the_parts_a_prompt_went_out_for(self):
+        from macaw.coding.llm.rating_frames import FRAME_COLUMNS
+
+        # part a is not rated: its last moment lies past the video and went round; part b's second lies in r2's cut
+        rows = [
+            ("a", "", pd.NA, "f1.jpg", 0.0, "r2", 100.0, False, "room", 0.0, True),
+            ("a", "", pd.NA, None, 5.0, "r2", 101.0, True, "room", 1.0, False),
+            ("b", "", pd.NA, "f2.jpg", 10.0, "r2", 104.0, False, "room", 4.0, True),
+            ("b", "", pd.NA, None, 15.0, "r2", 106.0, False, "room", 6.0, False),
+            ("b", "", pd.NA, None, 20.0, "r2", 130.0, False, "room", 30.0, False),
+        ]
+        shot = module.Shot({}, {}, {}, pd.DataFrame(rows, columns=FRAME_COLUMNS), {}, {}, "", "the frames shown are r2's", frozenset({("b", 15.0)}))
+        told = {check: message for check, _, message in shot.moments_told({("b", "")})}
+        assert told["rating_frames_borrowed"] == "the frames shown are r2's"
+        assert told["rating_frames_unseen"].startswith("1 of 3 moments fall where the video does not reach")
+        assert told["rating_frames_lent_cut"].startswith("1 of 3 moments fall in a stretch cut out of r2")
+        told = {check: message for check, _, message in shot.moments_told({("a", ""), ("b", "")})}
+        assert "1 of them were taken again" in told["rating_frames_borrowed"] and told["rating_frames_unseen"].startswith("2 of 5")
 
     def test_a_frame_is_counted_on_the_server_only_when_something_is_left_to_ask(self, monkeypatch, tmp_path, server):
         config = self.framed(tmp_path, server)
