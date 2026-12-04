@@ -394,7 +394,7 @@ class AlignReviewGate(Gate):
 @register_extractor
 class MediaPrepExtractor(Extractor):
     name = "prep.media"
-    version = "0.5.1"
+    version = "0.5.2"
     scale = Scale.RECORDING
     group = "prep"
     phase = Phase.PREP
