@@ -371,7 +371,7 @@ Run one of the following commands in the project folder. Each reports where it s
 : For each participant, whether they are speaking at each second, for sequence analysis; `--of floor` gives whose turn it is, and `--of annotations` the codes. Each recording is sampled over its own analysed part, and a participant who never speaks still has a series.
 
 `macaw export -f eaf`
-: One ELAN file per recording containing the machine codes, as a starting point for manual coding, which can be imported again ({ref}`own-coding`). Every linked file is placed by its offset, so all play in step in ELAN. ELAN accepts no negative offset, so its time 0 is the moment the last file began; the file records that moment, and importing it again puts every time back on the recording's clock. Codes that start before that moment are not in the file, and the export says how many. A drift correction is not carried into ELAN, and the export names any file it concerns.
+: One ELAN file per recording containing the machine codes, as a starting point for manual coding, which can be imported again ({ref}`own-coding`), and the marks made on the Segments and Signals pages ({ref}`marks`) on tiers of their own. A mark of a moment is 40 ms long there, as ELAN holds no annotation without length, and marks that overlap take a further tier; importing the file leaves the marks out, since `marks.csv` keeps them. Every linked file is placed by its offset, so all play in step in ELAN. ELAN accepts no negative offset, so its time 0 is the moment the last file began; the file records that moment, and importing it again puts every time back on the recording's clock. Codes that start before that moment are not in the file, and the export says how many. A drift correction is not carried into ELAN, and the export names any file it concerns.
 
 `macaw export -f skeleton`
 : Each participant's body keypoints frame by frame, one CSV per recording, in pixels with the detector's confidence for each point. With several calibrated cameras ({ref}`three-d`), a second file gives the points in metres.
@@ -398,7 +398,10 @@ Run one of the following commands in the project folder. Each reports where it s
 `macaw export -f warnings`
 : The warnings of the quality checks for every recording, each value a warning gives in a column of its own, and the moments the checks point to.
 
-Each of these five writes a folder of tables, each table across all recordings with a data dictionary beside it.
+`macaw export -f marks`
+: The marks made on the Segments and Signals pages ({ref}`marks`), with their start, end, length (0 for a moment) and note.
+
+Each of these six writes a folder of tables, each table across all recordings with a data dictionary beside it.
 
 `macaw export -f signals` and `macaw export -f nirspipe`
 : Signals recorded alongside, such as fNIRS, with the measures on each file's own samples, and events and stretches to leave out for nirspipe ({ref}`signals`).

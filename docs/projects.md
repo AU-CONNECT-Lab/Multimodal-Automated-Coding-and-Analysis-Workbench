@@ -29,6 +29,13 @@ dyad02,free_play,28,330
 
 Times are in seconds from the start of the recording's main video (with several devices, of the file the others are aligned to). Segments may overlap, and a recording without rows is summarised only as a whole. After saving, press **Run**: only the summaries within the segments are computed, so a segment can be moved without processing the recording again.
 
+(marks)=
+### Marks
+
+Below the *Segments* lane, the *Marks* lane holds what a researcher notes while watching, such as an experimenter entering the room or a toy falling out of reach. Dragging along an empty stretch of the lane marks a stretch; pressing M marks the moment at which the player stands, playing or paused (not while typing in a field). A new mark takes the name of the previous one. Clicking a mark selects it, to rename it, write a note, change its times (a moment has one time, *At*, which **Here** sets to where the player stands) or remove it. Marks are saved in `marks.csv` next to `project.yaml`, one row per mark with the columns `recording`, `mark`, `start_s`, `end_s` and `note`, on the recording's clock; a moment has the same `start_s` and `end_s`. The Signals page edits the same marks, and the Review page shows them beside the codes without editing them.
+
+Marks change no measure. `macaw export -f marks` writes them as one table across the recordings, and `macaw export -f eaf` puts them in each recording's ELAN file. A mark whose name is that of an event a signal file recorded is used to place that file on the recording's clock on the next run ({ref}`signals`).
+
 ### How a segment is summarised
 
 :::{important}
