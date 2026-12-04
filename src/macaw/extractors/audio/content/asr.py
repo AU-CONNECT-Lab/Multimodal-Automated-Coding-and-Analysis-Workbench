@@ -426,8 +426,9 @@ _MISSING = {
     ),
     "speech_rate_wps": "Empty for an utterance of no length. 0 means an utterance without text.",
     "asr_confidence": (
-        "Empty where the recogniser gave no confidence for the utterance: always for a transcript a person corrected, with "
-        "whisperx on a person's own microphone when text.word_timestamps is off, and where none of its words was scored."
+        "Empty where the recogniser gave no confidence for the utterance: always with qwen3, which gives none, and for a "
+        "transcript a person corrected, with whisperx on a person's own microphone when text.word_timestamps is off, and "
+        "where none of its words was scored."
     ),
     "total_words": f"Empty, not 0, where {_UNTRANSCRIBED}. 0 means their utterances held no text.",
     "words_per_minute": f"Empty where their utterances have no length, and where {_UNTRANSCRIBED}.",

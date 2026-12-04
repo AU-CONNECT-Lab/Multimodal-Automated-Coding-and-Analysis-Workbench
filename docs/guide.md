@@ -296,7 +296,7 @@ pose:
   min_confidence_by_role: {child: 0.2}
 ```
 
-Both values are applied when the detections are read, so changing them repeats only the naming of people (`pose.keypoints`) and the steps that follow, not the detection. Points kept at a lower confidence are less reliable, which the review frames of the quality-control report show.
+Both values are applied when the detections are read, so changing them repeats only the naming of people (`pose.keypoints`) and the steps that follow, not the detection. Points kept at a lower confidence are less reliable, which the review frames of the quality-control report show. Each pose backend scores its points in its own way (ViTPose, for instance, gives the peak of a heat map rather than a probability that the point is visible), so after changing `pose.backend` the share of missing points in the quality-control report is worth a look before keeping the same values.
 
 ### Voices on the shared microphone
 
