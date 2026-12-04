@@ -227,3 +227,14 @@ def test_each_file_stacks_its_pairs_as_rows_on_one_scale_with_its_events():
     # points travel as 16-bit integers with gaps kept, fine enough for a row a few pixels high
     packed = unpack(stack([("a", [("a", "#000", times, np.where(times < 10, np.sin(times), np.nan))])], 20.0)["rows"][0]["series"][0]["packed"])
     assert np.isnan(packed[-1]) and np.nanmax(np.abs(packed)) == pytest.approx(1.0, abs=0.1)
+
+
+def test_two_files_of_a_run_ending_a_few_samples_apart_give_one_events_table():
+    from macaw.signals.export import same_run_events
+
+    raw = pd.DataFrame({"onset": [1.0, 50.0], "duration": [2.0, 10.0], "trial_type": ["a", "free_play"]})
+    # the processed copy ends 0.1 s sooner, which cuts the stretch running to the end
+    processed = raw.assign(duration=[2.0, 9.9], onset=[1.0, 50.0000001])
+    assert same_run_events(raw, processed)["duration"].tolist() == [2.0, 10.0]
+    assert same_run_events(raw, raw.assign(onset=[1.0, 49.0])) is None
+    assert same_run_events(raw, raw.iloc[:1]) is None

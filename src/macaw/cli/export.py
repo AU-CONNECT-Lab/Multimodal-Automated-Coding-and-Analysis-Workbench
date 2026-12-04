@@ -412,7 +412,7 @@ def _export_nirspipe(config_path: Path, resolved, layout, recording_ids: list[st
     and a --bad-spans table of the marks signals.bad_marks names."""
     from macaw.project.segments import segments_of
     from macaw.signals.export import (
-        bad_span_rows, bids_entities, event_spans, events_name, events_template, on_file, ready_clock, write_tsv,
+        bad_span_rows, bids_entities, event_spans, events_name, events_template, on_file, ready_clock, same_run_events, write_tsv,
     )
     from macaw.signals.marks import marks_of
     from macaw.signals.read import load_info
@@ -449,11 +449,14 @@ def _export_nirspipe(config_path: Path, resolved, layout, recording_ids: list[st
                 found, cut = on_file(spans, clock, info["start_s"], info["end_s"])
                 outside += cut
                 name = events_name(entities)
-                if name in events and not events[name].equals(found):
-                    raise MacawError(
-                        f"{name}: {item.path.name} gets other events than another file of the same run; they do not share "
-                        "a clock (a cut copy, or offsets set apart by hand)"
-                    )
+                if name in events:
+                    joined = same_run_events(events[name], found)
+                    if joined is None:
+                        raise MacawError(
+                            f"{name}: {item.path.name} gets other events than another file of the same run; they do not share "
+                            "a clock or a first sample (a cut copy, or offsets set apart by hand)"
+                        )
+                    found = joined
                 events[name] = found
                 templates.add(events_template(entities))
             if not left_out.empty:

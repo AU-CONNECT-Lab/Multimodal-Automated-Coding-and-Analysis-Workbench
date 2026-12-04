@@ -141,6 +141,16 @@ def on_file(spans: pd.DataFrame, clock: tuple[float, float], first_s: float, las
     return out.sort_values(["onset", "trial_type"], kind="stable").reset_index(drop=True), int((~inside).sum())
 
 
+def same_run_events(kept: pd.DataFrame, found: pd.DataFrame) -> pd.DataFrame | None:
+    """The events two files of one run agree on, each as long as the longer file holds it, as where one ends a few samples
+    sooner; None where their events differ."""
+    if len(kept) != len(found) or not (kept["trial_type"].to_numpy() == found["trial_type"].to_numpy()).all():
+        return None
+    if not np.allclose(kept["onset"].to_numpy(float), found["onset"].to_numpy(float), atol=1e-3):
+        return None
+    return kept.assign(duration=np.maximum(kept["duration"].to_numpy(float), found["duration"].to_numpy(float)))
+
+
 def bad_span_rows(spans: pd.DataFrame, entities: dict[str, str]) -> pd.DataFrame:
     labels = {column: (f"sub-{entities[key]}" if key == "sub" and key in entities else entities.get(key, "")) for key, column in BAD_SPAN_COLUMNS.items()}
     return pd.DataFrame([{**labels, "onset": row.onset, "duration": row.duration} for row in spans.itertuples(index=False)],
