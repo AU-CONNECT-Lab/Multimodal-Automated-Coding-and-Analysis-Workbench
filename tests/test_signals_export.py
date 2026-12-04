@@ -65,6 +65,12 @@ def test_events_come_from_tiers_marks_and_segments_and_land_on_each_file_s_clock
     spans, absent = event_spans(config, "003", coded, [Mark("touched_cap", 3.0, 4.0)], [Segment("free_play", 10.0, 70.0)])
     assert spans.values.tolist() == [[1.0, 2.0, "child.question"], [5.0, 6.0, "praise"], [3.0, 4.0, "touched_cap"], [10.0, 70.0, "free_play"]]
     assert absent == ["nothing"]   # mood has only an empty code, so names something but gives no event
+    # two tiers coding the same yes for the same child would become one condition
+    twin = pd.concat([coded, coded.assign(tier="imitation")], ignore_index=True)
+    config.signals.events = ["speech_act/ann", "imitation/ann"]
+    with pytest.raises(ConfigError, match="speech_act/ann and imitation/ann both give events named child.question"):
+        event_spans(config, "003", twin, [], [])
+    config.signals.events = ["speech_act/ann", "touched_cap", "free_play", "mood", "nothing"]
     # recording time = -10 + own time x 1.001; the file holds own times 0 to 60
     found, outside = on_file(spans, (-10.0, 1.001), 0.0, 60.0)
     assert outside == 0 and found["trial_type"].tolist() == ["child.question", "touched_cap", "praise", "free_play"]

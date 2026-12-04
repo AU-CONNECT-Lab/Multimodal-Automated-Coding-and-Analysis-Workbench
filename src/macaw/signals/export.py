@@ -103,6 +103,8 @@ def event_spans(config, recording_id: str, annotations: pd.DataFrame, marks, seg
     """(start_s, end_s, trial_type) on the recording's clock for each name in signals.events, and the names this
     recording has nothing of. A tier's code is its trial_type, after its person's role when it belongs to one."""
     spans, absent = [], []
+    # nirspipe takes events of one trial_type as one condition, so two entries may not give the same one
+    given: dict[str, str] = {}
     for name in config.signals.events:
         tier, _, coder = name.partition("/")
         coded = annotations[annotations["tier"].astype(str) == tier] if not annotations.empty else annotations
@@ -115,14 +117,21 @@ def event_spans(config, recording_id: str, annotations: pd.DataFrame, marks, seg
         named += [(segment.start_s, segment.end_s, segment.name) for segment in segments if segment.name == name]
         if not coded.empty and named:
             raise ConfigError(f"{recording_id}: {name} names both a coding tier and a mark or segment; rename one of them")
+        mine = list(named)
         for row in coded.itertuples(index=False):
             label = "" if pd.isna(row.label) else str(row.label).strip()
             abstained = getattr(row, "abstained", None)
             if not label or (pd.notna(abstained) and bool(abstained)):
                 continue
             who = None if pd.isna(row.subject_id) else str(row.subject_id)
-            spans.append((float(row.t_start), float(row.t_end), f"{who}.{label}" if who else label))
-        spans += named
+            mine.append((float(row.t_start), float(row.t_end), f"{who}.{label}" if who else label))
+        spans += mine[len(named):] + named
+        for _, _, kind in mine:
+            if given.setdefault(kind, name) != name:
+                raise ConfigError(
+                    f"{recording_id}: {given[kind]} and {name} both give events named {kind}, which nirspipe would take as one "
+                    "condition; rename the codes, mark or segment of one of them"
+                )
         if coded.empty and not named:
             absent.append(name)
     return pd.DataFrame(spans, columns=["start_s", "end_s", "trial_type"]), absent
