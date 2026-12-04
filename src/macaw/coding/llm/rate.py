@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
@@ -379,8 +380,8 @@ class RatingExtractor(Extractor):
                         f"{'that scale was' if len(unmarked) == 1 else 'those scales were'} not rated",
                     )
         kept = layout_for(self.config, create=False).answers_path(rid, self.name)
-        each = picture_cost(backend, prompts, note) if any(prompt.pictures for prompt in prompts) else 0
-        answers = ask(prompts, backend, cfg, kept, room=_EVIDENCE_ROOM if own.evidence else 0, picture_tokens=each)
+        counted = partial(picture_cost, backend, prompts, note) if any(prompt.pictures for prompt in prompts) else None
+        answers = ask(prompts, backend, cfg, kept, room=_EVIDENCE_ROOM if own.evidence else 0, picture_tokens=counted)
         answers.insert(0, "recording_id", rid)
         answers.insert(3, "rater", self.rating)
         ratings = rating_table(answers, prompts, self.rating, recording, skipped, scales)
@@ -669,17 +670,14 @@ def _answer(backend: LLMBackend, system: str, user: str, seed: int | None, pictu
 
 
 def ask(
-    prompts: list, backend: LLMBackend, cfg: LLMSection, kept_at: Path | None = None, *, room: int = 0, picture_tokens: int = 0,
+    prompts: list, backend: LLMBackend, cfg: LLMSection, kept_at: Path | None = None, *, room: int = 0,
+    picture_tokens: Callable[[], int] | None = None,
 ) -> pd.DataFrame:
     """One row per prompt and sample: segment, scale, sample, score, problem, reason, answer, the tokens and seconds it
     took, and whether it was kept from an earlier try. A server whose context is shorter than the longest prompt and its
     answer, room more tokens of it, stops the step after the first answer, or before any where frames make the prompts
-    long and the server already says its context. With kept_at each answer is written there as it comes, and one already
-    there is not asked for again."""
-    longest = max(
-        (estimated_tokens(prompt[4] + PICTURE_MARK.sub("", prompt[5])) + picture_tokens * len(getattr(prompt, "pictures", ())) for prompt in prompts),
-        default=0,
-    ) + room
+    long and the server already says its context, picture_tokens telling what a frame takes. With kept_at each answer is
+    written there as it comes, and one already there is not asked for again."""
     asked = [
         (prompt[0], prompt[3], sample, prompt[4], prompt[5], tuple(getattr(prompt, "pictures", ())))
         for prompt in prompts for sample in range(cfg.n_samples)
@@ -690,9 +688,15 @@ def ask(
         request_key(backend, cfg, system, user, sample, seed, pictures) if kept_at is not None else None
         for (_, _, sample, system, user, pictures), seed in zip(asked, seeds)
     ]
-    if picture_tokens and any(entry is None for entry in map(kept.get, keys)):
-        check_context(backend, longest, cfg)
     entries = [kept.get(key) for key in keys]
+    # a frame is counted on the server only when something is left to ask
+    each = picture_tokens() if picture_tokens is not None and None in entries else 0
+    longest = max(
+        (estimated_tokens(prompt[4] + PICTURE_MARK.sub("", prompt[5])) + each * len(getattr(prompt, "pictures", ())) for prompt in prompts),
+        default=0,
+    ) + room
+    if each:
+        check_context(backend, longest, cfg)
     rest = [index for index, entry in enumerate(entries) if entry is None]
     held: list[tuple[str | None, dict]] = []
 

@@ -462,6 +462,19 @@ class TestRun:
         with Image.open(drawn) as image:
             assert image.getpixel((81, 120))[0] > 200 and image.getpixel((160, 120))[0] < 40
 
+    def test_a_frame_is_counted_on_the_server_only_when_something_is_left_to_ask(self, monkeypatch, tmp_path, server):
+        config = self.framed(tmp_path, server)
+        camera = MediaFile(tiny_video(tmp_path / "room.mp4"), "video", device="room")
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: camera)
+        counted = []
+        monkeypatch.setattr(VLLMBackend, "picture_tokens", lambda self, picture: counted.append(picture) or 700)
+        rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        asked = len(server.requests)
+        rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        # every answer was kept, so nothing went to the server the second time
+        assert len(counted) == 1 and len(server.requests) == asked
+
     def test_a_moment_the_video_does_not_reach_shows_no_frame(self, monkeypatch, tmp_path, server):
         config = self.framed(tmp_path, server, {"every_s": 10.0, "crop": "whole"})
         camera = MediaFile(tiny_video(tmp_path / "room.mp4"), "video", device="room", offset_s=15.0)
