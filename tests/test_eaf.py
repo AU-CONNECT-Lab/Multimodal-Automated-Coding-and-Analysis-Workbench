@@ -11,6 +11,7 @@ from macaw.exceptions import InputNotFoundError                       # noqa: E4
 from macaw.interop.eaf import (                                       # noqa: E402
     DEFAULT_ANNOTATOR,
     DEFAULT_LAYER,
+    MARKS_TYPE,
     export_eaf,
     import_eaf,
     roundtrip_check,
@@ -54,6 +55,24 @@ def make_annotations():
         return coerce_frame(frame, ANNOTATION_SCHEMA, "annotations")
 
     return build
+
+
+class TestMarks:
+    def test_marks_lie_on_tiers_of_their_own_a_moment_40_ms_long(self, make_annotations, recording, tmp_path):
+        from pympi.Elan import Eaf
+
+        from macaw.project.marks import Mark
+
+        marks = [Mark("go", 2.0, 2.0), Mark("talk", 1.0, 5.0, "a note"), Mark("talk", 6.0, 7.5)]
+        path = export_eaf(make_annotations([{"t_start": 0.0, "t_end": 1.0}]), recording, tmp_path / "a.eaf", marks=marks)
+        eaf = Eaf(str(path))
+        # the moment lies inside a stretch, and an ELAN tier holds no overlap, so it takes a second tier
+        assert sorted(eaf.get_annotation_data_for_tier("marks")) == [(1000, 5000, "talk"), (6000, 7500, "talk")]
+        assert eaf.get_annotation_data_for_tier("marks_2") == [(2000, 2040, "go")]
+        assert {eaf.tiers[name][2]["LINGUISTIC_TYPE_REF"] for name in ("marks", "marks_2")} == {MARKS_TYPE}
+        # marks.csv keeps the marks, so they are not read back as codes
+        back = import_eaf(path, recording_id=recording.recording_id)
+        assert back["tier"].tolist() == ["speech_act"]
 
 
 class TestTierNames:

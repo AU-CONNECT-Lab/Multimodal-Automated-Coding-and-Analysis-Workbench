@@ -16,13 +16,14 @@ from macaw.project.dictionary import feature_dictionary, long_columns, write_dic
 from macaw.project.review_notes import notes_table
 from macaw.project.layout import layout_for
 from macaw.project.manifest import recording_specs
+from macaw.project.marks import read_marks
 from macaw.extractors.prep import PREP_INFO_NAME, MediaPrepExtractor, load_prep
 from macaw.project.recording import build_recording
 from macaw.project.segments import summaries
 from macaw.project.tables import BUILDERS, TABLES, write_table
 from macaw.store.annotations import read_annotations
 from macaw.store.longtable import concat_long_tables, read_long_table
-from macaw.store.schema import Scale
+from macaw.store.schema import ANNOTATION_SCHEMA, Scale, empty_frame
 from macaw.store.sequence import (
     export_state_sequence,
     EMPTY_STATE,
@@ -231,11 +232,14 @@ def _annotation_frames(layout, recording_ids: list[str]) -> list[tuple[str, pd.D
 
 
 def _export_eaf(config_path: Path, resolved, layout, recording_ids: list[str], out: Path | None) -> None:
-    """One .eaf per recording: ELAN opens a file against one set of media, not a corpus."""
-    found = _annotation_frames(layout, recording_ids)
+    """One .eaf per recording, with its codes and its marks: ELAN opens a file against one set of media, not a corpus."""
+    coded = dict(_annotation_frames(layout, recording_ids))
+    marks = {rid: found for rid, found in read_marks(resolved).items() if rid in recording_ids and found}
+    found = [(rid, coded.get(rid, empty_frame(ANNOTATION_SCHEMA))) for rid in recording_ids if rid in coded or rid in marks]
     if not found:
         raise MacawError(
-            f"No annotations under {layout.recordings_dir}. Run a coding extractor before exporting."
+            f"No annotations under {layout.recordings_dir} and no marks in {resolved.project.marks}. Run a coding extractor or "
+            "mark the recordings on the Segments page before exporting."
         )
 
     vocabulary = None
@@ -255,6 +259,7 @@ def _export_eaf(config_path: Path, resolved, layout, recording_ids: list[str], o
             apply_offset_table(build_recording(recording_id, resolve_config(config_path, recording_id=recording_id)), layout.offset_table_path(recording_id)),
             target,
             controlled_vocabulary=vocabulary,
+            marks=marks.get(recording_id, []),
         )
         typer.echo(f"{target}{people_tables.said_aside(kept)}")
 

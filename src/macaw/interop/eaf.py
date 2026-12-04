@@ -21,6 +21,11 @@ CV_LANGUAGE = "und"
 CV_LANGUAGE_DEF = "http://cdb.iso.org/lg/CDB-00130975-001"
 DEFAULT_LAYER = "C"
 DEFAULT_ANNOTATOR = "human"
+# the marks made on the Segments or Signals page: marks.csv holds them, so the tiers are written and never read back
+MARKS_TYPE = f"{LINGUISTIC_TYPE_PREFIX}marks"
+MARKS_TIER = "marks"
+# ELAN holds no annotation without length, so a mark of a moment is written this long
+POINT_MS = 40
 
 # the columns an ELAN tier can carry. confidence, needs_review and the execution stamps have
 # nowhere to live in the format and are dropped on the way out.
@@ -156,7 +161,9 @@ def export_eaf(
     *,
     tiers: list[str] | None = None,
     controlled_vocabulary: dict[str, list[str]] | None = None,
+    marks: list | None = None,
 ) -> Path:
+    """The codes as tiers, and marks (each with name, start_s and end_s) on tiers of their own."""
     Eaf = _elan()
     frame = coerce_frame(annotations, ANNOTATION_SCHEMA, "annotations")
     if tiers is not None:
@@ -202,6 +209,7 @@ def export_eaf(
                 continue
             eaf.add_annotation(name, start, end, _text(row.label))
 
+    before += _add_marks(eaf, marks or [], zero)
     if skipped:
         logger.warning(
             "%d annotation(s) dropped from %s: ELAN has no zero-length annotation", skipped, out_path.name
@@ -214,6 +222,35 @@ def export_eaf(
 
     eaf.to_file(str(out_path))
     return out_path
+
+
+def _add_marks(eaf, marks: list, zero: float) -> int:
+    """Marks as annotations named after them, a moment POINT_MS long; overlapping ones on a further tier, as an ELAN tier
+    holds no overlap. Returns how many start before ELAN's time 0 and were left out."""
+    lanes: list[list[tuple[int, int, str]]] = []
+    before = 0
+    for mark in sorted(marks, key=lambda mark: (mark.start_s, mark.end_s)):
+        if float(mark.start_s) < zero:
+            before += 1
+            continue
+        start = _ms(mark.start_s - zero)
+        end = max(_ms(mark.end_s - zero), start + (POINT_MS if mark.end_s - mark.start_s < POINT_MS / 1000.0 else 1))
+        lane = next((lane for lane in lanes if lane[-1][1] <= start), None)
+        if lane is None:
+            lanes.append(lane := [])
+        lane.append((start, end, str(mark.name)))
+    if lanes:
+        eaf.add_linguistic_type(MARKS_TYPE)
+    taken = set(eaf.get_tier_names())
+    for index, lane in enumerate(lanes, 1):
+        name = MARKS_TIER if index == 1 else f"{MARKS_TIER}_{index}"
+        while name in taken:
+            name = f"{LINGUISTIC_TYPE_PREFIX}{name}"
+        taken.add(name)
+        eaf.add_tier(name, ling=MARKS_TYPE)
+        for start, end, label in lane:
+            eaf.add_annotation(name, start, end, label)
+    return before
 
 
 def import_eaf(
@@ -239,6 +276,9 @@ def import_eaf(
         subject_id = attributes.get("PARTICIPANT") or None
         annotator = attributes.get("ANNOTATOR") or default_annotator
         reference = attributes.get("LINGUISTIC_TYPE_REF", "") or ""
+        if reference == MARKS_TYPE:
+            logger.info("%s: tier %s holds marks, which marks.csv keeps, and is not read as codes", path, name)
+            continue
         # the type is macaw-<layer>, or macaw-<layer>-<tier> when that tier carries a vocabulary
         layer = (
             reference[len(LINGUISTIC_TYPE_PREFIX) :].split("-", 1)[0]

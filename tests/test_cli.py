@@ -586,7 +586,21 @@ class TestEafExport:
         assert result.exit_code != 0
         # MacawError is caught by entrypoint(), not by app(), so the runner sees the exception
         # itself rather than a printed message
-        assert "annotations" in str(result.exception).lower()
+        assert "annotations" in str(result.exception).lower() and "marks" in str(result.exception)
+
+    @needs_pydantic
+    def test_a_recording_with_marks_and_no_codes_is_exported_with_its_marks(self, project, monkeypatch):
+        pytest.importorskip("pympi")
+        from pympi.Elan import Eaf
+
+        monkeypatch.chdir(project.root)
+        rows = ["recording,mark,start_s,end_s,note", "003,go,2,2,", "003,talk,4,9,long"]
+        (project.root / "marks.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        result = invoke("export", "-c", "project.yaml", "-f", "eaf")
+        assert result.exit_code == 0, result.output
+        folder = project.output / "exports" / "eaf"
+        assert sorted(path.name for path in folder.glob("*.eaf")) == ["003.eaf"]
+        assert Eaf(str(folder / "003.eaf")).get_annotation_data_for_tier("marks") == [(2000, 2040, "go"), (4000, 9000, "talk")]
 
 
 class TestExportArguments:

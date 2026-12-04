@@ -10,7 +10,7 @@ import pandas as pd
 
 from macaw.exceptions import ConfigError
 from macaw.interop.coding_files import read_coding_file
-from macaw.interop.eaf import LINGUISTIC_TYPE_PREFIX, _ms, _strip_affixes, _text
+from macaw.interop.eaf import LINGUISTIC_TYPE_PREFIX, MARKS_TYPE, _ms, _strip_affixes, _text
 from macaw.project.layout import layout_for
 from macaw.project.recording import Recording
 from macaw.store import _io
@@ -104,6 +104,8 @@ def _on_recording_clock(raw: pd.DataFrame, config, recording: Recording, against
 
 def _place(file_tier: str, participant: str | None, rows: pd.DataFrame, imports: dict, people: list[str], coder: str, held: pd.DataFrame):
     """(person, tier, labels) for a tier to bring in, or why it stays out. The person is the setting's, else the file's."""
+    if _text(rows["linguistic_type"].iloc[0]) == MARKS_TYPE:
+        return "marks, which marks.csv keeps and the Segments page changes"
     entry = imports.get(file_tier)
     stranger = participant is not None and participant not in people
     if entry is not None:

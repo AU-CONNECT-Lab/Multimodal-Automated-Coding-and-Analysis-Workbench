@@ -115,6 +115,19 @@ class TestImport:
         assert report.kept == {("child", "speech"): 1}
         assert report.left_out == ["other (Mom): not in coding.imports; the file gives it to Mom, who is not one of this recording's people"]
 
+    def test_marks_in_a_file_macaw_wrote_stay_out(self, project, tmp_path):
+        from macaw.project.marks import Mark
+
+        config, recording = project.configure()
+        coded = build_annotations(
+            recording_id="dyad01", tier="speech", layer="C", annotator="anna", subject_id="child",
+            intervals=pd.DataFrame({"t_start": [0.0], "t_end": [1.0], "label": ["question"]}),
+        )
+        path = export_eaf(coded, recording, tmp_path / "a.eaf", marks=[Mark("go", 2.0, 2.0)])
+        report = import_coding(config, recording, path, "anna")
+        assert report.kept == {("child", "speech"): 1}
+        assert report.left_out == ["marks: marks, which marks.csv keeps and the Segments page changes"]
+
     def test_a_person_the_recording_does_not_have_is_refused(self, project, tmp_path):
         config, recording = project.configure(IMPORTS.replace("person: child", "person: baby"))
         path = write_eaf(tmp_path / "a.eaf", {"Child Gaze": (None, [(0, 1000, "Mom")])})
