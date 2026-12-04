@@ -497,8 +497,10 @@ class TestShown:
         shown = self.shown(project)
         assert "ann heard nobody else" in shown and "Nobody else speaks" not in shown
 
-    def test_cutting_a_further_voice_out_marks_where_it_speaks_for_that_recording_alone(self, project):
+    def test_cutting_a_further_voice_out_marks_where_it_speaks_and_names_them_for_the_project(self, project):
         pytest.importorskip("dash")
+        from macaw.execution.dag import build_dag
+        from macaw.execution.runner import check_recording_steps
         from macaw.extractors.audio.content.diarization import unheard_further_voice
         from macaw.interface.pages import review
         from macaw.project.marks import Mark, marks_of
@@ -510,7 +512,11 @@ class TestShown:
         path.write_text(json.dumps({**json.loads(path.read_text()), "spans": [[10.0004, 20.0], [20.0, 30.00049], [46.0, 48.0]]}))
         assert review.cut_further_voice(project.config, "003") == ("cut", 2)
         own = resolve_config(project.config, recording_id="003")
-        assert own.segment.cut_marks == ["cut"] and project.resolved().segment.cut_marks == []
+        assert own.segment.cut_marks == ["cut"] and project.resolved().segment.cut_marks == ["cut"]
+        # set for the project, as a recording's own would plan prep.video differently and stop every run
+        assert not (project.config.parent / "recordings" / "003.yaml").exists()
+        config = project.resolved()
+        check_recording_steps(config, build_dag(config, ["pose.keypoints"]), ["003"], ["pose.keypoints"])
         assert marks_of(own, "003") == [Mark("cut", 10.0, 30.001, "a further voice"), Mark("cut", 46.0, 48.0, "a further voice")]
         assert unheard_further_voice(own, "003") == {}
         shown = self.shown(project)

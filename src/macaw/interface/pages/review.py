@@ -454,7 +454,7 @@ def _further_voice(config, layout, rid: str, directory: Path) -> list:
 
 def cut_further_voice(config_path: Path, rid: str) -> tuple[str, int]:
     """Marks each stretch the further voice speaks in to be cut out, under the first name segment.cut_marks gives, or cut
-    set for this recording alone; the name, and how many marks were new."""
+    set for the project; the name, and how many marks were new."""
     from macaw.extractors.audio.content.diarization import merged_spans, read_further_voice
     from macaw.interface import project_file
     from macaw.project.marks import Mark, marks_of, set_mark
@@ -463,10 +463,14 @@ def cut_further_voice(config_path: Path, rid: str) -> tuple[str, int]:
     spans = merged_spans(read_further_voice(own, rid).get("spans", []))
     if not len(spans):
         raise MacawError(f"{rid}: no further voice was found, so nothing is cut out")
-    if not own.segment.cut_marks:
-        # the project's own setting would run every recording again
-        project_file.save_for_recording(config_path, rid, {"segment.cut_marks": [CUT_NAME]})
+    if not own.segment.cut_marks and not resolve_config(config_path).segment.cut_marks:
+        # in the project's file: a recording of its own would plan prep.video differently; other recordings keep their keys
+        text = project_file.with_values(config_path.read_text(encoding="utf-8"), {"segment.cut_marks": [CUT_NAME]})
+        project_file.check(config_path, text)
+        project_file.save(config_path, text)
         own = resolve_config(config_path, recording_id=rid)
+    if not own.segment.cut_marks:
+        raise MacawError(f"{rid}'s own settings file names no marks to cut out (segment.cut_marks); remove that line from it first")
     name = own.segment.cut_marks[0]
     there = {(mark.name, mark.start_s, mark.end_s) for mark in marks_of(own, rid)}
     added = 0
