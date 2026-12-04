@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import yaml
+
+from macaw.config.loader import resolve_config, scaffold_project_config
+from macaw.extractors import prep as prep_module
+from macaw.extractors.prep import MediaPrepExtractor
+from macaw.project.marks import cut_spans
+from macaw.project.recording import build_recording
+from setup_helpers import EVERYONE, write_setup
+
+from conftest import SAMPLE_RATE
+
+
+@pytest.fixture
+def project(tmp_path, write_wav):
+    """A parent and a child on one room microphone that plays a steady tone for 10 s."""
+    tone = 0.5 * np.sin(2 * np.pi * 440 * np.arange(10 * SAMPLE_RATE) / SAMPLE_RATE)
+    write_wav(tmp_path / "raw" / "003" / "room_mic" / "a.wav", tone)
+    config = tmp_path / "project.yaml"
+    scaffold_project_config(config, name="demo", raw_dir=tmp_path / "raw", output_dir=tmp_path / "out", roles=("parent", "child"))
+    write_setup(config, microphones={"room_mic": {"hears": list(EVERYONE)}})
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data.setdefault("text", {})["diarization"] = "shared"
+    data["segment"] = {"cut_marks": ["cut"]}
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    marks = tmp_path / "marks.csv"
+
+    def mark(*rows):
+        marks.write_text("\n".join(["recording,mark,start_s,end_s,note", *rows]) + "\n", encoding="utf-8")
+
+    return SimpleNamespace(config=config, resolved=lambda: resolve_config(config), mark=mark)
+
+
+def test_the_stretches_named_to_be_cut_are_joined_and_a_moment_is_set_apart(project):
+    project.mark("003,cut,2,4,", "003,cut,3.5,5,", "003,cut,8,9,", "003,cut,6,6,", "003,talk,0,1,", "004,cut,1,2,")
+    spans, points = cut_spans(project.resolved(), "003")
+    assert spans == [(2.0, 5.0), (8.0, 9.0)] and [(mark.name, mark.start_s) for mark in points] == [("cut", 6.0)]
+
+
+def test_prep_silences_the_stretches_cut_out_and_keeps_them(project, monkeypatch, tmp_path):
+    from scipy.io import wavfile
+
+    project.mark("003,cut,2,4,", "003,cut,6,6,")
+    config = project.resolved()
+    extractor = MediaPrepExtractor(config)
+    monkeypatch.setattr(extractor, "_apply_offsets", lambda recording, warnings: None)
+    monkeypatch.setattr(prep_module, "_window", lambda recording: (1.0, 10.0))
+    result = extractor.run(build_recording("003", config), tmp_path / "work")
+    rate, track = wavfile.read(tmp_path / "work" / "shared_room_mic.wav")
+    loud = lambda a, b: float(np.abs(track[int(a * rate):int(b * rate)]).mean())  # noqa: E731
+    # the track starts at 1 s of the recording, so the cut lies 1 to 3 s into it
+    assert loud(1.05, 2.95) == 0 and loud(0.1, 0.9) > 1000 and loud(3.1, 8.9) > 1000
+    info = json.loads((tmp_path / "work" / "prep.json").read_text(encoding="utf-8"))
+    assert info["cuts"] == [[2.0, 4.0]]
+    notes = [warning for warning in result.warnings if warning.check == "cut_out"]
+    assert "1 stretch(es) cut out" in notes[0].message and "2.0 s of the 9.0 s analysed" in notes[0].message
+    assert notes[1].severity == "warn" and "cut at 6.0 s marks a moment" in notes[1].message
+
+
+def test_only_a_recording_with_stretches_cut_out_has_them_in_its_key(project):
+    config = project.resolved()
+    extractor, recording = MediaPrepExtractor(config), build_recording("003", config)
+    assert extractor.extra_key(recording) == ""
+    project.mark("003,cut,2,4,")
+    before = MediaPrepExtractor(project.resolved()).extra_key(recording)
+    project.mark("003,cut,2,4.5,")
+    assert before == "[[2.0, 4.0]]" and MediaPrepExtractor(project.resolved()).extra_key(recording) != before
+
+
+def test_cutting_out_everything_is_refused(project, monkeypatch, tmp_path):
+    from macaw.exceptions import UnreadableMediaError
+
+    project.mark("003,cut,0,10,")
+    config = project.resolved()
+    extractor = MediaPrepExtractor(config)
+    monkeypatch.setattr(extractor, "_apply_offsets", lambda recording, warnings: None)
+    monkeypatch.setattr(prep_module, "_window", lambda recording: (1.0, 10.0))
+    with pytest.raises(UnreadableMediaError, match="cut out all of the analysed part"):
+        extractor.run(build_recording("003", config), tmp_path / "work")
+
+
+def test_the_time_kept_leaves_out_the_cuts():
+    info = prep_module.PrepInfo(recording_id="r", t_origin_s=0.0, duration_s=60.0, sample_rate=16000, cuts=[[10.0, 15.0], [30.0, 31.5]])
+    assert info.kept_s() == pytest.approx(53.5)

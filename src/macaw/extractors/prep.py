@@ -55,6 +55,8 @@ class PrepInfo:
     shared: list[str] = field(default_factory=list)
     shared_tracks: dict[str, str] = field(default_factory=dict)  # shared audio file, or the camera standing in -> prepared file name
     media: list[dict] = field(default_factory=list)
+    # stretches cut out of the analysis, on the recording clock: silent in the tracks, black in the video copies
+    cuts: list[list[float]] = field(default_factory=list)
     root: Path | None = None                # where the files above actually sit
 
     def track_path(self, subject_id: str) -> Path:
@@ -78,7 +80,12 @@ class PrepInfo:
             "shared": self.shared,
             "shared_tracks": self.shared_tracks,
             "media": self.media,
+            "cuts": self.cuts,
         }
+
+    def kept_s(self) -> float:
+        """The length of the analysed part less what was cut out of it."""
+        return self.duration_s - sum(end - start for start, end in self.cuts)
 
 
 def prep_info_path(config, recording_id: str) -> Path:
@@ -232,6 +239,25 @@ def _stretched_track(
     return dest
 
 
+def _silence(path: Path, spans: list[tuple[float, float]], sample_rate: int) -> None:
+    """Zeroes the samples of a prepared track in each (start, end), in seconds from its first sample."""
+    from scipy.io import wavfile
+
+    rate, samples = wavfile.read(path)
+    samples = samples.copy()
+    for start, end in spans:
+        samples[max(int(round(start * rate)), 0):max(int(round(end * rate)), 0)] = 0
+    wavfile.write(path, rate, samples)
+
+
+def window_cuts(config, recording_id: str, start: float, end: float) -> tuple[list[list[float]], list]:
+    """The stretches cut out that lie in the analysed part, clipped to it, and the marks of a moment named to be cut."""
+    from macaw.project.marks import cut_spans
+
+    spans, points = cut_spans(config, recording_id)
+    return [[max(a, start), min(b, end)] for a, b in spans if b > start and a < end], points
+
+
 def _window(recording: Recording) -> tuple[float, float]:
     """The task window on the recording clock, defaulting to everything that was recorded."""
     start = recording.t_task_start if recording.t_task_start is not None else 0.0
@@ -362,6 +388,13 @@ class MediaPrepExtractor(Extractor):
         )
         return path if path.is_file() else None
 
+    def extra_key(self, recording: Recording) -> str:
+        from macaw.project.marks import cut_spans
+
+        # where the stretches cut out lie; nothing for a recording without, so its key stays as it was
+        spans, _ = cut_spans(self.config, recording.recording_id)
+        return json.dumps([[round(a, 3), round(b, 3)] for a, b in spans]) if spans else ""
+
     def run(self, recording: Recording, workspace: Path) -> ExtractorResult:
         """Reads the offset table produced by `macaw align`; it does not estimate offsets."""
         warnings: list[QCWarning] = []
@@ -370,6 +403,12 @@ class MediaPrepExtractor(Extractor):
 
         start, end = _window(recording)
         duration = end - start
+        cuts, points = window_cuts(self.config, recording.recording_id, start, end)
+        cut_s = sum(b - a for a, b in cuts)
+        if cut_s >= duration - SHORT_TOLERANCE_S:
+            raise UnreadableMediaError(f"{recording.recording_id}: the stretches segment.cut_marks names cut out all of the analysed part")
+        warnings += self._cut_notes(recording, cuts, cut_s, duration, points)
+        silenced = [(a - start, b - start) for a, b in cuts]
 
         artifacts: dict[str, Path] = {}
         if recording.t_keep_last is not None and duration < recording.t_keep_last - SHORT_TOLERANCE_S:
@@ -398,6 +437,8 @@ class MediaPrepExtractor(Extractor):
                 item.path, workspace / name, start_s=item.own_time(start), duration_s=duration,
                 sample_rate=PREP_SAMPLE_RATE, clock_scale=item.clock_scale,
             )
+            if silenced:
+                _silence(workspace / name, silenced, PREP_SAMPLE_RATE)
             artifacts[name] = workspace / name
             shared_tracks[item.name] = name
 
@@ -433,6 +474,8 @@ class MediaPrepExtractor(Extractor):
                 sample_rate=PREP_SAMPLE_RATE,
                 clock_scale=track.clock_scale,
             )
+            if silenced:
+                _silence(workspace / name, silenced, PREP_SAMPLE_RATE)
             artifacts[name] = workspace / name
             tracks[subject.subject_id] = name
 
@@ -446,6 +489,7 @@ class MediaPrepExtractor(Extractor):
             shared=shared,
             shared_tracks=shared_tracks,
             media=[_media_entry(item) for item in recording.media],
+            cuts=cuts,
         )
         info_path = workspace / PREP_INFO_NAME
         info_path.write_text(json.dumps(info.to_dict(), indent=2), encoding="utf-8")
@@ -457,6 +501,26 @@ class MediaPrepExtractor(Extractor):
             artifacts=artifacts,
             warnings=warnings,
         )
+
+    def _cut_notes(self, recording: Recording, cuts: list[list[float]], cut_s: float, duration: float, points: list) -> list[QCWarning]:
+        rid, notes = recording.recording_id, []
+        if cuts:
+            spans = ", ".join(f"{a:.1f} to {b:.1f} s" for a, b in cuts)
+            notes.append(QCWarning(
+                check="cut_out", recording_id=rid, subject_id=None, severity="info",
+                message=(
+                    f"{len(cuts)} stretch(es) cut out as segment.cut_marks names them ({spans}), {cut_s:.1f} s of the "
+                    f"{duration:.1f} s analysed; their sound is silent in the prepared tracks"
+                ),
+                details={"cut_s": round(cut_s, 3), "spans": cuts},
+            ))
+        if points:
+            said = ", ".join(f"{mark.name} at {mark.start_s:.1f} s" for mark in points)
+            notes.append(QCWarning(
+                check="cut_out", recording_id=rid, subject_id=None, severity="warn",
+                message=f"{said} marks a moment, which has no length to cut out; mark the stretch to cut instead",
+            ))
+        return notes
 
     def _probe_media(self, recording: Recording) -> None:
         for item in recording.media:

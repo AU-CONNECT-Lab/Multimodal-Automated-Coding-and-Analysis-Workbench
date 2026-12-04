@@ -284,6 +284,8 @@ class SegmentSection(_Section):
     task_start_s: float | None = None
     task_end_s: float | None = None
     keep_last_s: float | None = Field(default=None, gt=0)
+    # marks with these names are stretches cut out of the analysis
+    cut_marks: list[str] = added(default_factory=list)
 
     @model_validator(mode="after")
     def _one_start(self) -> "SegmentSection":

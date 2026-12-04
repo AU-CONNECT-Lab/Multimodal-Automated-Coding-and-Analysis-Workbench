@@ -65,6 +65,20 @@ def marks_of(config, recording_id: str) -> list[Mark]:
     return read_marks(config).get(recording_id, [])
 
 
+def cut_spans(config, recording_id: str) -> tuple[list[tuple[float, float]], list[Mark]]:
+    """The stretches marked to be cut out, as segment.cut_marks names them, joined where they meet; and the marks of a
+    moment among those names, which have nothing to cut."""
+    names = set(config.segment.cut_marks)
+    chosen = [mark for mark in marks_of(config, recording_id) if mark.name in names] if names else []
+    joined: list[tuple[float, float]] = []
+    for start, end in sorted((mark.start_s, mark.end_s) for mark in chosen if not mark.point):
+        if joined and start <= joined[-1][1]:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], end))
+        else:
+            joined.append((start, end))
+    return joined, [mark for mark in chosen if mark.point]
+
+
 def _same(frame: pd.DataFrame, recording_id: str, mark: Mark) -> pd.Series:
     return (
         (frame["recording"] == recording_id) & (frame["mark"] == mark.name)
