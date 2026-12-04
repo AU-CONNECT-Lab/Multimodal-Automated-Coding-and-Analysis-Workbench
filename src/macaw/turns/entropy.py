@@ -221,13 +221,14 @@ def _turns_in(turns: pd.DataFrame, low: float, high: float) -> pd.DataFrame:
     return turns[(starts >= low) & (starts < high)]
 
 
-def turn_pace(turns: pd.DataFrame) -> float:
-    """Mean seconds from one turn's start to the next's, the time scale a window has to span many of."""
-    turns = floor_turns(turns)
-    if len(turns) < 2:
-        return np.nan
-    starts = np.sort(turns["t_start"].to_numpy(dtype=float))
-    return float((starts[-1] - starts[0]) / (len(starts) - 1))
+def turn_pace(turns: pd.DataFrame, cuts=()) -> float:
+    """Mean seconds from one turn's start to the next's within a part kept, the time scale a window has to span many of."""
+    spanned, steps = 0.0, 0
+    for piece in by_piece(floor_turns(turns), cuts):
+        starts = np.sort(piece["t_start"].to_numpy(dtype=float))
+        if len(starts) > 1:
+            spanned, steps = spanned + float(starts[-1] - starts[0]), steps + len(starts) - 1
+    return spanned / steps if steps else np.nan
 
 
 @register_extractor
@@ -463,7 +464,7 @@ class EntropyExtractor(Extractor):
                     severity="warn",
                     message=(
                         f"A {cfg.window_s} s window at {window_hop(cfg)} s hop yields "
-                        f"{len(edges)} windows over {prep.duration_s:.0f} s. Nothing about "
+                        f"{len(edges)} windows over {prep.kept_s():.0f} s{' kept' if prep.cuts else ''}. Nothing about "
                         "change over time can be read off that few."
                     ),
                     t_start=window[0],
@@ -475,7 +476,7 @@ class EntropyExtractor(Extractor):
         pairs = [max(len(_turns_in(turns, low, high)) - 1, 0) for low, high in edges]
         thin = sum(count < needed for count in pairs)
         if thin:
-            pace = turn_pace(turns)
+            pace = turn_pace(turns, prep.cuts)
             wanted = (
                 f" A new turn starts every {pace:.1f} s on average here, so a window of about "
                 f"{needed * pace:.0f} s would hold {needed}." if np.isfinite(pace) else ""

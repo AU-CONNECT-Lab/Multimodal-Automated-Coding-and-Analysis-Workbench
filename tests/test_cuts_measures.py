@@ -122,6 +122,13 @@ class TestTurns:
         # B to A across the cut is no pair
         assert pairs(()) == "4" and pairs(CUT) == "3"
 
+    def test_the_pace_of_turns_leaves_out_the_time_cut_out(self, make_turns):
+        from macaw.turns.entropy import turn_pace
+
+        turns = make_turns([("A", 0.0, 5.0), ("B", 5.5, 10.0), ("A", 31.0, 35.0), ("B", 35.5, 40.0), ("A", 40.5, 45.0)])
+        # 5.5 s between the first two starts and 9.5 s over the last three, not the 40.5 s across the cut
+        assert turn_pace(turns) == pytest.approx(40.5 / 4) and turn_pace(turns, CUT) == pytest.approx(15.0 / 3)
+
     def test_a_backchannel_needs_the_floor_back_within_the_piece(self, make_turns):
         from macaw.coding.layer_a import code_backchannels
 
