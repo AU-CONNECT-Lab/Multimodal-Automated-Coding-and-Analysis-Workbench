@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
@@ -140,6 +141,21 @@ def test_warnings_spread_their_details_over_columns(project):
 def test_nothing_to_export_says_so(project):
     outcome = runner.invoke(app, ["export", "-c", str(project.config), "-f", "voices"])
     assert outcome.exit_code != 0 and "have not run" in str(outcome.exception)
+    outcome = runner.invoke(app, ["export", "-c", str(project.config), "-f", "marks"])
+    assert outcome.exit_code != 0 and "made on the Segments and Signals pages" in str(outcome.exception)
+
+
+def test_the_marks_come_out_with_their_length_and_notes(project):
+    rows = ["recording,mark,start_s,end_s,note", "003,talk,4,9,long one", "003,go,2,2,", "004,go,1,1,"]
+    Path(project.resolved.project.marks).write_text("\n".join(rows) + "\n", encoding="utf-8")
+    out = export(project, "marks")
+    found = pd.read_csv(out / "marks.csv", dtype={"recording_id": str})
+    # 004 is no recording of the project
+    assert found["recording_id"].tolist() == ["003", "003"]
+    assert found[["mark", "start_s", "end_s", "duration_s"]].values.tolist() == [["go", 2.0, 2.0, 0.0], ["talk", 4.0, 9.0, 5.0]]
+    assert pd.isna(found["note"].iloc[0]) and found["note"].iloc[1] == "long one"
+    said = pd.read_csv(out / "marks_dictionary.csv").set_index("column")
+    assert "0 for a mark of a moment" in said.loc["duration_s", "meaning"] and said.loc["mark", "step"] == "marks.csv"
 
 
 def test_the_voices_heard_come_out_as_the_diarizer_gave_them(project):

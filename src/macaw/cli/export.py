@@ -40,6 +40,7 @@ logger = get_logger("export")
 
 FORMATS = (
     "csv", "parquet", "eaf", "sequence", "skeleton", "video", "signals", "nirspipe", "transcript", "turns", "voices", "judge", "warnings",
+    "marks",
 )
 SEQUENCES = ("speech", "floor", "annotations")
 
@@ -53,7 +54,8 @@ def export(
         help="csv | parquet | eaf | sequence | skeleton | video | signals (each signal file's samples with the measures beside them) | "
         "nirspipe (events and bad spans for nirspipe), or a folder of tables: transcript (utterances, words, what was "
         "left out and sentence embeddings), turns (turns, transitions and stretches of talk), voices (the voices heard on a shared microphone), judge "
-        "(the language model's answers per unit) or warnings (the quality checks' warnings and moments to look at).",
+        "(the language model's answers per unit), warnings (the quality checks' warnings and moments to look at) or marks (the marks "
+        "made on the Segments and Signals pages).",
     ),
     scale: str = typer.Option(None, "--scale", help="frame | event | window | recording"),
     wide: bool = typer.Option(True, "--wide/--long", help="One column per measure, or one row per measure and value."),
@@ -520,6 +522,8 @@ def _export_tables(resolved, layout, recording_ids: list[str], kind: str, out: P
             continue
         folder.mkdir(parents=True, exist_ok=True)
         written += write_table(folder, name, table, said, step)
+    if not written and kind == "marks":
+        raise MacawError(f"No marks for these recordings in {resolved.project.marks}: they are made on the Segments and Signals pages.")
     if not written:
         raise MacawError(f"Nothing to export as {kind} under {layout.recordings_dir}: the steps that keep these tables have not run.")
     for path in written:

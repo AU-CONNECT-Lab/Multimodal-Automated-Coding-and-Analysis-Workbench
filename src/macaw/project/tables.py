@@ -11,7 +11,7 @@ from macaw.project.dictionary import FIXED, PACKAGE, fixed_entry, write_dictiona
 from macaw.project.layout import layout_for
 from macaw.project.recording import build_recording
 
-TABLES = ("transcript", "turns", "voices", "judge", "warnings")
+TABLES = ("transcript", "turns", "voices", "judge", "warnings", "marks")
 DICTIONARY_COLUMNS = ["column", "meaning", "unit", "missing", "step"]
 _ENTITIES = ("group_id", "session_id", "task", "run")
 _NOT_SHARED = "Empty unless the speech is on a shared microphone."
@@ -133,6 +133,13 @@ _WARNINGS = {
     "subject_id": ("The person it is about.", None, "Empty for a warning about the recording as a whole."),
     "severity": ("info, warn or fail.", None, "Never empty."),
     "message": ("The warning as the report gives it.", None, "Never empty."),
+}
+_MARKS = {
+    "mark": ("The mark's name as a person gave it on the Segments or Signals page; several marks may share a name.", None, "Never empty."),
+    "start_s": ("Where the mark starts, on the recording's clock.", "s", "Never empty."),
+    "end_s": ("Where the mark ends, on the recording's clock; the same as start_s for a mark of a moment.", "s", "Never empty."),
+    "duration_s": ("end_s minus start_s; 0 for a mark of a moment.", "s", "Never empty."),
+    "note": ("What the person wrote with the mark.", None, "Empty where nothing was written."),
 }
 _CANDIDATES = {
     "subject_id": ("The person the moment is about.", None, "Empty for a moment that involves no one person."),
@@ -374,10 +381,24 @@ def warning_tables(config, recording_ids: list[str]) -> dict[str, tuple[pd.DataF
     }
 
 
+def mark_tables(config, recording_ids: list[str]) -> dict[str, tuple[pd.DataFrame, dict, str]]:
+    from macaw.project.marks import marks_of
+
+    def one(recording_id):
+        found = marks_of(config, recording_id)
+        return pd.DataFrame([
+            {"mark": mark.name, "start_s": mark.start_s, "end_s": mark.end_s, "duration_s": mark.end_s - mark.start_s, "note": mark.note or None}
+            for mark in found
+        ]) if found else None
+
+    return {"marks": (_gathered(config, recording_ids, one), _MARKS, "marks.csv")}
+
+
 BUILDERS = {
     "transcript": transcript_tables,
     "turns": turn_tables,
     "voices": voice_tables,
     "judge": judge_tables,
     "warnings": warning_tables,
+    "marks": mark_tables,
 }
