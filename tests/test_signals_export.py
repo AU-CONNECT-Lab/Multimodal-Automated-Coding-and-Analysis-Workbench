@@ -78,6 +78,9 @@ def test_events_come_from_tiers_marks_and_segments_and_land_on_each_file_s_clock
     assert found["duration"].tolist() == pytest.approx([1.0 / 1.001, 1.0 / 1.001, 1.0 / 1.001, 60.0 - 20.0 / 1.001])
     found, outside = on_file(spans, (-58.0, 1.0), 0.0, 60.0)
     assert outside == 3 and found.values.tolist() == [[59.0, 1.0, "child.question"]]
+    # an instant stays an event of no length
+    point = pd.DataFrame({"start_s": [20.0], "end_s": [20.0], "trial_type": ["clap"]})
+    assert on_file(point, (-10.0, 1.0), 0.0, 60.0)[0].values.tolist() == [[30.0, 0.0, "clap"]]
     # a file whose own clock starts at 12.5 s: onsets count from its first sample
     found, _ = on_file(spans, (-10.0, 1.0), 12.5, 72.5)
     assert found["onset"].tolist() == pytest.approx([0.5, 2.5, 7.5]) and found["trial_type"].tolist() == ["touched_cap", "praise", "free_play"]

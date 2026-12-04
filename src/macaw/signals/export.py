@@ -142,9 +142,10 @@ def on_file(spans: pd.DataFrame, clock: tuple[float, float], first_s: float, las
     fell outside it."""
     if spans.empty:
         return pd.DataFrame(columns=list(EVENT_COLUMNS)), 0
-    start = np.maximum(own_times(spans["start_s"], clock), first_s)
-    end = np.minimum(own_times(spans["end_s"], clock), last_s)
-    inside = end > start
+    own_start, own_end = own_times(spans["start_s"], clock), own_times(spans["end_s"], clock)
+    start, end = np.maximum(own_start, first_s), np.minimum(own_end, last_s)
+    # an instant, as an imported point event, is kept where it falls within the file
+    inside = (end > start) | ((own_end == own_start) & (own_start >= first_s) & (own_start <= last_s))
     # nirspipe, as BIDS, counts an onset from the first sample, which a file's own clock need not put at 0
     out = pd.DataFrame({"onset": (start - first_s)[inside], "duration": (end - start)[inside], "trial_type": spans["trial_type"].to_numpy()[inside]})
     return out.sort_values(["onset", "trial_type"], kind="stable").reset_index(drop=True), int((~inside).sum())
