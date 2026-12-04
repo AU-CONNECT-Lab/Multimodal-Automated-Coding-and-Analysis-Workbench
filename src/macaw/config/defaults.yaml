@@ -80,7 +80,7 @@ text:
   diarization_model: null            # null = the diarizer's own: nvidia/Nemotron-3-Diarization or pyannote/speaker-diarization-community-1
   extra_voices: 0                    # other voices on a shared mic, e.g. 1 for a researcher
   voice_review: always               # always: a person confirms the suggestion | flagged: only when it is unsure | skip
-  voice_names_overlap: 0.95          # share of speech a voice separated again must keep for its name to stand; 1 = only the same
+  voice_names_overlap: 0.95          # of the time either version of a voice speaks, the share both do; 1 = only the same
   crosstalk_margin_db: 6.0           # an utterance this much louder on another track is bleed
   word_timestamps: true              # needed for gesture-speech alignment and MLU
   embedding_model: null              # sentence-transformers name; null disables text embeddings
