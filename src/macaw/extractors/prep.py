@@ -510,7 +510,7 @@ class MediaPrepExtractor(Extractor):
                 check="cut_out", recording_id=rid, subject_id=None, severity="info",
                 message=(
                     f"{len(cuts)} stretch(es) cut out as segment.cut_marks names them ({spans}), {cut_s:.1f} s of the "
-                    f"{duration:.1f} s analysed; their sound is silent in the prepared tracks"
+                    f"{duration:.1f} s analysed; their sound is silent in the prepared tracks and their pictures black in the prepared videos"
                 ),
                 details={"cut_s": round(cut_s, 3), "spans": cuts},
             ))
@@ -714,13 +714,38 @@ class VideoPrepExtractor(Extractor):
         require_ffmpeg()
         require_ffprobe()
 
+    @classmethod
+    def dependencies(cls, config) -> tuple[str, ...]:
+        # where stretches cut out lie on each video's own clock comes from prep.media's offsets
+        return cls.requires + ((MediaPrepExtractor.name,) if config.segment.cut_marks else ())
+
     def inputs_for(self, recording: Recording) -> list[Path]:
         return sorted(item.path for item in recording.media if item.kind == "video")
 
+    def extra_key(self, recording: Recording) -> str:
+        black = self.black(recording)
+        return json.dumps({name: [[round(a, 3), round(b, 3)] for a, b in spans] for name, spans in sorted(black.items())}) if black else ""
+
+    def black(self, recording: Recording) -> dict[str, list[list[float]]]:
+        """Per video, the stretches cut out on its own clock, where its copy shows black; empty without any."""
+        if not self.config.segment.cut_marks or not prep_info_path(self.config, recording.recording_id).is_file():
+            return {}
+        prep = load_prep(self.config, recording.recording_id)
+        return {
+            entry["name"]: [[(a - entry["offset_s"]) / entry["clock_scale"], (b - entry["offset_s"]) / entry["clock_scale"]] for a, b in prep.cuts]
+            for entry in prep.media if entry["kind"] == "video" and prep.cuts
+        }
+
     def run(self, recording: Recording, workspace: Path) -> ExtractorResult:
         entries, warnings = [], []
+        black = self.black(recording)
+        if black and not self.config.video.normalise:
+            raise ConfigError(
+                f"{recording.recording_id}: the stretches segment.cut_marks names are made black in the prepared copies of the "
+                "videos, and video.normalise is off, so the video steps would read them; turn video.normalise on"
+            )
         for item in sorted((item for item in recording.media if item.kind == "video"), key=lambda item: item.name):
-            entry = self._prepare(item, workspace)
+            entry = self._prepare(item, workspace, black.get(item.name, []))
             entries.append(entry)
             warnings += self._notes(recording, item, entry)
         info_path = workspace / VIDEO_INFO_NAME
@@ -728,7 +753,7 @@ class VideoPrepExtractor(Extractor):
         artifacts = {VIDEO_INFO_NAME: info_path, **{entry["file"]: workspace / entry["file"] for entry in entries if entry["file"]}}
         return ExtractorResult(rows=self._rows(recording, entries), specs=self._specs(), artifacts=artifacts, warnings=warnings)
 
-    def _prepare(self, item, workspace: Path) -> dict:
+    def _prepare(self, item, workspace: Path, black: list[list[float]] | None = None) -> dict:
         cfg = self.config.video
         info = probe(item.path)
         if not info.video_streams():
@@ -760,13 +785,14 @@ class VideoPrepExtractor(Extractor):
             "prepared_size": None,
             "frames_repeated": None,
             "frames_dropped": None,
+            "black": black or [],
         }
         if cfg.normalise:
             name = f"{item.name}.mp4"
             tone_map = stream.color_transfer in HDR_TRANSFERS and has_filter("zscale")
             counts = normalise_video(
                 item.path, workspace / name, fps=target, start_s=pictures - lead, quality=cfg.quality, encoder=cfg.encoder,
-                tone_map=stream if tone_map else None,
+                tone_map=stream if tone_map else None, black=black,
             )
             prepared = probe(workspace / name).video_streams()[0]
             entry.update(file=name, prepared_size=[prepared.width, prepared.height], tone_mapped=tone_map)

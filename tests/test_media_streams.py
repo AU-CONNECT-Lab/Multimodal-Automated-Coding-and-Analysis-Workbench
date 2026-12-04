@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from macaw.config.loader import resolve_config, scaffold_project_config
-from macaw.config.schema import VideoSection
+from macaw.config.schema import SegmentSection, VideoSection
 from macaw.exceptions import ConfigError, ExternalToolError
 from macaw.extractors.prep import MediaPrepExtractor, VideoPrepExtractor, _extract_track
 from macaw.media.ffmpeg import decode_audio, has_filter, run_ffmpeg
@@ -137,7 +137,7 @@ class TestPreparedTrack:
 
 def prepare(path: Path, workspace: Path, **settings):
     """(the entry prep.video wrote, its warnings, the copy's path or None)."""
-    extractor = VideoPrepExtractor(SimpleNamespace(video=VideoSection(**settings)))
+    extractor = VideoPrepExtractor(SimpleNamespace(video=VideoSection(**settings), segment=SegmentSection()))
     recording = SimpleNamespace(
         recording_id="r1", media=[MediaFile(path=path, kind="video")], entities=lambda: {"group_id": "r1"},
     )

@@ -88,3 +88,62 @@ def test_cutting_out_everything_is_refused(project, monkeypatch, tmp_path):
 def test_the_time_kept_leaves_out_the_cuts():
     info = prep_module.PrepInfo(recording_id="r", t_origin_s=0.0, duration_s=60.0, sample_rate=16000, cuts=[[10.0, 15.0], [30.0, 31.5]])
     assert info.kept_s() == pytest.approx(53.5)
+
+
+def test_a_video_copy_is_black_over_the_stretch_cut_out_and_only_there(tmp_path):
+    from fractions import Fraction
+
+    cv2 = pytest.importorskip("cv2")
+    from macaw.media.ffmpeg import normalise_video, run_ffmpeg
+
+    source = tmp_path / "white.mp4"
+    run_ffmpeg(["-f", "lavfi", "-i", "color=c=white:size=160x96:rate=10:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source)])
+    copy = tmp_path / "copy.mp4"
+    normalise_video(source, copy, fps=Fraction(10), start_s=0.0, quality=23, black=[(2.0, 3.5)])
+    capture, levels = cv2.VideoCapture(str(copy)), []
+    while True:
+        ok, picture = capture.read()
+        if not ok:
+            break
+        levels.append(float(picture.mean()))
+    capture.release()
+    dark = [index for index, level in enumerate(levels) if level < 40]
+    # frames 20 to 35 lie at 2.0 to 3.5 s
+    assert dark == list(range(20, 36)) and len(levels) == 60
+
+
+def test_the_stretches_cut_out_lie_on_each_video_s_own_clock(project, tmp_path):
+    from macaw.extractors.prep import VideoPrepExtractor, prep_info_path
+
+    config = project.resolved()
+    path = prep_info_path(config, "003")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    media = [
+        {"name": "room", "kind": "video", "offset_s": 2.0, "clock_scale": 1.0},
+        {"name": "door", "kind": "video", "offset_s": -1.0, "clock_scale": 1.001},
+        {"name": "room_mic", "kind": "audio", "offset_s": 0.0, "clock_scale": 1.0},
+    ]
+    path.write_text(json.dumps({"recording_id": "003", "t_origin_s": 0.0, "duration_s": 60.0, "sample_rate": 16000, "media": media,
+                                "cuts": [[10.0, 20.0]]}), encoding="utf-8")
+    step = VideoPrepExtractor(config)
+    black = step.black(build_recording("003", config))
+    assert black["room"] == [[8.0, 18.0]] and black["door"][0] == pytest.approx([11.0 / 1.001, 21.0 / 1.001]) and "room_mic" not in black
+    assert '"room": [[8.0, 18.0]]' in step.extra_key(build_recording("003", config))
+    assert "prep.media" in VideoPrepExtractor.dependencies(config)
+
+
+def test_a_recording_with_stretches_cut_out_needs_the_prepared_copies(project, tmp_path):
+    from macaw.exceptions import ConfigError
+    from macaw.extractors.prep import VideoPrepExtractor, prep_info_path
+
+    data = yaml.safe_load(project.config.read_text(encoding="utf-8"))
+    data["video"] = {"normalise": False}
+    project.config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    config = project.resolved()
+    path = prep_info_path(config, "003")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    media = [{"name": "room", "kind": "video", "offset_s": 0.0, "clock_scale": 1.0}]
+    path.write_text(json.dumps({"recording_id": "003", "t_origin_s": 0.0, "duration_s": 60.0, "sample_rate": 16000, "media": media,
+                                "cuts": [[10.0, 20.0]]}), encoding="utf-8")
+    with pytest.raises(ConfigError, match="turn video.normalise on"):
+        VideoPrepExtractor(config).run(build_recording("003", config), tmp_path / "work")

@@ -115,10 +115,11 @@ def tone_map_filters(stream: StreamInfo) -> list[str]:
 
 def normalise_video(
     src: Path, dest: Path, *, fps: Fraction, start_s: float, quality: int, encoder: str = "libx264",
-    tone_map: StreamInfo | None = None,
+    tone_map: StreamInfo | None = None, black: list | None = None,
 ) -> tuple[int, int] | None:
     """Constant-rate, upright, progressive, square-pixel H.264 with frame 0 at start_s on the container's timeline,
-    tone-mapped from tone_map's high dynamic range when given; returns (repeated, dropped)."""
+    tone-mapped from tone_map's high dynamic range when given, black over each (start, end) of black in seconds of the
+    copy; returns (repeated, dropped)."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     filters = [
@@ -129,6 +130,9 @@ def normalise_video(
         f"setpts=PTS-({start_s:.6f}/TB)",
         f"fps=fps={fps.numerator}/{fps.denominator}:start_time=0",
     ]
+    if black:
+        spans = "+".join(f"between(t,{start:.6f},{end:.6f})" for start, end in black)
+        filters.append(f"drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='{spans}'")
     command = [
         # -copyts: without it a transport stream read for its pictures alone starts at its first picture, not the file's start
         require_ffmpeg(), "-hide_banner", "-nostdin", "-nostats", "-loglevel", "verbose", "-y", "-copyts",
