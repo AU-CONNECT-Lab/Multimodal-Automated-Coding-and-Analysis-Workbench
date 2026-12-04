@@ -34,7 +34,7 @@ Times are in seconds from the start of the recording's main video (with several 
 
 Below the *Segments* lane, the *Marks* lane holds what a researcher notes while watching, such as an experimenter entering the room or a toy falling out of reach. Dragging along an empty stretch of the lane marks a stretch; pressing M marks the moment at which the player stands, playing or paused (not while typing in a field). A new mark takes the name of the previous one. Clicking a mark selects it, to rename it, write a note, change its times (a moment has one time, *At*, which **Here** sets to where the player stands) or remove it. Marks are saved in `marks.csv` next to `project.yaml`, one row per mark with the columns `recording`, `mark`, `start_s`, `end_s` and `note`, on the recording's clock; a moment has the same `start_s` and `end_s`. The Signals page edits the same marks, and the Review page shows them beside the codes without editing them.
 
-Marks change no measure. `macaw export -f marks` writes them as one table across the recordings, and `macaw export -f eaf` puts them in each recording's ELAN file. A mark whose name is that of an event a signal file recorded is used to place that file on the recording's clock on the next run ({ref}`signals`).
+Marks change no measure, except those whose name is listed to be cut out ({ref}`cut-out`). `macaw export -f marks` writes them as one table across the recordings, and `macaw export -f eaf` puts them in each recording's ELAN file. A mark whose name is that of an event a signal file recorded is used to place that file on the recording's clock on the next run ({ref}`signals`).
 
 ### How a segment is summarised
 
@@ -47,6 +47,26 @@ Several of the quality report's checks are made again within each segment, with 
 ### Segments and the analysed part
 
 The analysed part, set by *Task starts at* and *Task ends at* or by dragging the two handles of the *Analysed* lane on the Segments page, restricts what every step reads, and changing it processes the recording again from the start. Segments only add summaries within the analysed part. A segment that reaches outside it is left out, and the quality report says so.
+
+(cut-out)=
+### Stretches cut out
+
+A stretch inside the analysed part that should not be analysed, for example while a sibling is in the room or while the experimenter talks with the parent, is marked on the *Marks* lane and its name listed under `segment.cut_marks` (*Marks cut out* in the settings):
+
+```yaml
+segment:
+  cut_marks: [cut]
+```
+
+Every stretch marked with one of these names is then cut out as if it had not been recorded. In the prepared copies its sound is silent and its picture black, and the recording's clock stays as it was, so the times of everything before and after it are unchanged. Set in `recordings/<recording>.yaml`, the list applies to that recording alone. Adding, moving or removing such a mark processes the recording again from the start, as changing the analysed part does, and the Segments page states how many seconds of the analysed part the marks cut out. A moment with one of these names cuts nothing, and the quality report warns of it.
+
+:::{important}
+Time cut out counts as missing, not as silence. Rates and shares are of the time kept, for example turns per minute, a participant's share of the talk or the share of frames in which a face was found. Each part kept is treated as a recording of its own: no turn, pause, floor transfer, turn pair or other sequence is formed across a cut, and sliding windows lie within one part. Utterances whose middle falls in a cut are left out of the transcript, frames in a cut have no rows in the exports, and in `macaw export -f sequence` a step at least half in a cut has no value. A segment is summarised over its part kept, and a segment wholly cut out is left out.
+:::
+
+Tracking does not carry across a cut: each object followed ({ref}`objects`) is looked for again by name in each part kept, and the times at which it was found again are shown with its start on the Review page. A model rating whole recordings ({ref}`ratings`) is given only the utterances and frames of the parts kept and is told how many minutes were kept. The measure `cut_out_s` of `prep.media` gives the seconds cut out of the analysed part and of each segment; it is present only for recordings with stretches cut out. The quality report lists the stretches, and `macaw methods` states how many seconds were cut out of how many recordings and that they were treated as missing.
+
+When the voices on a shared microphone are reviewed and a further voice is found ({ref}`step 6 <review>`), **Cut that part out** marks each stretch in which that voice speaks, under the first name in `segment.cut_marks` (or under `cut`, which it then sets for that recording alone), and opens the Segments page on the recording, where the marks can be checked and adjusted before the next run.
 
 ### Results
 
