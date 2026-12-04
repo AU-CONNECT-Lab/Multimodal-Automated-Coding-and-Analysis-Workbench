@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -91,11 +92,17 @@ def cut_spans(config, recording_id: str) -> tuple[list[tuple[float, float]], lis
     return joined, [mark for mark in chosen if mark.point]
 
 
+# the pages change the table from several threads at once, each reading it whole and writing it whole
+_CHANGING = threading.Lock()
+# a time read back off a strip went to the played copy's clock and back, each to the millisecond
+_SAME_S = 2e-3
+
+
 def _same(frame: pd.DataFrame, recording_id: str, mark: Mark) -> pd.Series:
     return (
         (frame["recording"] == recording_id) & (frame["mark"] == mark.name)
-        & (pd.to_numeric(frame["start_s"], errors="coerce").sub(mark.start_s).abs() < 1e-6)
-        & (pd.to_numeric(frame["end_s"], errors="coerce").sub(mark.end_s).abs() < 1e-6)
+        & (pd.to_numeric(frame["start_s"], errors="coerce").sub(mark.start_s).abs() < _SAME_S)
+        & (pd.to_numeric(frame["end_s"], errors="coerce").sub(mark.end_s).abs() < _SAME_S)
     )
 
 
@@ -106,29 +113,31 @@ def set_mark(config, recording_id: str, mark: Mark, old: Mark | None = None) -> 
     if mark.start_s < 0 or mark.end_s < mark.start_s:
         raise ConfigError(f"{mark.name} cannot end before it starts or start before 0 s ({mark.start_s:g} to {mark.end_s:g} s)")
     path = marks_path(config)
-    frame = _read_frame(path) if path.is_file() else pd.DataFrame(columns=list(COLUMNS))
     row = {"recording": recording_id, "mark": mark.name.strip(), "start_s": seconds_text(mark.start_s),
            "end_s": seconds_text(mark.end_s), "note": mark.note.strip()}
-    same = _same(frame, recording_id, old) if old is not None else pd.Series(False, index=frame.index)
-    if old is not None and not same.any():
-        raise ConfigError(f"{path} has no mark {old.name} from {old.start_s:g} to {old.end_s:g} s in {recording_id}; it may have been changed elsewhere")
-    if same.any():
-        first = same[same].index[0]
-        for column, value in row.items():
-            frame.loc[first, column] = value
-    else:
-        frame = pd.concat([frame, pd.DataFrame([row])], ignore_index=True).fillna("")
-    _write_frame(frame, path)
+    with _CHANGING:
+        frame = _read_frame(path) if path.is_file() else pd.DataFrame(columns=list(COLUMNS))
+        same = _same(frame, recording_id, old) if old is not None else pd.Series(False, index=frame.index)
+        if old is not None and not same.any():
+            raise ConfigError(f"{path} has no mark {old.name} from {old.start_s:g} to {old.end_s:g} s in {recording_id}; it may have been changed elsewhere")
+        if same.any():
+            first = same[same].index[0]
+            for column, value in row.items():
+                frame.loc[first, column] = value
+        else:
+            frame = pd.concat([frame, pd.DataFrame([row])], ignore_index=True).fillna("")
+        _write_frame(frame, path)
     return path
 
 
 def remove_mark(config, recording_id: str, mark: Mark) -> Path:
     path = marks_path(config)
-    frame = _read_frame(path) if path.is_file() else pd.DataFrame(columns=list(COLUMNS))
-    same = _same(frame, recording_id, mark)
-    if not same.any():
-        raise ConfigError(f"{path} has no mark {mark.name} from {mark.start_s:g} to {mark.end_s:g} s in {recording_id}")
-    _write_frame(frame.drop(index=same[same].index[0]), path)
+    with _CHANGING:
+        frame = _read_frame(path) if path.is_file() else pd.DataFrame(columns=list(COLUMNS))
+        same = _same(frame, recording_id, mark)
+        if not same.any():
+            raise ConfigError(f"{path} has no mark {mark.name} from {mark.start_s:g} to {mark.end_s:g} s in {recording_id}")
+        _write_frame(frame.drop(index=same[same].index[0]), path)
     return path
 
 

@@ -50,5 +50,11 @@ def said_aside(kept: Path | None) -> str:
 
 
 def write_csv(table: pd.DataFrame, path: Path) -> None:
+    """Written whole beside the file and swapped in, as a person made it and a killed write must not cut it short."""
+    from macaw.store._io import swap_in
+
+    path = Path(path)
+    staging = path.with_name(f".{path.name}.tmp")
     # the byte-order mark makes a spreadsheet program open letters such as é as they are
-    table.to_csv(path, index=False, encoding="utf-8-sig")
+    table.to_csv(staging, index=False, encoding="utf-8-sig")
+    swap_in(staging, path)

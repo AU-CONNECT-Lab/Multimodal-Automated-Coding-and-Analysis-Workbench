@@ -3,6 +3,7 @@ recording that is analysed, and mark moments and stretches."""
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
@@ -60,7 +61,19 @@ def on_own_clock(segments: list[dict], clock: tuple[float, float]) -> list[dict]
 def on_recording_clock(edit: dict, clock: tuple[float, float]) -> dict:
     """An edit made on the strip, whose times are the played file's own, with times on the recording's clock."""
     offset, scale = clock
-    return {**edit, **{key: round(float(edit[key]) * scale + offset, 3) for key in ("start", "end") if edit.get(key) is not None}}
+    timed = [key for key in ("start", "end") if edit.get(key) is not None or (key in edit and edit.get("op") != "remove")]
+    return {**edit, **{key: round(seconds_of(edit[key]) * scale + offset, 3) for key in timed}}
+
+
+def seconds_of(value) -> float:
+    """A time sent from the strip, which an emptied box sends as nothing."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        seconds = math.nan
+    if not math.isfinite(seconds):
+        raise ConfigError("a time was left empty; type a number of seconds")
+    return seconds
 
 
 def window_of(segment, length: float) -> list[float]:
@@ -114,7 +127,7 @@ def mark_edit(own, rid: str, edit: dict, clock: tuple[float, float]) -> str:
     from macaw.project.marks import Mark, remove_mark, set_mark
 
     def recorded(t):
-        return round(float(t) * clock[1] + clock[0], 3)
+        return round(seconds_of(t) * clock[1] + clock[0], 3)
 
     if edit["op"] == "remove":
         remove_mark(own, rid, Mark(edit["name"], recorded(edit["start"]), recorded(edit["end"])))
