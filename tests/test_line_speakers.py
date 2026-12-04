@@ -345,6 +345,25 @@ class TestGate:
         assert "has run again since" in SpeakerReviewGate(project.resolved()).pending(recording)
         assert gate.pending(recording) is None
 
+    def test_lines_said_on_an_earlier_diarization_stand_with_a_note_and_todays_labels(self, project, tmp_path):
+        name_voices(project, "--mixed")
+        picks = tmp_path / "picks.csv"
+        pd.DataFrame({"t_start": [14.2], "person": ["child"]}).to_csv(picks, index=False)
+        assert macaw(project, "line-speakers", "--apply", str(picks)).exit_code == 0
+        gate, recording = self.gate(project)
+        assert "line_speakers_carried" not in {note.check for note in gate.notes(recording)}
+        path = diarization_module.diarization_path(project.resolved(), "003")
+        turns = pd.read_parquet(path)
+        # the same voices told apart again: labels swapped, edges 10 ms later
+        swapped = turns.assign(label=turns["label"].map({"S0": "S1", "S1": "S0"}), t_start=turns["t_start"] + 0.01, t_end=turns["t_end"] + 0.01)
+        _io.write_file(swapped, path, DIARIZATION_SCHEMA, "diarization")
+        gate, recording = self.gate(project)
+        assert gate.pending(recording) is None
+        note = {note.check: note.message for note in gate.notes(recording)}["line_speakers_carried"]
+        assert "has run again since" in note and "S0 is now S1, S1 is now S0" in note
+        lines = lines_of(project)
+        assert lines.loc[lines["person"] != lines["base"], "voice"].tolist() == ["S1"]
+
     def test_suggestions_kept_unheard_count_as_the_softwares(self, project, monkeypatch):
         name_voices(project, "--mixed")
         suggested = lines_of(project).assign(suggested=[None, "child", None], sure=[False, True, False], doubt=["", "x", ""])

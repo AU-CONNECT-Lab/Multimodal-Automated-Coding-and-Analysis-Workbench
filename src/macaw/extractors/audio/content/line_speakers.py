@@ -66,6 +66,9 @@ def spoken_lines(config, recording: Recording) -> pd.DataFrame:
     changes = line_changes(config, rid)
     turns = read_diarization(config, rid)
     turns = with_changes(turns[turns["exclusive"].astype(bool)], changes)
+    carried = carried_lines(config, rid)
+    # a change keeps the label its voice had when it was made, which may have moved since
+    today = carried.label if carried else str
     turns = turns.assign(t_start=turns["t_start"] - prep.t_origin_s, t_end=turns["t_end"] - prep.t_origin_s)
     labels = {str(label): str(label) for label in turns["label"].unique()}
     lines, placed, _ = split_by_voice(utterances, words, turns, labels)
@@ -86,7 +89,7 @@ def spoken_lines(config, recording: Recording) -> pd.DataFrame:
             middle = (start + end) / 2
             made = next((change for change in changes if change["t_start"] <= middle <= change["t_end"]), {})
             row.update(
-                voice=made.get("voice", label), base=made.get("was", NO_ONE), person=label[len(CHANGED):],
+                voice=today(made["voice"]) if "voice" in made else label, base=made.get("was", NO_ONE), person=label[len(CHANGED):],
                 by=made.get("by"), why=made.get("why", ""),
             )
         rows.append(row)
@@ -320,6 +323,12 @@ def every_line(lines: pd.DataFrame, kind: str) -> pd.DataFrame:
     return pd.concat([table, scores.reset_index(drop=True)], axis=1)
 
 
+def carried_lines(config, recording_id: str):
+    """How the diarization who speaks each line was said on pairs with today's; None where nobody said or it lapsed."""
+    kept = read_line_speakers(config, recording_id)
+    return carried_voices(config, recording_id, kept.get("diarization")) if kept else None
+
+
 def describe_kept(kept: dict) -> str:
     changes = kept.get("changes", [])
     unheard = sum(change.get("by") == SUGGESTION for change in changes)
@@ -382,10 +391,23 @@ class LineSpeakersGate(Gate):
             return []
         kept = read_line_speakers(self.config, recording.recording_id)
         unheard = any(change.get("by") == SUGGESTION for change in kept.get("changes", []))
-        return [
+        notes = [
             QCWarning(
                 check="line_speakers", recording_id=recording.recording_id, subject_id=None,
                 severity="warn" if unheard or kept.get("n_doubted_left") else "info",
                 message=f"a person found the voices mixed: {describe_kept(kept)}",
             )
         ]
+        carried = carried_lines(self.config, recording.recording_id)
+        if carried is not None and carried.labels:
+            moved = {earlier: later for earlier, later in carried.labels.items() if earlier != later}
+            said = f"; {', '.join(f'{earlier} is now {later}' for earlier, later in sorted(moved.items()))}" if moved else ""
+            notes.append(QCWarning(
+                check="line_speakers_carried", recording_id=recording.recording_id, subject_id=None, severity="info",
+                message=(
+                    f"who speaks each line was said on an earlier diarization, which has run again since; each voice shares at "
+                    f"least {carried.overlap:.1%} of its speech with one voice now (text.voice_names_overlap "
+                    f"{self.config.text.voice_names_overlap:g}), so the lines given to another person stand{said}"
+                ),
+            ))
+        return notes
