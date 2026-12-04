@@ -149,7 +149,9 @@ class FakeTracker:
         return self
 
     def track(self, video_path, *, frames, starts, device, model):
-        self.starts, self.model = starts, model
+        # every call's starts, as a recording with stretches cut out is followed a part at a time
+        self.starts, self.model = [*(self.starts or []), *starts], model
+        self.calls = [*getattr(self, "calls", []), (frames, sorted((start.name, start.frame) for start in starts))]
         if not starts:
             return
         def at(start):
@@ -215,6 +217,10 @@ class TestExtractor:
         # the ball has its start in the first piece, so it is looked for again only after the cut; the cup's start lies there
         assert finder.calls == [((0, 41), ("ball", "cup")), ((0, 10), ("cup",)), ((20, 41), ("ball",))]
         assert sorted((start.name, start.frame) for start in tracker.starts) == [("ball", 6), ("ball", 22), ("cup", 30)]
+        # each part kept is followed on its own from its own starts: the cup back to 2 s only, not across the cut
+        assert tracker.calls == [((0, 10), [("ball", 6)]), ((20, 41), [("ball", 22), ("cup", 30)])]
+        rows = pd.read_parquet(result.artifacts["objects.parquet"])
+        assert rows.loc[rows["label"] == "cup", "frame"].min() == 20
         ball = json.loads(result.artifacts["starts.json"].read_text(encoding="utf-8"))["front.mp4"]["ball"]
         assert ball["again"] == [{"frame": 22, "box": [50.0, 50.0, 60.0, 60.0], "score": 0.8, "candidates": 2, "t": 2.2}]
         assert "2 things could be it where it was looked for again at 2.2 s, beside a stretch cut out" in ball["doubts"]

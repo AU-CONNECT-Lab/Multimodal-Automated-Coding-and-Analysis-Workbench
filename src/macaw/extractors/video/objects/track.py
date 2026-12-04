@@ -710,8 +710,11 @@ class ObjectTrackExtractor(Extractor):
             if prep.cuts:
                 warnings += self._again(recording, finder, models.finder_model, item, prep, step, starts, entries)
             mine: list[dict] = []
-            for frame, seen in tracker.track(item.frames_path, frames=(first, stop), starts=starts, device=cfg.device, model=models.tracker_model):
-                mine += outline_rows(item.name, frame, seen)
+            # each part kept is followed on its own, from its own starts, as a recording of its own would be
+            for _, _, low, high in self._pieces(item, prep, first, stop):
+                inside = [start for start in starts if low <= start.frame < high]
+                for frame, seen in tracker.track(item.frames_path, frames=(low, high), starts=inside, device=cfg.device, model=models.tracker_model):
+                    mine += outline_rows(item.name, frame, seen)
             shown = pd.DataFrame(mine, columns=list(OBJECT_COLUMNS))
             frames_by_name = shown[shown["in_view"].astype(bool)].groupby("label")["frame"]
             hidden = in_cuts(np.arange(first, stop) / fps + item.offset_s, prep.cuts)
@@ -747,14 +750,8 @@ class ObjectTrackExtractor(Extractor):
         """Each thing followed is looked for by name again in each kept piece it has no start in, as the stretch cut out before
         it is black and loses it; one found there gets a further start, kept in its entry as again."""
         fps, warnings = float(item.fps), []
-        end = prep.t_origin_s + prep.duration_s
-        for low, high in kept_spans(prep.cuts, prep.t_origin_s, end):
-            first, stop = frame_span(item, low, high)
-            if high < end:
-                # the frame at a cut's start is in the cut
-                stop = min(stop, math.ceil((high - item.offset_s) * fps - 1e-9))
-            if stop <= first:
-                continue
+        whole = frame_span(item, prep.t_origin_s, prep.t_origin_s + prep.duration_s)
+        for low, high, first, stop in self._pieces(item, prep, *whole):
             wanted = [
                 name for name, entry in entries.items()
                 if entry["from"] in (PERSON, FINDER) and not any(start.name == name and first <= start.frame < stop for start in starts)
@@ -771,6 +768,23 @@ class ObjectTrackExtractor(Extractor):
                 starts.append(TrackStart(name, found[name]["frame"], box=tuple(found[name]["box"])))
                 entries[name].setdefault("again", []).append({**found[name], "t": round(found[name]["frame"] / fps + item.offset_s, 3)})
         return warnings
+
+    @staticmethod
+    def _pieces(item: MediaFile, prep, first: int, stop: int) -> list[tuple[float, float, int, int]]:
+        """Each part kept within frames first to stop - 1: its seconds, and its first frame and the frame after its last; all
+        of them where nothing was cut out."""
+        if not prep.cuts:
+            return [(prep.t_origin_s, prep.t_origin_s + prep.duration_s, first, stop)]
+        fps, end, pieces = float(item.fps), prep.t_origin_s + prep.duration_s, []
+        for low, high in kept_spans(prep.cuts, prep.t_origin_s, end):
+            low_frame, high_frame = frame_span(item, low, high)
+            if high < end:
+                # the frame at a cut's start is in the cut
+                high_frame = min(high_frame, math.ceil((high - item.offset_s) * fps - 1e-9))
+            low_frame, high_frame = max(low_frame, first), min(high_frame, stop)
+            if high_frame > low_frame:
+                pieces.append((low, high, low_frame, high_frame))
+        return pieces
 
     def _find(self, finder: ObjectFinder, model: str | None, item: MediaFile, span: tuple[int, int], step: int, names: list[str]) -> dict[str, dict]:
         """Looks a stretch at a time from the start, until each name is found or the video ends."""
