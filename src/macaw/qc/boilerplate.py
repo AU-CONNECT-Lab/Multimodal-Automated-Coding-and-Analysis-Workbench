@@ -186,7 +186,7 @@ def describe(
         if name == "prep.media" and short and short[0]:
             text += " " + _short(*short)
         if name == "prep.media" and cut and cut["cut_s"]:
-            text += " " + _cut(cut, config, rated=any(other.startswith("coding.rate.") for other in names))
+            text += " " + _cut(cut, config, rated=any(other.startswith("coding.rate.") for other in names), followed="objects.track" in names)
         sections.setdefault("Ratings" if rating else SECTIONS.get(name.split(".")[0], "Other features"), []).append(text)
     in_pixels = any(pixel_power(spec.unit) for spec in manifest.specs.values())
     if scaled and scaled[0] and in_pixels:
@@ -353,7 +353,7 @@ def _short(short: int, kept: int) -> str:
     return f"{_count(short).capitalize()} of the {_count(kept)} recordings {were} shorter than the part to be kept and {were} analysed whole."
 
 
-def _cut(found: dict, config, rated: bool) -> str:
+def _cut(found: dict, config, rated: bool, followed: bool = False) -> str:
     seconds, of = found["cut_s"], found["recordings"]
     where = ("In the recording" if of == 1 else "In each recording") if len(seconds) == of else f"In {_count(len(seconds))} of the {_count(of)} recordings"
     amount = _seconds(round(sum(seconds), 1))
@@ -367,8 +367,8 @@ def _cut(found: dict, config, rated: bool) -> str:
         "part kept was treated as a recording of its own, so that no turn, pause, floor transfer or other sequence was formed "
         "across a cut."
     )
-    if config.objects.names:
-        text += " Each object followed was looked for again by name in each part kept."
+    if followed:
+        text += " Each object followed was looked for again by name in each part kept in which it had no start."
     if rated:
         text += " Models rating whole recordings were given only the utterances and frames of the parts kept and told how many minutes were kept."
     return text

@@ -478,7 +478,9 @@ def test_the_methods_say_how_much_was_cut_out_and_that_it_counts_as_missing():
     assert "told how many minutes were kept" in boilerplate._cut(cut, config(), rated=True)
     one = {"recordings": 1, "cut_s": [5.0], "names": set()}
     text, _ = render(describe(manifest(spec("prep.media", "n_media")), config(objects={"names": ["ball"]}), cut=one), load_references())
-    assert "In the recording, stretches were cut out of the analysis by hand (5 s)" in text and "looked for again by name" in text
+    # the objects named were not followed in this run
+    assert "In the recording, stretches were cut out of the analysis by hand (5 s)" in text and "looked for again" not in text
+    assert "looked for again by name in each part kept in which it had no start" in boilerplate._cut(one, config(), rated=False, followed=True)
     text, _ = render(describe(specs, config(), cut={"recordings": 4, "cut_s": [], "names": set()}), load_references())
     assert "cut out of the analysis" not in text
 
