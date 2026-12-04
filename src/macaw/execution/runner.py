@@ -24,7 +24,6 @@ from macaw.execution.lock import run_lock
 from macaw.execution.output_checker import completed_tasks, load_rules
 from macaw.extractors import get_extractor
 from macaw.extractors.base import Phase, QCWarning, distribution_version
-from macaw.extractors.prep import cuts_of
 from macaw.project.cuts import in_cuts
 from macaw.project.layout import layout_for, new_execution_id
 from macaw.project.manifest import FeatureManifest, merge_manifests, write_manifest
@@ -688,8 +687,9 @@ def _clear_own(layout, recording_id: str, extractor: str) -> None:
 
 
 def _without_cut_frames(result, config, recording_id: str):
-    """A frame in a stretch cut out was not analysed, so no step's series holds it, a custom step's included."""
-    cuts = cuts_of(config, recording_id)
+    """A frame in a stretch cut out was not analysed, so no step's series holds it, a custom step's included. The marks
+    as they are now decide it, as they decide the key, even for a step that ran before prep.media wrote them down."""
+    cuts = cut_spans(config, recording_id)[0]
     rows = result.rows
     if not cuts or rows is None or rows.empty:
         return result

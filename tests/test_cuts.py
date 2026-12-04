@@ -182,19 +182,24 @@ def test_a_recording_with_stretches_cut_out_needs_the_prepared_copies(project, t
         VideoPrepExtractor(config).run(build_recording("003", config), tmp_path / "work")
 
 
-def test_a_frame_in_a_cut_is_not_written_whatever_step_made_it(monkeypatch):
+def test_a_frame_in_a_cut_is_not_written_whatever_step_made_it(project):
     import pandas as pd
 
     from macaw.execution import runner
     from macaw.extractors.base import ExtractorResult
+    from macaw.extractors.prep import prep_info_path
     from macaw.store.schema import Scale
 
     rows = pd.DataFrame({
         "scale": [Scale.FRAME.value, Scale.FRAME.value, Scale.FRAME.value, Scale.RECORDING.value],
-        "t_start": [19.0, 25.0, 30.0, 0.0], "feature": ["x", "x", "x", "y"], "value": [1.0, 2.0, 3.0, 4.0],
+        "t_start": [1.0, 25.0, 30.0, 0.0], "feature": ["x", "x", "x", "y"], "value": [1.0, 2.0, 3.0, 4.0],
     })
-    monkeypatch.setattr(runner, "cuts_of", lambda config, rid: [[20.0, 30.0]])
-    kept = runner._without_cut_frames(ExtractorResult(rows=rows), None, "r").rows
+    # prep.media last wrote down a cut that has moved since; the marks as they are decide, as they decide the key
+    path = prep_info_path(project.resolved(), "003")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"recording_id": "003", "t_origin_s": 0.0, "duration_s": 60.0, "sample_rate": 16000, "cuts": [[0.0, 5.0]]}), encoding="utf-8")
+    project.mark("003,cut,20,30,")
+    kept = runner._without_cut_frames(ExtractorResult(rows=rows), project.resolved(), "003").rows
     assert list(kept["value"]) == [1.0, 3.0, 4.0]
-    monkeypatch.setattr(runner, "cuts_of", lambda config, rid: [])
-    assert len(runner._without_cut_frames(ExtractorResult(rows=rows), None, "r").rows) == 4
+    project.mark("003,talk,20,30,")
+    assert len(runner._without_cut_frames(ExtractorResult(rows=rows), project.resolved(), "003").rows) == 4
