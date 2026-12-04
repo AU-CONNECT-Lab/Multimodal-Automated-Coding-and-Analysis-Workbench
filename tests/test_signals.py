@@ -161,3 +161,13 @@ def test_the_read_step_keeps_each_file_on_its_own_clock(project, tmp_path):
     (tmp_path / "signals.csv").write_text("recording,person,stage,file\n003,child,raw,nirs/gone.snirf\n", encoding="utf-8")
     with pytest.raises(InputNotFoundError, match="signals.csv"):
         step.run(recording, work)
+
+
+def test_a_table_out_of_time_order_is_read_in_it(tmp_path):
+    from macaw.signals.tables import read_table
+
+    # two exports joined, the later one first
+    pd.DataFrame({"time": [2.0, 3.0, 0.0, 1.0], "hr": [12.0, 13.0, 10.0, 11.0], "event": ["", "b", "a", ""]}).to_csv(tmp_path / "hr.csv", index=False)
+    found, _ = read_table(tmp_path / "hr.csv")
+    assert found.times.tolist() == [0.0, 1.0, 2.0, 3.0] and found.data[:, 0].tolist() == [10.0, 11.0, 12.0, 13.0]
+    assert found.markers["name"].tolist() == ["a", "b"]

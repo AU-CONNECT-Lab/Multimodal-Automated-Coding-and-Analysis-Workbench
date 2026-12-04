@@ -39,6 +39,7 @@ def read_table(path: Path) -> tuple[Snirf, list[str]]:
         named = frame[event].astype(str).str.strip()
         rows = named.notna() & ~named.isin(["", "nan", "None"]) & np.isfinite(times)
         markers = pd.DataFrame({"name": named[rows].to_numpy(), "onset": times[rows.to_numpy()], "duration": 0.0})
+        markers = markers.sort_values("onset", kind="stable").reset_index(drop=True)
     channels, skipped = [], []
     for column in frame.columns:
         if column in (lowered[TIME], event):
@@ -47,6 +48,8 @@ def read_table(path: Path) -> tuple[Snirf, list[str]]:
         (channels if values.notna().any() else skipped).append(column)
     keep = np.isfinite(times)
     data = frame.loc[keep, channels].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-    found = Snirf(times=times[keep], data=data, channels=[str(column).strip() for column in channels],
+    # a table joined from two exports need not run in time order; every reader of samples takes them in it
+    order = np.argsort(times[keep], kind="stable")
+    found = Snirf(times=times[keep][order], data=data[order], channels=[str(column).strip() for column in channels],
                   kinds=["value"] * len(channels), markers=markers)
     return found, [str(column) for column in skipped]
