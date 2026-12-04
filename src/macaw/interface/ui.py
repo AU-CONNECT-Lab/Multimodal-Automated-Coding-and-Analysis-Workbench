@@ -106,8 +106,8 @@ SHOWN = {page: f"{page}-recording-shown" for page in ONE_RECORDING_PAGES}
 
 
 def time_strip(id, **config):
-    """Drawn by assets/timeline.js from config: video, camera, offset, scale, length, start, window, ticks, edit,
-    segments, loudness, timeStore, editStore; times on the video's own clock."""
+    """Drawn by assets/timeline.js from config: video, camera, offset, scale, length, start, window, editWindow, ticks,
+    edits (lanes a person edits), lanes, loudness, timeStore, editStore; times on the video's own clock."""
     return html.Div(id=id, className="time-strip", **{"data-strip": json.dumps(config)})
 
 

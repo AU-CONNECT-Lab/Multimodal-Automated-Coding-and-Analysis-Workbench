@@ -629,7 +629,7 @@ table.standing .cell { width: var(--cell); height: var(--cell); border-radius: c
 .strip-hover { position: absolute; top: 0; transform: translateX(-50%); font-size: 0.72rem; font-weight: 500; color: var(--ink); background: var(--panel); padding: 0 0.25rem; border-radius: 4px; opacity: 0; pointer-events: none; z-index: 2; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .strip-track { position: relative; height: 2.2rem; border-radius: 6px; background: color-mix(in srgb, var(--ink) 5%, transparent); overflow: hidden; }
 .strip-track.thin { height: 1.1rem; }
-.strip-track[data-lane="segs"] { cursor: crosshair; }
+.strip-track[data-edit] { cursor: crosshair; }
 .strip-out { position: absolute; top: 0; bottom: 0; pointer-events: none; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink) 10%, transparent) 0 4px, transparent 4px 8px); }
 .strip-window { position: absolute; top: 3px; bottom: 3px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 35%, transparent); }
 .strip-handle { position: absolute; top: 0; bottom: 0; width: 12px; margin-left: -6px; cursor: ew-resize; display: flex; justify-content: center; }
@@ -642,6 +642,10 @@ table.standing .cell { width: var(--cell); height: var(--cell); border-radius: c
 .strip-block.pending { border-style: dashed; }
 .strip-block .grip { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; }
 .strip-block .grip.l { left: 0; } .strip-block .grip.r { right: 0; }
+/* a moment: a line at its time with its name beside it */
+.strip-block.point { border-width: 0 0 0 3px; border-style: solid; border-color: var(--accent); border-radius: 0; background: none; padding: 0 0.4rem 0 0.35rem; margin-left: -1.5px; }
+.strip-block.point.chosen { box-shadow: none; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.strip-block.point.pending { border-left-style: dashed; }
 .strip-tick { position: absolute; top: 50%; width: 9px; height: 9px; transform: translate(-50%, -50%) rotate(45deg); background: var(--state-waiting); border-radius: 2px; cursor: pointer; }
 .strip-tick:hover { outline: 2px solid var(--ink); }
 /* the Signals page's video stays under the tabs while its lanes scroll; clip, unlike hidden, lets it stick */
@@ -672,6 +676,7 @@ table.standing .cell { width: var(--cell); height: var(--cell); border-radius: c
 .strip-legend { position: absolute; right: 0.4rem; top: 0.1rem; pointer-events: none; }
 .strip-legend b { font-weight: 600; margin-left: 0.4rem; }
 .strip-code { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); font-size: 0.7rem; font-style: normal; line-height: 1; padding: 0 0.3rem; display: flex; align-items: center; overflow: hidden; white-space: nowrap; cursor: pointer; }
+.strip-code.point { border-width: 0 0 0 2px; border-radius: 0; background: none; padding: 0 0.25rem; margin-left: -1px; }
 .strip-head { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--state-failed); pointer-events: none; z-index: 3; }
 .strip-chosen { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.6rem; margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid var(--rule); min-height: 2.6rem; }
 .strip-chosen .field { width: 9rem; padding-top: 0.25rem; padding-bottom: 0.2rem; }

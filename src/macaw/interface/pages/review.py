@@ -13,6 +13,7 @@ import pandas as pd
 from dash import ALL, MATCH, Input, Output, State, ctx, dcc, html, no_update
 
 from macaw.config.loader import resolve_config
+from macaw.exceptions import MacawError
 from macaw.execution.runner import resolve_recordings
 from macaw.interface import cli_bridge, ui
 from macaw.interface.files import file_url
@@ -196,6 +197,20 @@ def _player(config, recording, camera: str | None):
     ), className="player-slot")
 
 
+def marks_shown(config, rid: str, own_time) -> list[dict]:
+    """The recording's marks as a lane to look at; they are made on the Segments and Signals pages."""
+    from macaw.project.marks import marks_of
+
+    try:
+        marked = marks_of(config, rid)
+    except MacawError:   # the Segments page says what is wrong with the table
+        return []
+    if not marked:
+        return []
+    spans = [{"a": round(float(own_time(m.start_s)), 3), "b": round(float(own_time(m.end_s)), 3), "label": m.name} for m in marked]
+    return [{"kind": "bars", "name": "Marks", "title": "Moments and stretches marked on the Segments page", "spans": spans}]
+
+
 def player_box(config, rid: str, camera: str, at_s: float | None = None):
     """The camera's copy and its time strip; without a copy the strip still picks the frame the cards show."""
     from macaw.interface.pages.naming import first_moment
@@ -211,6 +226,7 @@ def player_box(config, rid: str, camera: str, at_s: float | None = None):
     strip = ui.time_strip(
         STRIP, video=PLAYER if path else None, camera=camera, offset=found.offset_s, scale=found.clock_scale,
         length=found.duration_s, start=start, window=window, ticks="#review-body .seek", timeStore={"type": TIME, "key": rid},
+        lanes=marks_shown(config, rid, found.own_time),
     )
     timing = dcc.Store(id=_one(TIMING), data={"offset_s": found.offset_s, "clock_scale": found.clock_scale})
     if path is None:

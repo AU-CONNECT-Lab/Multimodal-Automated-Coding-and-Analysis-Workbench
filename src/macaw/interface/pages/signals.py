@@ -13,7 +13,9 @@ from macaw.config.loader import resolve_config
 from macaw.exceptions import ConfigError, MacawError
 from macaw.interface import cli_bridge, ui
 from macaw.interface.files import file_url
-from macaw.interface.pages.segments import own_times, played_clock, recording_length, window_of
+from macaw.interface.pages.segments import (
+    MARKS, mark_edit, marks_lane, names_an_event, own_times, played_clock, recording_length, strip_marks, window_of,
+)
 from macaw.media.align import MANUAL, UNALIGNED
 from macaw.signals.coherence import MEAN
 from macaw.signals.read import COHERENCE
@@ -158,7 +160,8 @@ def body(config_path: Path, rid: str | None):
     signals_card = ui.card(
         "Signals", player, controls, html.Div(id=STRIP_BOX),
         desc=f"{source.name}, on the recording's clock. Blood oxygen follows behaviour by a few seconds. Drag on the marks lane to "
-             "mark a stretch, such as a child touching the cap; a mark named as one of a file's events places the file by it.",
+             "mark a stretch, such as a child touching the cap, or press M for a moment; a mark named as one of a file's events "
+             "places the file by it.",
     )
     return html.Div([signals_card, html.Div(offsets_card(own, rid, files), id=OFFSETS_BOX)])
 
@@ -177,10 +180,9 @@ def strip(config_path: Path, rid: str, pairs: list[str], measures: list[str], ti
             pass
     return ui.time_strip(
         STRIP, video=PLAYER if preview is not None else None, offset=clock[0], scale=clock[1], length=length,
-        window=own_times(window_of(own.segment, clock[0] + length * clock[1]), clock), edit=True, editWindow=False,
-        noun="mark", editName="Marks", notes=True, segments=strip_marks(own, rid, clock), loudness=loud, editStore=EDITS,
-        lanes=lanes(own, rid, clock, length, pairs or [], measures or [], tiers or [], coherent or []),
-        names=event_names(own, rid), namesInside=True,
+        window=own_times(window_of(own.segment, clock[0] + length * clock[1]), clock), editWindow=False,
+        edits=[marks_lane(own, rid, clock, event_names(own, rid))], loudness=loud, editStore=EDITS,
+        lanes=lanes(own, rid, clock, length, pairs or [], measures or [], tiers or [], coherent or []), namesInside=True,
     )
 
 
@@ -199,15 +201,6 @@ def event_names(own, rid: str) -> list[str]:
             if str(marker["name"]) not in found:
                 found.append(str(marker["name"]))
     return found
-
-
-def strip_marks(own, rid: str, clock: tuple[float, float]) -> list[dict]:
-    from macaw.project.marks import marks_of
-
-    return [
-        {"name": mark.name, "a": a, "b": b, "note": mark.note, "done": True}
-        for mark in marks_of(own, rid) for a, b in [own_times((mark.start_s, mark.end_s), clock)]
-    ]
 
 
 def is_fnirs(names: list[str]) -> bool:
@@ -413,31 +406,6 @@ def _file_label(item) -> str:
     return f"{item.stage} ({item.stream})" if item.stream else item.stage
 
 
-def mark_edit(own, rid: str, edit: dict, clock: tuple[float, float]) -> str:
-    """Saves one change made on the marks lane, whose times are the played copy's own; what the strip says after it."""
-    from macaw.project.marks import Mark, remove_mark, set_mark
-
-    def recorded(t):
-        return round(float(t) * clock[1] + clock[0], 3)
-
-    if edit["op"] == "remove":
-        remove_mark(own, rid, Mark(edit["name"], recorded(edit["start"]), recorded(edit["end"])))
-        return f"{edit['name']} removed."
-    was = edit.get("was")
-    old = Mark(was["name"], recorded(was["a"]), recorded(was["b"])) if was else None
-    set_mark(own, rid, Mark(edit["name"].strip(), recorded(edit["start"]), recorded(edit["end"]), edit.get("note") or ""), old)
-    return "saved"
-
-
-def names_an_event(own, rid: str, edit: dict) -> bool:
-    """Whether a mark edited, before or after, bears the name of an event a signal file marked."""
-    from macaw.signals.markers import marker_key
-
-    events = {marker_key(name) for name in event_names(own, rid)}
-    named = [edit.get("name"), (edit.get("was") or {}).get("name")]
-    return any(name and marker_key(name) in events for name in named)
-
-
 def action_command(config_path: Path, rid: str, action: str, files: str, by: str, offset: float | None = None) -> list[str]:
     """The command for one row of the offsets card, whose files are its keys joined by commas."""
     by_flag = ["--by", by] if by else []
@@ -511,7 +479,7 @@ def register(app, config_path: Path) -> None:
             said, message = mark_edit(own, rid, edit, clock), None
         except (MacawError, ConfigError) as error:
             said, message = "not saved", ui.note(str(error), "bad")
-        shown = {"segments": strip_marks(own, rid, clock), "said": said, "op": edit["op"]}
+        shown = {"lanes": {MARKS: strip_marks(own, rid, clock)}, "said": said, "op": edit["op"]}
         if message is not None or not names_an_event(own, rid, edit):
             return shown, message, no_update, no_update
         # a mark named as a file's event places that file: align again at once

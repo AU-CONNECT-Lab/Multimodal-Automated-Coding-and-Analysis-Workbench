@@ -1,5 +1,5 @@
-"""Name parts of a recording on its time strip, so every measure is worked out again within each, or set the part of
-the recording that is analysed."""
+"""Name parts of a recording on its time strip, so every measure is worked out again within each, set the part of the
+recording that is analysed, and mark moments and stretches."""
 
 from __future__ import annotations
 
@@ -12,12 +12,15 @@ from macaw.exceptions import ConfigError, MacawError
 from macaw.interface import cli_bridge, project_file, ui
 from macaw.interface.files import file_url
 from macaw.media.probe import probe
+from macaw.project.marks import marks_path
 from macaw.project.previews import current_recording_preview, loudness, make_recording_preview, played, recording_clock
 from macaw.project.segments import Segment, remove_segment, seconds_text, segments_of, segments_path, set_segment, summaries
 
 LABEL = "Segments"
 PLAYER = "segments-player"
 ACT, STRIP, EDITS, SHOWN, TABLE = "segments-act", "segments-strip", "segments-edits", "segments-shown", "segments-table"
+# the lanes a person edits on the strip, named in each change sent back
+SEGMENTS, MARKS = "segs", "marks"
 
 
 def layout(config_path: Path):
@@ -25,7 +28,7 @@ def layout(config_path: Path):
         [
             ui.page_head(
                 "Segments",
-                "Name parts of a recording, such as free play, to have every measure within each.",
+                "Name parts of a recording, such as free play, to have every measure within each, and mark moments to export.",
             ),
             html.Div(id="segments-message"),
             dcc.Loading(html.Div(id="segments-body")),
@@ -79,6 +82,57 @@ def strip_segments(config, rid: str) -> list[dict]:
     return [{"name": s.name, "a": s.start_s, "b": s.end_s, "done": s.name in done} for s in segments_of(config, rid)]
 
 
+def strip_marks(own, rid: str, clock: tuple[float, float]) -> list[dict]:
+    from macaw.project.marks import marks_of
+
+    return [
+        {"name": mark.name, "a": a, "b": b, "note": mark.note, "done": True}
+        for mark in marks_of(own, rid) for a, b in [own_times((mark.start_s, mark.end_s), clock)]
+    ]
+
+
+def marks_lane(own, rid: str, clock: tuple[float, float], names: list[str]) -> dict:
+    """The lane of marks a person edits on a strip; names are those offered, such as a signal file's events."""
+    return {"key": MARKS, "name": "Marks", "noun": "mark", "notes": True, "points": True, "names": names,
+            "segments": strip_marks(own, rid, clock)}
+
+
+def signal_events(own, rid: str) -> list[str]:
+    """The events the recording's signal files marked, offered as names; none where the project has no signals or a
+    table with a mistake, which the Signals page reports."""
+    from macaw.interface.pages.signals import event_names
+
+    try:
+        return event_names(own, rid)
+    except MacawError:
+        return []
+
+
+def mark_edit(own, rid: str, edit: dict, clock: tuple[float, float]) -> str:
+    """Saves one change made on a lane of marks, whose times are the played copy's own; what the strip says after it."""
+    from macaw.project.marks import Mark, remove_mark, set_mark
+
+    def recorded(t):
+        return round(float(t) * clock[1] + clock[0], 3)
+
+    if edit["op"] == "remove":
+        remove_mark(own, rid, Mark(edit["name"], recorded(edit["start"]), recorded(edit["end"])))
+        return f"{edit['name']} removed."
+    was = edit.get("was")
+    old = Mark(was["name"], recorded(was["a"]), recorded(was["b"])) if was else None
+    set_mark(own, rid, Mark(edit["name"].strip(), recorded(edit["start"]), recorded(edit["end"]), edit.get("note") or ""), old)
+    return "saved"
+
+
+def names_an_event(own, rid: str, edit: dict) -> bool:
+    """Whether a mark edited, before or after, bears the name of an event a signal file marked."""
+    from macaw.signals.markers import marker_key
+
+    events = {marker_key(name) for name in signal_events(own, rid)}
+    named = [edit.get("name"), (edit.get("was") or {}).get("name")]
+    return any(name and marker_key(name) in events for name in named)
+
+
 def body(config_path: Path, rid: str | None):
     if rid is None:
         return ui.note("No recordings found under the project's raw folder.", "info")
@@ -90,6 +144,10 @@ def body(config_path: Path, rid: str | None):
     except MacawError as error:
         return ui.note(str(error), "bad")
     length = recording_length(config, own, rid)
+    try:
+        lanes = edit_lanes(config, own, rid, clock)
+    except MacawError as error:   # a marks table with a mistake
+        return ui.note(str(error), "bad")
     loud = None
     if preview is not None:
         player = html.Video(src=f"{file_url(preview)}?v={int(preview.stat().st_mtime)}", id=PLAYER, preload="metadata", className="player")
@@ -104,11 +162,21 @@ def body(config_path: Path, rid: str | None):
         )
     strip = ui.time_strip(
         STRIP, video=PLAYER if preview is not None else None, offset=clock[0], scale=clock[1], length=length,
-        window=own_times(window_of(own.segment, clock[0] + length * clock[1]), clock), edit=True,
-        segments=on_own_clock(strip_segments(config, rid), clock), loudness=loud, editStore=EDITS,
+        window=own_times(window_of(own.segment, clock[0] + length * clock[1]), clock), editWindow=True,
+        edits=lanes, loudness=loud, editStore=EDITS,
     )
     listed = html.Details([html.Summary("Every segment as a table"), html.Div(_listed(config, own, rid), id=TABLE)], className="more")
-    return ui.card("Segments", player, strip, listed, desc=f"{source.name}, on the recording's clock; kept in {segments_path(config).name}.")
+    return ui.card(
+        "Segments", player, strip, listed,
+        desc=f"{source.name}, on the recording's clock; segments kept in {segments_path(config).name}, marks in {marks_path(own).name}.",
+    )
+
+
+def edit_lanes(config, own, rid: str, clock: tuple[float, float]) -> list[dict]:
+    return [
+        {"key": SEGMENTS, "name": "Segments", "noun": "segment", "segments": on_own_clock(strip_segments(config, rid), clock)},
+        marks_lane(own, rid, clock, signal_events(own, rid)),
+    ]
 
 
 def _listed(config, own, rid: str):
@@ -196,16 +264,22 @@ def register(app, config_path: Path) -> None:
     def edited(edit, rid):
         if not edit or not rid:
             return no_update, no_update, no_update
-        clock = played_clock(resolve_config(config_path, recording_id=rid), rid)
+        own = resolve_config(config_path, recording_id=rid)
+        clock = played_clock(own, rid)
         try:
-            said, message = apply_edit(config_path, rid, on_recording_clock(edit, clock)), None
+            if edit.get("lane") == MARKS:
+                said, message = mark_edit(own, rid, edit, clock), None
+                if names_an_event(own, rid, edit):
+                    said = "saved; the next run places the signal files by it"
+            else:
+                said, message = apply_edit(config_path, rid, on_recording_clock(edit, clock)), None
         except MacawError as error:
             said, message = "not saved", ui.note(str(error), "bad")
         config = resolve_config(config_path)
         own = resolve_config(config_path, recording_id=rid)
         length = recording_length(config, own, rid)
         shown = {
-            "segments": on_own_clock(strip_segments(config, rid), clock),
+            "lanes": {lane["key"]: lane["segments"] for lane in edit_lanes(config, own, rid, clock)},
             "window": own_times(window_of(own.segment, clock[0] + length * clock[1]), clock), "said": said, "op": edit["op"],
         }
         return _listed(config, own, rid), shown, message

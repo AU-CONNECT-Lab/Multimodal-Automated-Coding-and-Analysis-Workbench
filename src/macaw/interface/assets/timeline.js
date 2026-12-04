@@ -1,5 +1,5 @@
-// The time strip under a player: play, the time, speed, zoom, and lanes for the analysed part, segments or marks, listed
-// moments, and lanes a page adds (stacked channels, lines and coded spans).
+// The time strip under a player: play, the time, speed, zoom, and lanes for the analysed part, lanes a person edits
+// (segments, marks), listed moments, and lanes a page adds (stacked channels, lines and coded spans).
 (function () {
   const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
   const strips = new Map();
@@ -40,12 +40,15 @@
     const video = cfg.video ? document.getElementById(cfg.video) : null;
     const length = Math.max(cfg.length || (video && video.duration) || 1, 0.1);
     const long = (cfg.offset || 0) + length * (cfg.scale || 1) >= 3600;
-    const noun = cfg.noun || 'segment', editWindow = cfg.editWindow === undefined ? cfg.edit : cfg.editWindow;
+    const editWindow = !!cfg.editWindow;
     const kept = root.id && views.get(root.id);
+    // each lane a person edits: key, name, noun, segments, and notes, points (moments as well as stretches) and names offered
+    const edits = (cfg.edits || []).map((e) => ({ ...e, segs: (e.segments || []).map((s) => ({ ...s })), last: null }));
     const S = {
-      own: cfg.start || 0, view: kept && kept[1] <= length ? [...kept] : [0, length], segs: (cfg.segments || []).map((s) => ({ ...s })), sel: null,
-      win: cfg.window ? [...cfg.window] : null, oldWin: null, said: '', drag: null, ticks: [], n: 0, raf: 0, tell: 0, drawn: '', last: null,
+      own: cfg.start || 0, view: kept && kept[1] <= length ? [...kept] : [0, length], sel: null, selE: null,
+      win: cfg.window ? [...cfg.window] : null, oldWin: null, said: '', drag: null, ticks: [], n: 0, raf: 0, tell: 0, drawn: '',
     };
+    const isPoint = (s) => Math.abs(s.b - s.a) < 1e-6;
     // a lane's name: a column on the left, or with namesInside in the lane's top right corner beside its legend
     const inside = !!cfg.namesInside;
     const lane = (name, title, track, extra = '', legend = '', cls = '') => inside
@@ -70,12 +73,15 @@
       }
       return lane(spec.name, spec.title, `<div class="strip-track thin strip-bars" data-x="${k}"></div>`, '', '', ' thin-lane');
     };
+    // the sound's loudness is drawn behind the first lane a person edits
+    const editLane = (e, i) => lane(e.name, e.title || '', `<div class="strip-track" data-edit="${i}">`
+      + `${i === 0 ? '<svg class="strip-wave" preserveAspectRatio="none"><path/></svg>' : ''}</div>`);
     const rec = (own) => own * (cfg.scale || 1) + (cfg.offset || 0);
     const ownOf = (t) => (t - (cfg.offset || 0)) / (cfg.scale || 1);
     const lanes = [
       `<div class="strip-lane">${inside ? '' : '<span></span>'}<div class="strip-ruler"><b class="strip-hover"></b></div></div>`,
       lane('Analysed', '', `<div class="strip-track thin" data-lane="win"></div>`, '', '', ' thin-lane'),
-      cfg.edit ? lane(cfg.editName || 'Segments', '', `<div class="strip-track" data-lane="segs"><svg class="strip-wave" preserveAspectRatio="none"><path/></svg></div>`) : '',
+      ...edits.map(editLane),
       cfg.ticks ? lane('On this page', '', `<div class="strip-track thin" data-lane="ticks"></div>`, '', '', ' strip-ticks-lane thin-lane').replace('<div class="strip-lane', '<div hidden class="strip-lane') : '',
       ...(cfg.lanes || []).map(extraLane),
     ];
@@ -91,12 +97,14 @@
         <button type="button" class="strip-zoom" data-z="in" title="Zoom in (ctrl and scroll)">+</button>
       </div>
       <div class="strip-lanes">${lanes.join('')}<div class="strip-head"></div></div>
-      ${cfg.edit ? '<div class="strip-chosen"></div>' : ''}`;
+      ${edits.length ? '<div class="strip-chosen"></div>' : ''}`;
     const $ = (sel) => root.querySelector(sel);
     const ruler = $('.strip-ruler'), hover = $('.strip-hover'), head = $('.strip-head'), timeBox = $('.strip-time');
-    const winTrack = $('[data-lane=win]'), segTrack = $('[data-lane=segs]'), tickTrack = $('[data-lane=ticks]');
+    const winTrack = $('[data-lane=win]'), tickTrack = $('[data-lane=ticks]');
     const chosen = $('.strip-chosen'), lanesBox = $('.strip-lanes');
     const extraTracks = [...root.querySelectorAll('.strip-track[data-x]')];
+    edits.forEach((e, i) => { e.track = $(`[data-edit="${i}"]`); });
+    const marker = edits.find((e) => e.points);
 
     const span = () => S.view[1] - S.view[0];
     const pct = (own) => `${((own - S.view[0]) / span()) * 100}%`;
@@ -106,7 +114,7 @@
     const playing = () => video && !video.paused;
     const snap = (t, skip) => {
       const near = (6 / ruler.clientWidth) * span();
-      for (const s of S.segs) if (s !== skip) for (const e of [s.a, s.b]) if (Math.abs(e - t) < near) return e;
+      for (const lane of edits) for (const s of lane.segs) if (s !== skip) for (const e of [s.a, s.b]) if (Math.abs(e - t) < near) return e;
       return Math.round(t * 100) / 100;
     };
 
@@ -159,9 +167,9 @@
     }
 
     function drawWave() {
-      const svg = segTrack && segTrack.querySelector('svg');
+      const track = edits.length ? edits[0].track : null, svg = track && track.querySelector('svg');
       if (!svg || !cfg.loudness) return;
-      const { step, values } = cfg.loudness, px = Math.max(segTrack.clientWidth, 1);
+      const { step, values } = cfg.loudness, px = Math.max(track.clientWidth, 1);
       const first = Math.max(0, Math.floor(S.view[0] / step)), last = Math.min(values.length - 1, Math.ceil(S.view[1] / step));
       const every = Math.max(1, Math.floor((last - first) / px));
       const top = [], bottom = [];
@@ -185,12 +193,19 @@
     }
 
     function drawSegments() {
-      if (!segTrack) return;
-      segTrack.querySelectorAll('.strip-block, .strip-out').forEach((el) => el.remove());
-      if (S.win) segTrack.insertAdjacentHTML('beforeend', `<i class="strip-out" style="left:0;width:${pct(S.win[0])}"></i><i class="strip-out" style="left:${pct(S.win[1])};right:0"></i>`);
-      S.segs.forEach((s, i) => segTrack.insertAdjacentHTML('beforeend',
-        `<div class="strip-block${s === S.sel ? ' chosen' : ''}${s.done ? '' : ' pending'}" data-i="${i}" style="left:${pct(s.a)};width:${width(s.a, s.b)}" title="${esc(s.name)}: ${s.a.toFixed(2)} to ${s.b.toFixed(2)} s">`
-        + `<i class="grip l"></i>${esc(s.name)}<small>${(s.b - s.a).toFixed(1)} s</small><i class="grip r"></i></div>`));
+      for (const lane of edits) {
+        const track = lane.track;
+        track.querySelectorAll('.strip-block, .strip-out').forEach((el) => el.remove());
+        if (S.win) track.insertAdjacentHTML('beforeend', `<i class="strip-out" style="left:0;width:${pct(S.win[0])}"></i><i class="strip-out" style="left:${pct(S.win[1])};right:0"></i>`);
+        lane.segs.forEach((s, i) => {
+          const state = `${s === S.sel ? ' chosen' : ''}${s.done ? '' : ' pending'}`;
+          // a moment is a line with its name beside it, moved as a whole
+          track.insertAdjacentHTML('beforeend', isPoint(s)
+            ? `<div class="strip-block point${state}" data-i="${i}" style="left:${pct(s.a)}" title="${esc(s.name)}: ${clock(rec(s.a), long, 2)}">${esc(s.name)}</div>`
+            : `<div class="strip-block${state}" data-i="${i}" style="left:${pct(s.a)};width:${width(s.a, s.b)}" title="${esc(s.name)}: ${clock(rec(s.a), long, 2)} to ${clock(rec(s.b), long, 2)}">`
+              + `<i class="grip l"></i>${esc(s.name)}<small>${(s.b - s.a).toFixed(1)} s</small><i class="grip r"></i></div>`);
+        });
+      }
     }
 
     function drawTicks() {
@@ -225,8 +240,9 @@
             path.setAttribute('d', d);
           });
         } else {
-          track.innerHTML = lane.spans.filter((b) => b.b >= S.view[0] && b.a <= S.view[1]).map((b) =>
-            `<i class="strip-code" data-t="${b.a}" style="left:${pct(b.a)};width:${width(b.a, b.b)}" title="${esc(b.label)}: ${clock(rec(b.a), long, 1)} to ${clock(rec(b.b), long, 1)}">${esc(b.label)}</i>`).join('');
+          track.innerHTML = lane.spans.filter((b) => b.b >= S.view[0] && b.a <= S.view[1]).map((b) => (isPoint(b)
+            ? `<i class="strip-code point" data-t="${b.a}" style="left:${pct(b.a)}" title="${esc(b.label)}: ${clock(rec(b.a), long, 1)}">${esc(b.label)}</i>`
+            : `<i class="strip-code" data-t="${b.a}" style="left:${pct(b.a)};width:${width(b.a, b.b)}" title="${esc(b.label)}: ${clock(rec(b.a), long, 1)} to ${clock(rec(b.b), long, 1)}">${esc(b.label)}</i>`)).join('');
         }
       });
     }
@@ -258,22 +274,28 @@
 
     function drawChosen() {
       if (!chosen || (document.activeElement && chosen.contains(document.activeElement))) return;
-      const s = S.sel;
+      const s = S.sel, e = S.selE;
       if (!s) {
-        chosen.innerHTML = `<span class="strip-said">${esc(S.said || `Drag on an empty stretch to make a ${noun}.`)}</span>`
+        const how = `Drag on an empty stretch to make a ${edits.map((lane) => lane.noun).join(' or ')}`
+          + (marker ? `; M marks the moment playing as a ${marker.noun}.` : '.');
+        chosen.innerHTML = `<span class="strip-said">${esc(S.said || how)}</span>`
           + (S.oldWin ? ' <button type="button" class="link" data-act="undo-window">Undo</button>' : '');
         return;
       }
       const box = (label, key, value, type) => `<label class="field"><span class="field-label">${label}</span><input data-k="${key}" value="${esc(value)}"${type ? ` type="${type}" step="0.01" min="0"` : ''}></label>`;
-      const said = S.said || (cfg.notes ? '' : s.done ? 'summarised' : 'summarised after the next run');
+      const said = S.said || (e.notes ? '' : s.done ? 'summarised' : 'summarised after the next run');
       // names the page suggests, such as the events a signal file marked
       const listId = `${root.id || 'strip'}-names`;
-      const nameBox = (cfg.names || []).length
-        ? box('Name', 'name', s.name).replace('data-k="name"', `data-k="name" list="${listId}"`) + `<datalist id="${listId}">${cfg.names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`
+      const nameBox = (e.names || []).length
+        ? box('Name', 'name', s.name).replace('data-k="name"', `data-k="name" list="${listId}"`) + `<datalist id="${listId}">${e.names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`
         : box('Name', 'name', s.name);
-      chosen.innerHTML = `${nameBox}${box('From (s)', 'a', s.a.toFixed(2), 'number')}<button type="button" class="button small" data-act="a">Start here</button>`
-        + `${box('To (s)', 'b', s.b.toFixed(2), 'number')}<button type="button" class="button small" data-act="b">End here</button>`
-        + (cfg.notes ? box('Note', 'note', s.note || '') : '')
+      // times as the ruler and the table give them, on the recording's clock
+      const times = isPoint(s)
+        ? `${box('At (s)', 'at', rec(s.a).toFixed(2), 'number')}<button type="button" class="button small" data-act="at">Here</button>`
+        : `${box('From (s)', 'a', rec(s.a).toFixed(2), 'number')}<button type="button" class="button small" data-act="a">Start here</button>`
+          + `${box('To (s)', 'b', rec(s.b).toFixed(2), 'number')}<button type="button" class="button small" data-act="b">End here</button>`;
+      chosen.innerHTML = nameBox + times
+        + (e.notes ? box('Note', 'note', s.note || '') : '')
         + `<span class="strip-said">${esc(said)}</span>`
         + `<button type="button" class="button small" data-act="play">Play it</button><button type="button" class="button small" data-act="remove">Remove</button>`;
     }
@@ -307,9 +329,27 @@
       send(cfg.editStore, { ...op, n: S.n });
     }
 
-    // what a person changed and what it was before, so a mark among several of one name is found again
-    const setOp = (s, was) => ({ op: 'set', name: s.name, old: was ? was.name : null, start: s.a, end: s.b, note: s.note || '', was });
+    // what a person changed, in which lane, and what it was before, so a mark among several of one name is found again
+    const setOp = (e, s, was) => ({ lane: e.key, op: 'set', name: s.name, old: was ? was.name : null, start: s.a, end: s.b, note: s.note || '', was });
     const before = (s) => ({ name: s.name, a: s.a, b: s.b, note: s.note || '' });
+    const choose = (e, s) => { S.sel = s; S.selE = s ? e : null; if (s) e.last = s.name; };
+    // a new mark takes the last one's name, as marks may share one, to mark the same thing again quickly
+    const fresh = (e) => {
+      let k = e.segs.length + 1;
+      while (e.segs.some((s) => s.name === `${e.noun}_${k}`)) k += 1;
+      return e.notes && e.last ? e.last : `${e.noun}_${k}`;
+    };
+
+    function markHere() {
+      if (!marker) return false;
+      const t = Math.round(now() * 100) / 100, s = { name: fresh(marker), a: t, b: t, done: false, note: '' };
+      marker.segs.push(s);
+      choose(marker, s);
+      S.said = 'saving';
+      save(setOp(marker, s, null));
+      draw();
+      return true;
+    }
 
     function readTicks() {
       if (!cfg.ticks) return;
@@ -396,8 +436,8 @@
       if (!d) return;
       if (d.scrub) { if (!video || !video.readyState) tell(); }
       else if (d.win !== undefined && d.moved) { save({ op: 'window', start: S.win[0], end: S.win[1] }); }
-      else if (d.s && d.fresh && d.s.b - d.s.a < 0.5) { S.segs.splice(S.segs.indexOf(d.s), 1); S.sel = null; }
-      else if (d.s && d.moved) { S.said = 'saving'; save(setOp(d.s, d.fresh ? null : d.was)); }
+      else if (d.s && d.fresh && d.s.b - d.s.a < 0.5) { d.e.segs.splice(d.e.segs.indexOf(d.s), 1); choose(d.e, null); }
+      else if (d.s && d.moved) { S.said = 'saving'; save(setOp(d.e, d.s, d.fresh ? null : d.was)); }
       draw();
     };
     ruler.addEventListener('pointerdown', (e) => { S.drag = { scrub: true }; ruler.setPointerCapture(e.pointerId); move(e); });
@@ -410,47 +450,53 @@
         winTrack.setPointerCapture(e.pointerId);
       });
     }
-    if (cfg.edit) {
-      segTrack.addEventListener('pointerdown', (e) => {
+    for (const lane of edits) {
+      lane.track.addEventListener('pointerdown', (e) => {
         const t = ownAt(e.clientX), block = e.target.closest('.strip-block');
         S.said = '';
         if (block) {
-          const s = S.segs[+block.dataset.i];
-          S.sel = s;
-          S.last = s.name;
+          const s = lane.segs[+block.dataset.i];
+          choose(lane, s);
           const part = e.target.classList.contains('l') ? 'a' : e.target.classList.contains('r') ? 'b' : 'move';
-          S.drag = { s, part, t0: t, a0: s.a, b0: s.b, was: before(s) };
+          S.drag = { e: lane, s, part, t0: t, a0: s.a, b0: s.b, was: before(s) };
         } else {
-          let k = S.segs.length + 1;
-          while (S.segs.some((s) => s.name === `${noun}_${k}`)) k += 1;
-          // marks may share a name, so a new one takes the last one's, to mark the same thing again quickly
-          const s = { name: cfg.notes && S.last ? S.last : `${noun}_${k}`, a: snap(t), b: snap(t), done: false, note: '' };
-          S.segs.push(s); S.sel = s;
-          S.drag = { s, part: 'b', t0: t, a0: s.a, b0: s.b, fresh: true };
+          const s = { name: fresh(lane), a: snap(t), b: snap(t), done: false, note: '' };
+          lane.segs.push(s);
+          choose(lane, s);
+          S.drag = { e: lane, s, part: 'b', t0: t, a0: s.a, b0: s.b, fresh: true };
         }
-        segTrack.setPointerCapture(e.pointerId);
+        lane.track.setPointerCapture(e.pointerId);
         draw();
       });
+    }
+    if (chosen) {
       chosen.addEventListener('change', (e) => {
-        const s = S.sel, key = e.target.dataset.k;
+        const s = S.sel, lane = S.selE, key = e.target.dataset.k;
         if (!s || !key) return;
         const was = before(s);
         if (key === 'name') s.name = e.target.value.trim() || was.name;
         else if (key === 'note') s.note = e.target.value.trim();
-        else s[key] = parseFloat(e.target.value);
-        S.last = s.name;
+        else if (key === 'at') { s.a = clamp(ownOf(parseFloat(e.target.value)), 0, length); s.b = s.a; }
+        else s[key] = clamp(ownOf(parseFloat(e.target.value)), 0, length);
+        lane.last = s.name;
         e.target.blur();
         S.said = 'saving';
-        save(setOp(s, was));
+        save(setOp(lane, s, was));
         draw();
       });
       chosen.addEventListener('click', (e) => {
-        const act = e.target.dataset.act, s = S.sel;
+        const act = e.target.dataset.act, s = S.sel, lane = S.selE;
         if (act === 'undo-window' && S.oldWin) { S.win = S.oldWin; S.oldWin = null; save({ op: 'window', start: S.win[0], end: S.win[1] }); }
         if (!s) return draw();
-        if (act === 'a' || act === 'b') { const was = before(s); s[act] = Math.round(now() * 100) / 100; S.said = 'saving'; save(setOp(s, was)); }
+        const here = Math.round(now() * 100) / 100;
+        if (act === 'a' || act === 'b' || act === 'at') {
+          const was = before(s);
+          if (act === 'at') { s.a = here; s.b = here; } else s[act] = here;
+          S.said = 'saving';
+          save(setOp(lane, s, was));
+        }
         if (act === 'play') seek(s.a, true);
-        if (act === 'remove') { S.segs.splice(S.segs.indexOf(s), 1); S.sel = null; save({ op: 'remove', name: s.name, start: s.a, end: s.b }); }
+        if (act === 'remove') { lane.segs.splice(lane.segs.indexOf(s), 1); choose(lane, null); save({ lane: lane.key, op: 'remove', name: s.name, start: s.a, end: s.b }); }
         draw();
       });
     }
@@ -471,7 +517,7 @@
         move(e);
       });
     }
-    for (const track of [ruler, winTrack, segTrack, tickTrack, ...extraTracks].filter(Boolean)) {
+    for (const track of [ruler, winTrack, ...edits.map((lane) => lane.track), tickTrack, ...extraTracks].filter(Boolean)) {
       track.addEventListener('pointermove', move);
       track.addEventListener('pointerup', up);
       track.addEventListener('pointerleave', () => { hover.style.opacity = 0; });
@@ -479,13 +525,15 @@
     if (tickTrack) tickTrack.addEventListener('click', (e) => { const k = e.target.closest('.strip-tick'); if (k) seek(+k.dataset.t, true); });
 
     const api = {
-      root, seek, draw, readTicks,
+      root, seek, draw, readTicks, markHere,
       seekRecording: (t, play) => seek(ownOf(t), play),
       random: () => { const [a, b] = S.win || [0, length]; seek(a + Math.random() * (b - a)); },
+      // what the page saved, by lane: the lanes it gives are drawn again, the one chosen kept chosen
       shown: (data) => {
-        const was = S.sel && before(S.sel);
-        S.segs = (data.segments || []).map((s) => ({ ...s }));
-        S.sel = was ? S.segs.find((s) => s.name === was.name && (!cfg.notes || Math.abs(s.a - was.a) < 0.01)) || null : null;
+        const lane = S.selE, was = S.sel && before(S.sel);
+        for (const e of edits) if (data.lanes && data.lanes[e.key]) e.segs = data.lanes[e.key].map((s) => ({ ...s }));
+        const again = was ? lane.segs.find((s) => s.name === was.name && (!lane.notes || Math.abs(s.a - was.a) < 0.01)) : null;
+        choose(lane, again || null);
         if (data.window !== undefined) S.win = data.window;
         S.said = data.said || '';
         if (data.op !== 'window') S.oldWin = null;
@@ -544,7 +592,10 @@
     .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-strip', 'open'] });
   document.addEventListener('toggle', () => { clearTimeout(pending); pending = setTimeout(scan, 60); }, true);
   document.addEventListener('keydown', (e) => {
-    if (e.code !== 'Space' || e.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (e.target.closest('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) return;
+    // M marks the moment playing, or paused at, on a strip with a lane of marks
+    if (e.code === 'KeyM') { const api = first(); if (api && api.markHere()) e.preventDefault(); return; }
+    if (e.code !== 'Space') return;
     const api = first();
     const video = api && document.getElementById(JSON.parse(api.root.dataset.strip).video || '');
     if (!video) return;
