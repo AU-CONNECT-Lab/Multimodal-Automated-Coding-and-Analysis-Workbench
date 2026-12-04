@@ -37,7 +37,11 @@ def read_table(path: Path) -> tuple[Snirf, list[str]]:
     markers = pd.DataFrame(columns=list(MARKER_COLUMNS))
     if event is not None:
         named = frame[event].astype(str).str.strip()
-        rows = named.notna() & ~named.isin(["", "nan", "None"]) & np.isfinite(times)
+        numbers = pd.to_numeric(named, errors="coerce")
+        # a trigger column holds 0 between triggers and a code for as many rows as it lasts: an event starts where it changes
+        named = named.where(numbers.isna() | (numbers % 1 != 0), numbers.astype("Int64").astype(str))
+        none = named.isna() | named.isin(["", "nan", "None", "<NA>", "0"])
+        rows = ~none & (named != named.shift()) & np.isfinite(times)
         markers = pd.DataFrame({"name": named[rows].to_numpy(), "onset": times[rows.to_numpy()], "duration": 0.0})
         markers = markers.sort_values("onset", kind="stable").reset_index(drop=True)
     channels, skipped = [], []

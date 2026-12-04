@@ -55,7 +55,7 @@ def load_info(config, recording_id: str, item: SignalFile) -> dict:
 @register_extractor
 class SignalReadExtractor(Extractor):
     name = "signals.read"
-    version = "0.3.3"
+    version = "0.3.4"
     scale = Scale.RECORDING
     group = "signals"
     phase = Phase.PREP

@@ -202,3 +202,13 @@ def test_the_readers_versions_decide_the_read():
     from macaw.signals.read import SignalReadExtractor
 
     assert {"pyxdf", "h5py"} <= set(SignalReadExtractor.packages)
+
+
+def test_a_trigger_column_gives_an_event_where_the_code_starts(tmp_path):
+    from macaw.signals.tables import read_table
+
+    # 0 between triggers, each trigger held for a few rows, as a device's trigger channel writes it
+    codes = [0, 0, 5, 5, 5, 0, 7, 7, 0, 5]
+    pd.DataFrame({"time": np.arange(10) / 10, "hr": 1.0, "event": codes}).to_csv(tmp_path / "t.csv", index=False)
+    found, _ = read_table(tmp_path / "t.csv")
+    assert found.markers[["name", "onset"]].values.tolist() == [["5", 0.2], ["7", 0.6], ["5", 0.9]]
