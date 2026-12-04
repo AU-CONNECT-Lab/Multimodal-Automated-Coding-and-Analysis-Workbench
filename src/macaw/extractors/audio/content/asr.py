@@ -444,12 +444,13 @@ _QWEN_BATCH = 16
 _SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
 
 
-def speech_pieces(samples: np.ndarray, sample_rate: int = WHISPER_SAMPLE_RATE) -> list[tuple[float, float]]:
-    """Silero's speech stretches, as faster-whisper finds them, joined into pieces of the recording."""
+def speech_pieces(samples: np.ndarray, sample_rate: int = WHISPER_SAMPLE_RATE, *, joined: bool = True) -> list[tuple[float, float]]:
+    """Silero's speech stretches, as faster-whisper finds them, joined into pieces of the recording unless joined is off."""
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
     found = get_speech_timestamps(samples, VadOptions(max_speech_duration_s=_PIECE_S, min_silence_duration_ms=160), sampling_rate=sample_rate)
-    return joined_stretches([(stretch["start"] / sample_rate, stretch["end"] / sample_rate) for stretch in found])
+    stretches = [(stretch["start"] / sample_rate, stretch["end"] / sample_rate) for stretch in found]
+    return joined_stretches(stretches) if joined else stretches
 
 
 def joined_stretches(stretches: list[tuple[float, float]], longest_s: float = _PIECE_S) -> list[tuple[float, float]]:
@@ -549,7 +550,8 @@ class Qwen3ASRBackend(ASRBackend):
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         samples, _ = load_audio(Path(audio_path), sample_rate=WHISPER_SAMPLE_RATE)
         samples = samples.astype(np.float32)
-        pieces = speech_pieces(samples)
+        # without word times a piece is one line, so it is one stretch of speech, holding no silence and no other voice's turn
+        pieces = speech_pieces(samples, joined=word_timestamps)
         if not pieces:
             return _empty_parts()
         heard = self._recognise(samples, pieces, language)
@@ -646,6 +648,12 @@ class Qwen3ASRBackend(ASRBackend):
         return aligned
 
 
+def untimed_lines_key(config) -> str:
+    """Set only where Qwen3-ASR runs without word times and so reads each stretch of speech as a line of its own."""
+    text = config.text
+    return "lines are stretches of speech" if text.asr_backend == Qwen3ASRBackend.name and not text.word_timestamps else ""
+
+
 @register_extractor
 class ASRExtractor(Extractor):
     name = "text.asr"
@@ -682,6 +690,9 @@ class ASRExtractor(Extractor):
 
         cfg = self.config.text
         return get_backend(BACKEND_GROUP, cfg.asr_backend)(cfg.asr_model, device=cfg.device, compute_type=cfg.compute_type)
+
+    def extra_key(self, recording: Recording) -> str:
+        return untimed_lines_key(self.config)
 
     def backends(self) -> list[Backend]:
         from macaw.extractors import get_backend
@@ -1232,6 +1243,9 @@ class SharedASRExtractor(Extractor):
 
     def backend_info(self) -> tuple[str | None, str | None]:
         return ASRExtractor(self.config).backend_info() if self._shared() else (None, None)
+
+    def extra_key(self, recording: Recording) -> str:
+        return untimed_lines_key(self.config) if self._shared() else ""
 
     def backends(self) -> list[Backend]:
         return ASRExtractor(self.config).backends()[:1] if self._shared() else []

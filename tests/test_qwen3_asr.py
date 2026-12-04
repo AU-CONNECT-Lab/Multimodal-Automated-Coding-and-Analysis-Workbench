@@ -52,7 +52,7 @@ class TestTranscribe:
         return path
 
     def test_pieces_become_sentences_with_their_word_times(self, track, monkeypatch):
-        monkeypatch.setattr(asr_module, "speech_pieces", lambda samples: [(1.0, 5.0), (20.0, 26.0)])
+        monkeypatch.setattr(asr_module, "speech_pieces", lambda samples, joined=True: [(1.0, 5.0), (20.0, 26.0)])
         backend = Qwen3ASRBackend(None, device="cpu")
         monkeypatch.setattr(backend, "_recognise", lambda samples, pieces, language: [("Hello there. Fine.", "en"), ("Bye.", "en")])
         monkeypatch.setattr(backend, "_align", lambda samples, pieces, heard, name: [
@@ -63,15 +63,17 @@ class TestTranscribe:
         assert lines["t_start"].tolist() == [1.2, 3.0, 21.0] and lines["language"].tolist() == ["en"] * 3
         assert words.groupby("utterance_index")["word"].apply(list).tolist() == [["Hello", "there"], ["Fine"], ["Bye"]]
 
-    def test_without_word_times_each_piece_is_one_line(self, track, monkeypatch):
-        monkeypatch.setattr(asr_module, "speech_pieces", lambda samples: [(1.0, 5.0)])
+    def test_without_word_times_each_stretch_of_speech_is_one_line(self, track, monkeypatch):
+        stretches = [(1.0, 2.0), (25.0, 28.0)]
+        monkeypatch.setattr(asr_module, "speech_pieces", lambda samples, joined=True: asr_module.joined_stretches(stretches) if joined else stretches)
         backend = Qwen3ASRBackend(None, device="cpu")
-        monkeypatch.setattr(backend, "_recognise", lambda samples, pieces, language: [("Hello there. Fine.", "en")])
+        monkeypatch.setattr(backend, "_recognise", lambda samples, pieces, language: [("Hello there.", "en"), ("Fine.", "en")][:len(pieces)])
         lines, words = backend.transcribe(track, language=None, word_timestamps=False)
-        assert lines[["t_start", "t_end", "text"]].values.tolist() == [[1.0, 5.0, "Hello there. Fine."]] and words.empty
+        # the 23 s of silence between them is no part of either line
+        assert lines[["t_start", "t_end", "text"]].values.tolist() == [[1.0, 2.0, "Hello there."], [25.0, 28.0, "Fine."]] and words.empty
 
     def test_silence_gives_empty_tables(self, track, monkeypatch):
-        monkeypatch.setattr(asr_module, "speech_pieces", lambda samples: [])
+        monkeypatch.setattr(asr_module, "speech_pieces", lambda samples, joined=True: [])
         lines, words = Qwen3ASRBackend(None, device="cpu").transcribe(track, language="en", word_timestamps=True)
         assert lines.empty and words.empty and "utterance_index" in lines.columns
 
@@ -142,3 +144,11 @@ def test_a_whisper_model_name_is_refused_with_what_to_write():
 def test_the_old_shared_microphone_value_says_what_to_write():
     with pytest.raises(ValueError, match="write text.diarization: shared, and text.diarizer: pyannote"):
         TextSection(diarization="pyannote")
+
+
+def test_only_lines_read_without_word_times_are_read_again():
+    from types import SimpleNamespace
+
+    timed = SimpleNamespace(text=SimpleNamespace(asr_backend="qwen3", word_timestamps=True))
+    untimed = SimpleNamespace(text=SimpleNamespace(asr_backend="qwen3", word_timestamps=False))
+    assert asr_module.untimed_lines_key(timed) == "" and asr_module.untimed_lines_key(untimed) != ""
