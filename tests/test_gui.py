@@ -1459,6 +1459,11 @@ def test_the_segments_page_says_how_much_its_cut_marks_cut_out(project, monkeypa
     _, cuts, shown, _ = edited({**mark, "start": 50.0, "end": 70.0, "n": 2}, "003")
     assert "Cut out of the analysis, as missing time: 12.5 s marked cut." in text_of(cuts)
     assert shown["said"] == "saved; the next run starts this recording again"
+    # a moment with that name cuts nothing and starts nothing again; turning a stretch into one does
+    _, _, shown, _ = edited({**mark, "start": 30.0, "end": 30.0, "n": 3}, "003")
+    assert shown["said"].startswith("saved; a moment cuts nothing")
+    _, _, shown, _ = edited({**mark, "start": 50.0, "end": 50.0, "was": {"name": "cut", "a": 50.0, "b": 70.0}, "n": 4}, "003")
+    assert shown["said"] == "saved; the next run starts this recording again"
     project_file.save_for_recording(project, "003", {"segment.task_end_s": 1.0})
     assert "none lies in the analysed part" in text_of(segments.body(project, "003"))
 

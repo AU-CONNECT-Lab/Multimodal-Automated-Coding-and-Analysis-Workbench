@@ -126,9 +126,16 @@ def mark_edit(own, rid: str, edit: dict, clock: tuple[float, float]) -> str:
 
 
 def names_a_cut(own, edit: dict) -> bool:
-    """Whether a mark edited, before or after, bears a name segment.cut_marks gives."""
+    """Whether a stretch edited, before or after, bears a name segment.cut_marks gives; a moment cuts nothing."""
     names = set(own.segment.cut_marks)
-    return any(name in names for name in (edit.get("name"), (edit.get("was") or {}).get("name")) if name)
+    was = edit.get("was") or {}
+    now = edit.get("name") in names and float(edit.get("end") or 0) > float(edit.get("start") or 0)
+    before = was.get("name") in names and float(was.get("b") or 0) > float(was.get("a") or 0)
+    return bool(now or before)
+
+
+def moment_named_to_cut(own, edit: dict) -> bool:
+    return edit.get("op") != "remove" and edit.get("name") in set(own.segment.cut_marks) and float(edit["end"]) == float(edit["start"])
 
 
 def cut_text(own, rid: str, window: list[float]) -> str | None:
@@ -300,6 +307,8 @@ def register(app, config_path: Path) -> None:
                 said, message = mark_edit(own, rid, edit, clock), None
                 if names_a_cut(own, edit):
                     said = "saved; the next run starts this recording again"
+                elif moment_named_to_cut(own, edit):
+                    said = "saved; a moment cuts nothing, so drag along the lane to mark the stretch to cut out"
                 elif names_an_event(own, rid, edit):
                     said = "saved; the next run places the signal files by it"
             else:
