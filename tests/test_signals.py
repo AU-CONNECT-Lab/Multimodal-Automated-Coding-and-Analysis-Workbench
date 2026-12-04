@@ -129,6 +129,12 @@ def test_the_signals_table_is_read_and_checked(project, tmp_path):
     (tmp_path / "signals.csv").write_text("recording,person,file\n003,child,a.snirf\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="no stage column"):
         read_signals(config)
+    # a recording the project does not have is a typo, said before the run
+    from macaw.signals.read import SignalReadExtractor
+
+    (tmp_path / "signals.csv").write_text("recording,person,stage,file\n03,child,raw,a.snirf\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="does not have: 03"):
+        SignalReadExtractor(config).check_available()
 
 
 def test_the_read_step_keeps_each_file_on_its_own_clock(project, tmp_path):

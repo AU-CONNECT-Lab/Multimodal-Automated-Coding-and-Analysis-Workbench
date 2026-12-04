@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from macaw.exceptions import BackendNotAvailableError, InputNotFoundError, UnreadableSignalError
+from macaw.exceptions import BackendNotAvailableError, ConfigError, InputNotFoundError, UnreadableSignalError
 from macaw.extractors import register_extractor
 from macaw.extractors.base import Extractor, ExtractorResult, Phase, QCWarning
 from macaw.project.layout import layout_for
@@ -67,7 +67,16 @@ class SignalReadExtractor(Extractor):
     def check_available(self) -> None:
         from macaw.signals.xdf import is_xdf
 
-        listed = [item for items in read_signals(self.config).values() for item in items]
+        from macaw.project.recording import detect_recordings
+
+        table = read_signals(self.config)
+        project = self.config.project
+        known = {*detect_recordings(project.raw_dir, project.recording_pattern, project.recording_prefix), *project.excluded_recordings}
+        # a misspelt recording would be left without its signals, and nothing would say so
+        unknown = sorted(set(table) - known)
+        if unknown:
+            raise ConfigError(f"{signals_path(self.config)} names recordings this project does not have: {', '.join(unknown)}")
+        listed = [item for items in table.values() for item in items]
         for wanted, module, kind in ((lambda path: path.suffix.lower() == ".snirf", "h5py", "SNIRF"), (is_xdf, "pyxdf", "XDF")):
             if not any(wanted(item.path) for item in listed):
                 continue
@@ -77,7 +86,10 @@ class SignalReadExtractor(Extractor):
                 raise BackendNotAvailableError(f"signals.read reads {kind} files with {module}: pip install pymacaw[signals]") from None
 
     def inputs_for(self, recording: Recording) -> list[Path]:
-        return sorted({item.path for item in signal_files(self.config, recording.recording_id) if item.path.is_file()})
+        files = {item.path for item in signal_files(self.config, recording.recording_id) if item.path.is_file()}
+        # a coherence map's band and sources are in the notes beside it
+        notes = {path.with_suffix(".json") for path in files if path.with_suffix(".json").is_file()}
+        return sorted(files | notes)
 
     def extra_key(self, recording: Recording) -> str:
         return json.dumps([[item.person, item.stage, item.path.name, item.stream]
