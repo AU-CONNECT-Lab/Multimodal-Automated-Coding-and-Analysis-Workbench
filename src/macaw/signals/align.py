@@ -235,7 +235,7 @@ def head_turning(config, recording_id: str, person: str) -> tuple[np.ndarray, np
 @register_extractor
 class SignalAlignExtractor(Extractor):
     name = "signals.align"
-    version = "0.6.0"
+    version = "0.6.1"
     scale = Scale.RECORDING
     group = "signals"
     phase = Phase.DERIVE

@@ -229,6 +229,14 @@ def test_marked_events_pair_by_name_where_most_of_them_agree():
     assert alone.offset_s == pytest.approx(100.1) and len(alone.alternatives) == 4
 
 
+def test_one_name_marked_twice_a_moment_apart_is_two_places():
+    from macaw.signals.markers import match_markers
+
+    # the same code sent at a task's start and again 1.5 s later; one mark could be either
+    found = match_markers([("1", 100.0)], [("1", 10.0), ("1", 11.5)])
+    assert sorted([found.offset_s, *found.alternatives]) == pytest.approx([88.5, 90.0])
+
+
 def test_a_mark_that_fits_several_places_waits_unless_a_sure_imu_settles_it():
     from macaw.media.align import UNALIGNED, AlignResult
     from macaw.signals.align import IMU, marker_result

@@ -77,11 +77,12 @@ def match_markers(marks: list[tuple[str, float]], markers: list[tuple[str, float
         fits.append((len(pairs), spread, float(np.mean([at - onset for _, at, onset in pairs])), pairs))
     most = max(count for count, *_ in fits)
     best = min((fit for fit in fits if fit[0] == most), key=lambda fit: fit[1])
-    # places that pair as many marks as closely as the pairs are believed, each counted once
+    # places that pair as many marks as closely as the pairs are believed, each counted once; a place is the events it
+    # pairs, so two events of one name a moment apart are two places however near their offsets lie
     alike = [fit for fit in fits if fit[0] == most and fit[1] <= max(best[1], most * RESIDUAL_S**2)]
     places: list[tuple[int, float, float, list]] = []
     for fit in sorted(alike, key=lambda fit: fit[1]):
-        if all(abs(fit[2] - other[2]) > PAIR_S for other in places):
+        if all(set(fit[3]) != set(other[3]) for other in places):
             places.append(fit)
     if prefer is not None:
         best = min(places, key=lambda fit: abs(fit[2] - prefer))
