@@ -384,6 +384,14 @@ class TestRun:
         (own / "r2.yaml").write_text("coding: {ratings: {seen: {frames: {crop: [10, 20, 110, 220]}}}}\n", encoding="utf-8")
         assert step._lender_cut("r2", "r1") == (10.0, 20.0, 110.0, 220.0)
 
+    @pytest.mark.parametrize("row", [{"recording": ["r1x"], "from_recording": ["r2"]}, {"recording": ["r1"], "from_recording": ["r2x"]}])
+    def test_a_recording_the_project_does_not_have_is_named_before_the_run(self, tmp_path, server, row):
+        (tmp_path / "raw" / "r2").mkdir(parents=True)
+        pd.DataFrame(row).to_csv(tmp_path / "borrowed.csv", index=False)
+        config = self.framed(tmp_path, server, {"every_s": 5.0, "from": "borrowed.csv"})
+        with pytest.raises(ConfigError, match="does not have: r[12]x"):
+            module._VERSIONS["seen"](config).check_available()
+
     def test_frames_from_a_recording_without_a_prepared_video_stop_with_what_to_run(self, monkeypatch, tmp_path, server):
         from macaw.exceptions import InputNotFoundError
 

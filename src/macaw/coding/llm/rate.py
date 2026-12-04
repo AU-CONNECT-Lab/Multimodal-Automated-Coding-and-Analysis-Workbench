@@ -43,7 +43,7 @@ from macaw.extractors.prep import (
 )
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
-from macaw.project.recording import Recording, build_recording
+from macaw.project.recording import Recording, build_recording, detect_recordings
 from macaw.project.segments import segments_of
 from macaw.store.longtable import build_long_rows
 from macaw.store.schema import Scale
@@ -159,7 +159,13 @@ class RatingExtractor(Extractor):
         if own.excerpts is not None:
             read_excerpts(own.excerpts, scales)
         if own.frames is not None and own.frames.from_ is not None:
-            read_borrowed(own.frames.from_)
+            listed = read_borrowed(own.frames.from_)
+            project = self.config.project
+            known = {*detect_recordings(project.raw_dir, project.recording_pattern, project.recording_prefix), *project.excluded_recordings}
+            # a misspelt recording would be shown its own frames without a word
+            unknown = sorted({*listed, *listed.values()} - known)
+            if unknown:
+                raise ConfigError(f"{own.frames.from_} names recordings this project does not have: {', '.join(unknown)}")
         backend = resolve_llm_backend(cfg)
         if own.frames is not None and not backend.is_local:
             raise ConfigError(
