@@ -476,7 +476,7 @@ class TestFurtherVoice:
         path.write_text(json.dumps({**json.loads(path.read_text()), "speech_s": 21.9, "spans": [[10.0, 29.9], [46.0, 48.0]]}))
         gate, recording = self.gate(project)
         assert gate.pending(recording) is None
-        assert "shares 99.5% of its speech with the one found now" in {note.check: note.message for note in gate.notes(recording)}["further_voice_carried"]
+        assert "shares 100.0% of its speech with the one found now, away from the edges" in {note.check: note.message for note in gate.notes(recording)}["further_voice_carried"]
 
     def test_a_voice_of_its_own_ends_the_question(self, project):
         name_voices(project)

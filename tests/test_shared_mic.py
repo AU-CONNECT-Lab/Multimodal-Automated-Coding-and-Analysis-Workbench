@@ -332,7 +332,35 @@ class TestReview:
         self.diarized(project, ("SPEAKER_00", 0.0, 10.02), ("SPEAKER_01", 10.02, 20.0), ("SPEAKER_00", 20.01, 30.0))
         assert self.pending(project) is None
         assert voice_names(project.resolved(), "003") == {"SPEAKER_00": "child", "SPEAKER_01": "parent"}
-        assert "each voice shares at least 99.8% of its speech" in self.notes(project)["voice_names_carried"]
+        assert "each voice shares at least 100.0% of its speech with one voice now, away from the edges" in self.notes(project)["voice_names_carried"]
+
+    SHORT = (("SPEAKER_00", 0.0, 40.0), *(("SPEAKER_01", start, start + 1.5) for start in (41.0, 44.0, 47.0, 50.0)))
+
+    def test_a_short_voice_whose_edges_moved_keeps_every_name(self, project, monkeypatch):
+        from macaw.extractors.audio.content import speaker_id
+
+        monkeypatch.setattr(speaker_id, "offered_suggestion", lambda config, recording: None)
+        self.voices(project, "SPEAKER_00", "SPEAKER_01")
+        self.diarized(project, *self.SHORT)
+        assert self.accept(project, "--rename", "SPEAKER_00=parent,SPEAKER_01=none").exit_code == 0
+        # each of the short voice's stretches 40 ms shorter at both ends
+        self.diarized(project, self.SHORT[0], *((label, start + 0.04, end - 0.04) for label, start, end in self.SHORT[1:]))
+        assert self.pending(project) is None and voice_names(project.resolved(), "003") == {"SPEAKER_00": "parent", "SPEAKER_01": None}
+        # one whole stretch of the short voice given to the other is a change, not an edge moving
+        self.diarized(project, *self.SHORT[:-1], ("SPEAKER_00", 50.0, 51.5))
+        assert "has run again since" in self.pending(project)
+
+    def test_names_stand_where_a_stretch_cut_out_went_silent(self, project, monkeypatch):
+        from macaw.project.marks import Mark, set_mark
+
+        self.named_first(project, monkeypatch)
+        data = yaml.safe_load(project.config.read_text(encoding="utf-8"))
+        data.setdefault("segment", {})["cut_marks"] = ["cut"]
+        project.config.write_text(yaml.safe_dump(data), encoding="utf-8")
+        set_mark(project.resolved(), "003", Mark("cut", 12.0, 18.0, ""))
+        # the parent's speech in the stretch cut out is silence now
+        self.diarized(project, ("SPEAKER_00", 0.0, 10.0), ("SPEAKER_01", 10.0, 12.0), ("SPEAKER_01", 18.0, 20.0), ("SPEAKER_00", 20.0, 30.0))
+        assert self.pending(project) is None and voice_names(project.resolved(), "003") == {"SPEAKER_00": "child", "SPEAKER_01": "parent"}
 
     def test_names_follow_their_voices_to_new_labels(self, project, monkeypatch):
         self.named_first(project, monkeypatch)

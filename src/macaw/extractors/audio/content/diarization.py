@@ -63,6 +63,9 @@ DIARIZATION_SCHEMA: dict[str, str] = {
 
 # a voice with less speech than this is more likely a cough, a door or a cut-off word than a person
 _MIN_VOICE_S = 5.0
+# time this near an edge of either diarization's turns is not compared when a decision is carried over, as diarization
+# scoring leaves a collar around each edge
+EDGE_S = 0.25
 # a further voice with less speech than this is more often a piece of someone already heard than another person
 _FURTHER_MIN_S = 5.0
 _CLIPS_PER_VOICE = 3
@@ -795,15 +798,20 @@ def further_voice_cut(config, recording_id: str, found: dict) -> bool:
 def further_voice_heard(config, recording_id: str, found: dict) -> float | None:
     """How closely the further voice someone said was nobody else agrees with the one found now; None where nobody said so,
     or said so of one that agrees less than text.voice_names_overlap."""
-    path = layout_for(config, create=False).further_voice_path(recording_id)
-    heard = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    heard = _heard(config, recording_id)
     if heard and heard.get("found") == further_voice_id(found):
         return 1.0
     least = float(config.text.voice_names_overlap)
     if not heard.get("spans") or least >= 1:
         return None
-    share = span_agreement(merged_spans(heard["spans"]), merged_spans(found.get("spans", [])))
+    cuts, _ = cut_spans(config, recording_id)
+    share = span_agreement(merged_spans(heard["spans"]), merged_spans(found.get("spans", [])), edge_s=EDGE_S, unscored=merged_spans(cuts))
     return share if share >= least else None
+
+
+def _heard(config, recording_id: str) -> dict:
+    path = layout_for(config, create=False).further_voice_path(recording_id)
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
 def describe_further_voice(found: dict) -> str:
@@ -899,26 +907,29 @@ def carried_voices(config, recording_id: str, fingerprint: str | None) -> Carrie
     copy = layout_for(config, create=False).decided_on_path(recording_id, fingerprint)
     if least >= 1 or not copy.is_file():
         return None
-    return _carried(str(copy), str(now), _stamp(now), least)
+    cuts, _ = cut_spans(config, recording_id)
+    return _carried(str(copy), str(now), _stamp(now), least, tuple(cuts))
 
 
 @functools.lru_cache(maxsize=64)
-def _carried(copy: str, now: str, stamp: tuple[int, int], least: float) -> Carried | None:
-    return matched_voices(pd.read_parquet(copy), pd.read_parquet(now), least)
+def _carried(copy: str, now: str, stamp: tuple[int, int], least: float, cuts: tuple) -> Carried | None:
+    return matched_voices(pd.read_parquet(copy), pd.read_parquet(now), least, unscored=list(cuts))
 
 
-def matched_voices(before: pd.DataFrame, after: pd.DataFrame, least: float) -> Carried | None:
-    """Each earlier voice paired with one of today's, by the share of the speech of either that both hold; None unless
-    they pair off one to one, every pair sharing at least least."""
+def matched_voices(before: pd.DataFrame, after: pd.DataFrame, least: float, unscored=()) -> Carried | None:
+    """Each earlier voice paired with one of today's by the share of the speech of either that both hold, leaving out
+    the unscored stretches; None unless they pair off one to one, every pair sharing at least least away from the
+    edges of either's turns."""
     from scipy.optimize import linear_sum_assignment
 
     old, new = _voice_spans(before), _voice_spans(after)
     if not old or len(old) != len(new):
         return None
+    left_out = merged_spans(list(unscored))
     earlier, later = sorted(old), sorted(new)
-    shares = np.array([[span_agreement(old[a], new[b]) for b in later] for a in earlier])
+    shares = np.array([[span_agreement(old[a], new[b], unscored=left_out) for b in later] for a in earlier])
     rows, columns = linear_sum_assignment(shares, maximize=True)
-    overlap = float(shares[rows, columns].min())
+    overlap = min(span_agreement(old[earlier[row]], new[later[column]], edge_s=EDGE_S, unscored=left_out) for row, column in zip(rows, columns))
     if overlap < least:
         return None
     return Carried({earlier[row]: later[column] for row, column in zip(rows, columns)}, overlap)
@@ -941,17 +952,36 @@ def merged_spans(spans) -> np.ndarray:
     return np.array(merged, dtype=float).reshape(-1, 2)
 
 
-def span_agreement(one: np.ndarray, other: np.ndarray) -> float:
-    """The time both sets of merged spans hold, over the time either does; 1 when neither holds any."""
-    shared, i, j = 0.0, 0, 0
+def span_agreement(one: np.ndarray, other: np.ndarray, *, edge_s: float = 0.0, unscored: np.ndarray | None = None) -> float:
+    """The time both sets of merged spans hold, over the time either does, leaving out the unscored spans and the time
+    within edge_s of an edge of either set; 1 where nothing is left."""
+    hidden = [] if unscored is None else [np.asarray(unscored, dtype=float).reshape(-1, 2)]
+    if edge_s > 0:
+        edges = np.concatenate([one.ravel(), other.ravel()])
+        hidden.append(np.column_stack([edges - edge_s, edges + edge_s]))
+    hidden = merged_spans(np.concatenate(hidden)) if hidden else np.zeros((0, 2))
+    both, either = _span_overlap(one, other), merged_spans(np.concatenate([one, other]))
+    shared = _span_length(both) - _span_length(_span_overlap(both, hidden))
+    union = _span_length(either) - _span_length(_span_overlap(either, hidden))
+    return shared / union if union > 0 else 1.0
+
+
+def _span_length(spans: np.ndarray) -> float:
+    return float((spans[:, 1] - spans[:, 0]).sum())
+
+
+def _span_overlap(one: np.ndarray, other: np.ndarray) -> np.ndarray:
+    """Where two sets of merged spans both hold, as merged spans."""
+    found, i, j = [], 0, 0
     while i < len(one) and j < len(other):
-        shared += max(0.0, min(one[i, 1], other[j, 1]) - max(one[i, 0], other[j, 0]))
+        start, end = max(one[i, 0], other[j, 0]), min(one[i, 1], other[j, 1])
+        if end > start:
+            found.append([start, end])
         if one[i, 1] < other[j, 1]:
             i += 1
         else:
             j += 1
-    either = float((one[:, 1] - one[:, 0]).sum() + (other[:, 1] - other[:, 0]).sum()) - shared
-    return shared / either if either > 0 else 1.0
+    return np.array(found, dtype=float).reshape(-1, 2)
 
 
 def read_diarization(config, recording_id: str, *, changed: bool = False) -> pd.DataFrame:
@@ -1189,18 +1219,18 @@ def carried_notes(config, recording_id: str, named: dict) -> list[QCWarning]:
             check="voice_names_carried", recording_id=recording_id, subject_id=None, severity="info",
             message=(
                 f"the voices were named on an earlier diarization, which has run again since; each voice shares at least "
-                f"{named['carried']:.1%} of its speech with one voice now (text.voice_names_overlap {least:g}), so the names "
+                f"{named['carried']:.1%} of its speech with one voice now, away from the edges of their turns (text.voice_names_overlap {least:g}), so the names "
                 f"stand{said}"
             ),
         ))
     found = read_further_voice(config, recording_id)
     share = further_voice_heard(config, recording_id, found) if found and not config.text.extra_voices else None
-    if share is not None and share < 1:
+    if share is not None and _heard(config, recording_id).get("found") != further_voice_id(found):
         notes.append(QCWarning(
             check="further_voice_carried", recording_id=recording_id, subject_id=None, severity="info",
             message=(
                 f"nobody else speaks, as a person said of the further voice of an earlier diarization, which shares {share:.1%} "
-                f"of its speech with the one found now (text.voice_names_overlap {least:g})"
+                f"of its speech with the one found now, away from the edges of its stretches (text.voice_names_overlap {least:g})"
             ),
         ))
     return notes

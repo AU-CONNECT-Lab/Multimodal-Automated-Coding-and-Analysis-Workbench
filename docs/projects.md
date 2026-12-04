@@ -66,7 +66,7 @@ Time cut out counts as missing, not as silence. Rates and shares are of the time
 
 Tracking does not carry across a cut: each object followed ({ref}`objects`) is looked for again by name in each part kept, and the times at which it was found again are shown with its start on the Review page. A model rating whole recordings ({ref}`ratings`) is given only the utterances and frames of the parts kept and is told how many minutes were kept. The measure `cut_out_s` of `prep.media` gives the seconds cut out of the analysed part and of each segment; it is present only for recordings with stretches cut out. The quality report lists the stretches, and `macaw methods` states how many seconds were cut out of how many recordings and that they were treated as missing.
 
-When the voices on a shared microphone are reviewed and a further voice is found ({ref}`step 6 <review>`), **Cut that part out** marks each stretch in which that voice speaks, under the first name in `segment.cut_marks` (or under `cut`, which it then adds to `project.yaml`), and opens the Segments page on the recording, where the marks can be checked and adjusted before the next run.
+When the voices on a shared microphone are reviewed and a further voice is found ({ref}`step 6 <review>`), **Cut that part out** marks each stretch in which that voice speaks, under the first name in `segment.cut_marks` (or under `cut`, which it then adds to `project.yaml`), and opens the Segments page on the recording, where the marks can be checked and adjusted before the next run. That run separates the voices again on the sound left; the names already given stand, since the stretches cut out are left out when the two separations are compared.
 
 ### Results
 

@@ -406,7 +406,7 @@ class LineSpeakersGate(Gate):
                 check="line_speakers_carried", recording_id=recording.recording_id, subject_id=None, severity="info",
                 message=(
                     f"who speaks each line was said on an earlier diarization, which has run again since; each voice shares at "
-                    f"least {carried.overlap:.1%} of its speech with one voice now (text.voice_names_overlap "
+                    f"least {carried.overlap:.1%} of its speech with one voice now, away from the edges of their turns (text.voice_names_overlap "
                     f"{self.config.text.voice_names_overlap:g}), so the lines given to another person stand{said}"
                 ),
             ))
