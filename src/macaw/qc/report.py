@@ -393,7 +393,7 @@ def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]
     from macaw.coding.llm.rate import RATE_STEP
     from macaw.coding.llm.rating_frames import CROP_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME
 
-    said = {PEOPLE: "cut to the bodies of {people}", GIVEN: "cut to the box this recording's settings give", NO_POSE: "the whole picture, as no one was named on the camera"}
+    said = {PEOPLE: "cut to the bodies of {people}", GIVEN: "cut to the box set for it", NO_POSE: "the whole picture, as no one was named on the camera"}
     rows = []
     for version in config.coding.ratings:
         folder = layout.artifacts_dir(recording_id, f"{RATE_STEP}{version}")
@@ -406,8 +406,9 @@ def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]
         whose = f"borrowed from {lender}, as frames.from gives, from its {crop['camera']}" if lender else f"from {crop['camera']}"
         rows.append({
             "what": f"Frames shown to rating {version}",
-            "decided": f"{whose}, {how}, box {crop['box']}; see {folder / PREVIEW_NAME}; another box goes in {own} "
-                       f"as coding.ratings.{version}.frames.crop",
+            "decided": f"{whose}, {how}, box {crop['box']}"
+                       + (f"; see {folder / PREVIEW_NAME}" if (folder / PREVIEW_NAME).is_file() else "")
+                       + f"; another box goes in {own} as coding.ratings.{version}.frames.crop",
             "by": "person" if crop["source"] == GIVEN else "software", "href": None,
         })
     return rows

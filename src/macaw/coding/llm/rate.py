@@ -780,7 +780,7 @@ def frame_cost_notice(config: MacawConfig, step: str, recording_ids: list[str]) 
     return (
         f"{step}: one frame takes about {each} tokens on {cfg.model} (a grey {width}x{height} frame, the whole picture of "
         f"{recording_ids[0]}'s camera; a cropped one takes as many or fewer), {each * 60 / own.frames.every_s:.0f} tokens a minute "
-        "of recording at its every_s; the step stops before asking when the longest request would not fit the server's context"
+        "of recording at its every_s; on Ollama the step stops before asking when the longest request would not fit its context"
     )
 
 

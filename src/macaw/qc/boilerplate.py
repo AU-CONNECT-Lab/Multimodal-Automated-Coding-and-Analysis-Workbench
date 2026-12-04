@@ -989,14 +989,17 @@ def _rating(config, spec, names) -> str:
     if frames:
         crop = frames.get("crop")
         cut = (
-            "cropped to one box per recording around the bodies of the people named on the camera over the part rated, widened "
-            f"by {frames.get('margin', 0) * 100:g}% on each side" if crop == "people" else "uncropped" if crop == "whole" else "cropped to a box given by hand"
+            "cropped to one box per recording around the bodies of the people named on the camera over the part rated, with "
+            "the outermost 2% at each edge left out and widened by "
+            f"{frames.get('margin', 0) * 100:g}% on each side (the whole picture where no one had been named on the camera)"
+            if crop == "people" else "uncropped" if crop == "whole" else "cropped to a box given by hand"
         )
         side = frames.get("long_side")
-        size = f"scaled to {side} pixels on the longer side" if side else "at the camera's own resolution"
+        size = f"scaled down to at most {side} pixels on the longer side" if side else "at the camera's own resolution"
+        start = "each marked stretch" if params.get("excerpts") else "each part rated"
         text += (
-            f" Between the lines it was shown frames of the video, one every {frames.get('every_s'):g} s from the start of each part "
-            f"rated, {cut} and {size}; each frame followed a line giving "
+            f" Between the lines it was shown frames of the video, one every {frames.get('every_s'):g} s from the start of {start}, "
+            f"{cut} and {size}; each frame followed a line giving "
             "its time on the recording's clock, and the lines after it started before the next frame."
         )
         if frames.get("from"):

@@ -507,7 +507,10 @@ class TestReports:
         }
         text = _rating(None, SimpleNamespace(params=params, backend_version="m"), {})
         assert "one every 2 s from the start of each part rated" in text and "widened by 10% on each side" in text
-        assert "scaled to 448 pixels on the longer side" in text
+        assert "outermost 2% at each edge left out" in text and "the whole picture where no one had been named" in text
+        assert "scaled down to at most 448 pixels on the longer side" in text
+        marked = _rating(None, SimpleNamespace(params={**params, "excerpts": "marked.csv"}, backend_version="m"), {})
+        assert "from the start of each marked stretch" in marked
         params["frames"].pop("long_side")
         text = _rating(None, SimpleNamespace(params=params, backend_version="m"), {})
         assert "at the camera's own resolution" in text and "control" not in text

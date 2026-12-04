@@ -187,7 +187,7 @@ def _echo_reporting(config, dag, recording_ids: list[str]) -> None:
         if own.frames is not None:
             notices.append(frame_cost_notice(config, name, recording_ids) or (
                 f"{name} shows a frame of the video every {own.frames.every_s:g} s between the lines; it counts what one frame takes "
-                "on the server before asking, and stops when the longest request would not fit the server's context; with the "
+                "on the server before asking, and on Ollama stops when the longest request would not fit its context; with the "
                 "model loaded, the plan gives that count"
             ))
         notices.append(concurrency_notice(name, backend, llm, config.execution.n_workers))
