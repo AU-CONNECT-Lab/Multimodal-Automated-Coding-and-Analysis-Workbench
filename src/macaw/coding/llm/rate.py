@@ -292,13 +292,13 @@ class RatingExtractor(Extractor):
         return canonical(key)
 
     def _lender_cut(self, lender: str, recording_id: str):
-        """How the other recording's frames are cut: a crop its own settings give, else this rating's, except a crop this
-        recording's own settings give, which belongs to its own camera."""
+        """How the other recording's frames are cut: a crop its own settings give, else this rating's, except that a box this
+        recording's own settings give belongs to its own camera, so the other's people are cut round instead."""
         frames = self.settings(self.config)[0].frames
         given = own_crop(self.config, lender, self.rating)
         if given is not None:
             return given
-        return PEOPLE if own_crop(self.config, recording_id, self.rating) is not None else frames.crop
+        return PEOPLE if isinstance(own_crop(self.config, recording_id, self.rating), tuple) else frames.crop
 
     def backend_info(self) -> tuple[str | None, str | None]:
         backend = resolve_llm_backend(self.settings(self.config)[1])

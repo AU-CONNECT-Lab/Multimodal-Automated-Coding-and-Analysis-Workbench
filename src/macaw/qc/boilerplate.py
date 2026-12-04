@@ -998,7 +998,7 @@ def _rating(config, spec, names) -> str:
             text += (
                 f" As a control for what the frames showed, each recording listed in \"{frames['from']}\" was shown instead the frames "
                 "of the other recording the table paired it with: as many, as far apart and as far from the start of the same part "
-                "of that recording, taken again from its start where that part was shorter, cut to that recording's own box, and "
+                "of that recording, taken again from its start where that part was shorter, cut in the same way on that recording's own camera, and "
                 "labelled with the rated recording's times."
             )
     text += _prompt_extras({key: value for key, value in params.items() if key != "reasons"})

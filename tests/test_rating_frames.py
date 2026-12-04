@@ -378,6 +378,9 @@ class TestRun:
         own.mkdir(parents=True, exist_ok=True)
         step = module._VERSIONS["seen"](config)
         assert step._lender_cut("r2", "r1") == "whole"
+        # whole and people say how to cut, not where, so they hold on the other camera too
+        (own / "r1.yaml").write_text("coding: {ratings: {seen: {frames: {crop: whole}}}}\n", encoding="utf-8")
+        assert step._lender_cut("r2", "r1") == "whole"
         # a box r1's own settings give belongs to r1's camera
         (own / "r1.yaml").write_text("coding: {ratings: {seen: {frames: {crop: [0, 0, 100, 100]}}}}\n", encoding="utf-8")
         assert step._lender_cut("r2", "r1") == PEOPLE
