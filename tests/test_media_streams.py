@@ -290,11 +290,28 @@ def test_a_frame_of_a_program_stream_with_far_keyframes_is_the_one_asked_for(tmp
         "-c:v", "mpeg2video", "-g", "60", "-bf", "2", "-b:v", "6M", "-f", "vob", str(video),
     ])
     assert not jumps_exactly(probe(video))
-    for wanted in (100, 700):
-        grey = cv2.imread(str(extract_frame(video, wanted / 25, tmp_path / f"f{wanted}.png")), cv2.IMREAD_GRAYSCALE)
+
+    def number(grey):
         width = grey.shape[1]
         levels = [float(np.median(grey[60:180, int(width * (k + 0.3) / 4):int(width * (k + 0.7) / 4)])) * 219 / 255 + 16 for k in range(4)]
-        assert sum(round((level - 28) / 24) * 8 ** k for k, level in enumerate(levels)) == wanted
+        return sum(round((level - 28) / 24) * 8 ** k for k, level in enumerate(levels))
+
+    for wanted in (100, 700):
+        assert number(cv2.imread(str(extract_frame(video, wanted / 25, tmp_path / f"f{wanted}.png")), cv2.IMREAD_GRAYSCALE)) == wanted
+
+
+def test_the_board_frame_of_a_transport_stream_is_the_one_asked_for(tmp_path):
+    from macaw.extractors.video.pose.board import frame_at
+
+    cv2 = pytest.importorskip("cv2")
+    video = tmp_path / "camera.mts"
+    run_ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=4", "-c:v", "libx264", "-g", "50", "-bf", "2", "-pix_fmt", "yuv420p", "-f", "mpegts", str(video)])
+    capture = cv2.VideoCapture(str(video))
+    frames = [frame for ok, frame in iter(capture.read, (False, None)) if ok]
+    capture.release()
+    # frame 37 lies between key frames 0 and 50; a jump by time lands past it
+    got = frame_at(video, 37 / 25).astype(int)
+    assert np.abs(got - frames[37].astype(int)).mean() < 1.0
 
 
 @pytest.mark.parametrize("size,long_side,expected", [("640x480", 320, (320, 240)), ("480x640", 320, (240, 320)), ("320x240", 960, (320, 240))])

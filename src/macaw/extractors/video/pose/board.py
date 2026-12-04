@@ -189,6 +189,8 @@ def width_factor(path: Path, normalise: bool) -> float:
 
 def frame_at(path: Path, at_s: float, width_factor: float = 1.0) -> np.ndarray | None:
     """The clip's frame nearest at_s seconds of its own clock, stretched as find_board stretches it; None outside the clip."""
+    from macaw.media.probe import jumps_exactly, probe
+
     cv2 = _cv2()
     capture = cv2.VideoCapture(str(path))
     if not capture.isOpened():
@@ -197,8 +199,10 @@ def frame_at(path: Path, at_s: float, width_factor: float = 1.0) -> np.ndarray |
         fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
         if at_s < -0.5 / fps:
             return None
-        # by time stamp rather than frame number, which a variable frame rate puts elsewhere
-        capture.set(cv2.CAP_PROP_POS_MSEC, max(at_s - 1.0, 0.0) * 1000.0)
+        # by time stamp rather than frame number, which a variable frame rate puts elsewhere; a stream without an index
+        # lands on a later key frame, so it is read from the start
+        if jumps_exactly(probe(path)):
+            capture.set(cv2.CAP_PROP_POS_MSEC, max(at_s - 1.0, 0.0) * 1000.0)
         frame = None
         while capture.grab():
             if capture.get(cv2.CAP_PROP_POS_MSEC) / 1000.0 >= at_s - 0.5 / fps:
