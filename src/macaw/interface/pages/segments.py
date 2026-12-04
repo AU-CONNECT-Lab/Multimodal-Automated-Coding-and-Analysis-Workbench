@@ -19,6 +19,7 @@ from macaw.project.segments import Segment, remove_segment, seconds_text, segmen
 LABEL = "Segments"
 PLAYER = "segments-player"
 ACT, STRIP, EDITS, SHOWN, TABLE = "segments-act", "segments-strip", "segments-edits", "segments-shown", "segments-table"
+CUTS = "segments-cuts"
 # the lanes a person edits on the strip, named in each change sent back
 SEGMENTS, MARKS = "segs", "marks"
 
@@ -124,6 +125,28 @@ def mark_edit(own, rid: str, edit: dict, clock: tuple[float, float]) -> str:
     return "saved"
 
 
+def names_a_cut(own, edit: dict) -> bool:
+    """Whether a mark edited, before or after, bears a name segment.cut_marks gives."""
+    names = set(own.segment.cut_marks)
+    return any(name in names for name in (edit.get("name"), (edit.get("was") or {}).get("name")) if name)
+
+
+def cut_text(own, rid: str, window: list[float]) -> str | None:
+    """How much of the analysed part the marks segment.cut_marks names cut out; nothing where it names none."""
+    from macaw.project.cuts import cut_seconds
+    from macaw.project.marks import cut_spans
+
+    names = list(own.segment.cut_marks)
+    if not names:
+        return None
+    spans, _ = cut_spans(own, rid)
+    cut = cut_seconds(spans, *window)
+    named = " or ".join(names)
+    if not cut:
+        return f"Marks named {named} are cut out of the analysis; none lies in the analysed part."
+    return f"Cut out of the analysis, as missing time: {cut:.1f} s marked {named}."
+
+
 def names_an_event(own, rid: str, edit: dict) -> bool:
     """Whether a mark edited, before or after, bears the name of an event a signal file marked."""
     from macaw.signals.markers import marker_key
@@ -160,16 +183,21 @@ def body(config_path: Path, rid: str | None):
             [ui.note(f"{source.name} is made into a small copy with its sound first, once; a long recording takes a minute or two."),
              ui.button("Make a copy to play here", {"type": ACT, "action": "prepare"}, primary=True, icon_name="play")],
         )
+    window = window_of(own.segment, clock[0] + length * clock[1])
     strip = ui.time_strip(
         STRIP, video=PLAYER if preview is not None else None, offset=clock[0], scale=clock[1], length=length,
-        window=own_times(window_of(own.segment, clock[0] + length * clock[1]), clock), editWindow=True,
-        edits=lanes, loudness=loud, editStore=EDITS,
+        window=own_times(window, clock), editWindow=True, edits=lanes, loudness=loud, editStore=EDITS,
     )
     listed = html.Details([html.Summary("Every segment as a table"), html.Div(_listed(config, own, rid), id=TABLE)], className="more")
     return ui.card(
-        "Segments", player, strip, listed,
+        "Segments", player, strip, html.Div(_cuts(own, rid, window), id=CUTS), listed,
         desc=f"{source.name}, on the recording's clock; segments kept in {segments_path(config).name}, marks in {marks_path(own).name}.",
     )
+
+
+def _cuts(own, rid: str, window: list[float]):
+    text = cut_text(own, rid, window)
+    return ui.note(text) if text else None
 
 
 def edit_lanes(config, own, rid: str, clock: tuple[float, float]) -> list[dict]:
@@ -257,19 +285,22 @@ def register(app, config_path: Path) -> None:
         return body(config_path, rid), None
 
     @app.callback(
-        Output(TABLE, "children"), Output(SHOWN, "data"), Output("segments-message", "children", allow_duplicate=True),
+        Output(TABLE, "children"), Output(CUTS, "children"), Output(SHOWN, "data"),
+        Output("segments-message", "children", allow_duplicate=True),
         Input(EDITS, "data"), State(ui.SHOWN["segments"], "data"),
         prevent_initial_call=True,
     )
     def edited(edit, rid):
         if not edit or not rid:
-            return no_update, no_update, no_update
+            return no_update, no_update, no_update, no_update
         own = resolve_config(config_path, recording_id=rid)
         clock = played_clock(own, rid)
         try:
             if edit.get("lane") == MARKS:
                 said, message = mark_edit(own, rid, edit, clock), None
-                if names_an_event(own, rid, edit):
+                if names_a_cut(own, edit):
+                    said = "saved; the next run starts this recording again"
+                elif names_an_event(own, rid, edit):
                     said = "saved; the next run places the signal files by it"
             else:
                 said, message = apply_edit(config_path, rid, on_recording_clock(edit, clock)), None
@@ -278,8 +309,9 @@ def register(app, config_path: Path) -> None:
         config = resolve_config(config_path)
         own = resolve_config(config_path, recording_id=rid)
         length = recording_length(config, own, rid)
+        window = window_of(own.segment, clock[0] + length * clock[1])
         shown = {
             "lanes": {lane["key"]: lane["segments"] for lane in edit_lanes(config, own, rid, clock)},
-            "window": own_times(window_of(own.segment, clock[0] + length * clock[1]), clock), "said": said, "op": edit["op"],
+            "window": own_times(window, clock), "said": said, "op": edit["op"],
         }
-        return _listed(config, own, rid), shown, message
+        return _listed(config, own, rid), _cuts(own, rid, window), shown, message

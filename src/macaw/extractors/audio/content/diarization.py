@@ -22,8 +22,10 @@ from macaw.extractors.audio.prosody.backends import load_audio
 from macaw.extractors.base import PERSON, SOFTWARE, Backend, Extractor, ExtractorResult, Gate, QCWarning, distribution_version
 from macaw.extractors.hub import check_hub_model
 from macaw.extractors.prep import MediaPrepExtractor, load_prep
+from macaw.project.cuts import kept_seconds
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
+from macaw.project.marks import cut_spans
 from macaw.project.recording import Recording
 from macaw.project.segments import clip_intervals
 from macaw.store import _io
@@ -777,9 +779,17 @@ def further_voice_id(found: dict) -> str:
 def unheard_further_voice(config, recording_id: str) -> dict:
     """The further voice found, until a person has said nobody else speaks there."""
     found = read_further_voice(config, recording_id)
-    if not found or config.text.extra_voices:
+    if not found or config.text.extra_voices or further_voice_cut(config, recording_id, found):
         return {}
     return {} if further_voice_heard(config, recording_id, found) is not None else found
+
+
+def further_voice_cut(config, recording_id: str, found: dict) -> bool:
+    """Whether every stretch the further voice speaks in is marked to be cut out."""
+    cuts, _ = cut_spans(config, recording_id)
+    spans = merged_spans(found.get("spans", []))
+    # marks are kept to the millisecond
+    return bool(cuts) and len(spans) > 0 and all(kept_seconds(cuts, start, end) < 2e-3 for start, end in spans)
 
 
 def further_voice_heard(config, recording_id: str, found: dict) -> float | None:

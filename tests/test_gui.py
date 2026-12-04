@@ -1400,7 +1400,7 @@ def test_the_strip_reads_the_played_file_on_the_recording_s_clock_where_it_start
     first = shown["edits"][0]["segments"][0]
     assert (shown["offset"], shown["scale"]) == (5.0, 1.0) and (first["a"], first["b"]) == (7.0, 15.0)
     edited = callback(create_app(project), "..segments-table.children")
-    _, shown, _ = edited({"op": "set", "name": "late", "old": None, "start": 1.0, "end": 2.0, "n": 1}, "003")
+    _, _, shown, _ = edited({"op": "set", "name": "late", "old": None, "start": 1.0, "end": 2.0, "n": 1}, "003")
     late = next(segment for segment in segments.segments_of(resolve_config(project), "003") if segment.name == "late")
     assert (late.start_s, late.end_s) == (6.0, 7.0) and {"name": "late", "a": 1.0, "b": 2.0}.items() <= next(
         segment for segment in shown["lanes"]["segs"] if segment["name"] == "late"
@@ -1411,9 +1411,9 @@ def test_the_edits_callback_says_why_a_change_was_not_saved(project):
     from macaw.interface.pages import segments
 
     edited = callback(create_app(project), "..segments-table.children")
-    table, shown, message = edited({"op": "set", "name": "x", "old": None, "start": 3.0, "end": 2.0, "n": 1}, "003")
+    table, _, shown, message = edited({"op": "set", "name": "x", "old": None, "start": 3.0, "end": 2.0, "n": 1}, "003")
     assert shown["said"] == "not saved" and shown["lanes"]["segs"] == [] and "has to end after it starts" in text_of(message)
-    table, shown, message = edited({"op": "set", "name": "x", "old": None, "start": 1.0, "end": 2.0, "n": 2}, "003")
+    table, _, shown, message = edited({"op": "set", "name": "x", "old": None, "start": 1.0, "end": 2.0, "n": 2}, "003")
     assert message is None and shown["lanes"]["segs"][0]["name"] == "x" and "x" in text_of(table)
 
 
@@ -1424,15 +1424,15 @@ def test_the_segments_page_marks_moments_and_stretches_beside_its_segments(proje
     # the file played began 5 s after the one the recording's clock was set by
     monkeypatch.setattr(segments, "played_clock", lambda config, rid: (5.0, 1.0))
     edited = callback(create_app(project), "..segments-table.children")
-    _, shown, message = edited({"lane": "marks", "op": "set", "name": "laughed", "start": 2.0, "end": 2.0, "note": "", "was": None, "n": 1}, "003")
+    _, _, shown, message = edited({"lane": "marks", "op": "set", "name": "laughed", "start": 2.0, "end": 2.0, "note": "", "was": None, "n": 1}, "003")
     assert message is None and shown["lanes"]["marks"] == [{"name": "laughed", "a": 2.0, "b": 2.0, "note": "", "done": True}]
-    _, shown, _ = edited({"lane": "marks", "op": "set", "name": "laughed", "start": 4.0, "end": 6.5, "note": "both", "was": None, "n": 2}, "003")
+    _, _, shown, _ = edited({"lane": "marks", "op": "set", "name": "laughed", "start": 4.0, "end": 6.5, "note": "both", "was": None, "n": 2}, "003")
     config = resolve_config(project)
     assert marks_of(config, "003") == [Mark("laughed", 7.0, 7.0, ""), Mark("laughed", 9.0, 11.5, "both")]
     # a segment edited beside them leaves them be, and theirs leave the segments be
-    _, shown, _ = edited({"lane": "segs", "op": "set", "name": "play", "old": None, "start": 1.0, "end": 8.0, "n": 3}, "003")
+    _, _, shown, _ = edited({"lane": "segs", "op": "set", "name": "play", "old": None, "start": 1.0, "end": 8.0, "n": 3}, "003")
     assert [s["name"] for s in shown["lanes"]["segs"]] == ["play"] and len(shown["lanes"]["marks"]) == 2
-    _, shown, _ = edited({"lane": "marks", "op": "remove", "name": "laughed", "start": 2.0, "end": 2.0, "n": 4}, "003")
+    _, _, shown, _ = edited({"lane": "marks", "op": "remove", "name": "laughed", "start": 2.0, "end": 2.0, "n": 4}, "003")
     assert marks_of(resolve_config(project), "003") == [Mark("laughed", 9.0, 11.5, "both")] and shown["lanes"]["segs"][0]["name"] == "play"
     lanes = {lane["key"]: lane for lane in strip_config(segments.body(project, "003"))["edits"]}
     assert lanes["marks"]["points"] and lanes["marks"]["notes"] and [(s["a"], s["b"]) for s in lanes["marks"]["segments"]] == [(4.0, 6.5)]
@@ -1443,6 +1443,24 @@ def test_the_segments_page_marks_moments_and_stretches_beside_its_segments(proje
     assert review.marks_shown(config, "004", lambda t: t) == []
     (project.parent / "marks.csv").write_text("recording,mark,start_s,end_s\n003,x,5,1\n", encoding="utf-8")
     assert review.marks_shown(config, "003", lambda t: t) == [] and "cannot end before it starts" in text_of(segments.body(project, "003"))
+
+
+def test_the_segments_page_says_how_much_its_cut_marks_cut_out(project, monkeypatch):
+    from macaw.interface.pages import segments
+
+    monkeypatch.setattr(segments, "played_clock", lambda config, rid: (0.0, 1.0))
+    monkeypatch.setattr(segments, "recording_length", lambda config, own, rid: 60.0)
+    edited = callback(create_app(project), "..segments-table.children")
+    mark = {"lane": "marks", "op": "set", "name": "cut", "start": 2.0, "end": 4.5, "note": "", "was": None, "n": 1}
+    _, cuts, shown, _ = edited(mark, "003")
+    # without segment.cut_marks a mark named cut is a mark like any other
+    assert cuts is None and shown["said"] == "saved"
+    project_file.save_for_recording(project, "003", {"segment.cut_marks": ["cut"]})
+    _, cuts, shown, _ = edited({**mark, "start": 50.0, "end": 70.0, "n": 2}, "003")
+    assert "Cut out of the analysis, as missing time: 12.5 s marked cut." in text_of(cuts)
+    assert shown["said"] == "saved; the next run starts this recording again"
+    project_file.save_for_recording(project, "003", {"segment.task_end_s": 1.0})
+    assert "none lies in the analysed part" in text_of(segments.body(project, "003"))
 
 
 def test_the_loudness_of_a_copy_is_worked_out_once(tmp_path):

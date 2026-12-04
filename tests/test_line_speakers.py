@@ -491,11 +491,71 @@ class TestShown:
         name_voices(project)
         TestFurtherVoice().found(project)
         shown = self.shown(project)
-        assert "Someone else may speak here: 22 s in 2 stretch(es)" in shown and "/segments?recording=003" in shown
-        assert "Keep it as a voice of its own" in shown and "Nobody else speaks" in shown
+        assert "Someone else may speak here: 22 s in 2 stretch(es)" in shown and '"type": "further-cut", "key": "003"' in shown
+        assert "Cut that part out" in shown and "Keep it as a voice of its own" in shown and "Nobody else speaks" in shown
         macaw(project, "accept-voices", "--nobody-else")
         shown = self.shown(project)
         assert "ann heard nobody else" in shown and "Nobody else speaks" not in shown
+
+    def test_cutting_a_further_voice_out_marks_where_it_speaks_for_that_recording_alone(self, project):
+        pytest.importorskip("dash")
+        from macaw.extractors.audio.content.diarization import unheard_further_voice
+        from macaw.interface.pages import review
+        from macaw.project.marks import Mark, marks_of
+
+        name_voices(project)
+        TestFurtherVoice().found(project)
+        path = project.layout.artifacts_dir("003", DiarizationExtractor.name) / FURTHER_NAME
+        # a stretch held to more than the millisecond, and two that touch, joined
+        path.write_text(json.dumps({**json.loads(path.read_text()), "spans": [[10.0004, 20.0], [20.0, 30.00049], [46.0, 48.0]]}))
+        assert review.cut_further_voice(project.config, "003") == ("cut", 2)
+        own = resolve_config(project.config, recording_id="003")
+        assert own.segment.cut_marks == ["cut"] and project.resolved().segment.cut_marks == []
+        assert marks_of(own, "003") == [Mark("cut", 10.0, 30.001, "a further voice"), Mark("cut", 46.0, 48.0, "a further voice")]
+        assert unheard_further_voice(own, "003") == {}
+        shown = self.shown(project)
+        assert "where it speaks is cut out from the next run" in shown and "Nobody else speaks" not in shown and "/segments?recording=003" in shown
+        # pressed again, it adds nothing
+        assert review.cut_further_voice(project.config, "003") == ("cut", 0)
+
+    def test_a_further_voice_is_cut_out_by_the_name_the_project_gives(self, project):
+        pytest.importorskip("dash")
+        from macaw.extractors.audio.content.diarization import unheard_further_voice
+        from macaw.interface.pages import review
+        from macaw.project.marks import marks_of
+
+        name_voices(project)
+        TestFurtherVoice().found(project)
+        data = yaml.safe_load(project.config.read_text(encoding="utf-8"))
+        data["segment"] = {"cut_marks": ["skip", "cut"]}
+        project.config.write_text(yaml.safe_dump(data), encoding="utf-8")
+        assert review.cut_further_voice(project.config, "003") == ("skip", 2)
+        assert not (project.config.parent / "recordings" / "003.yaml").exists()
+        assert {mark.name for mark in marks_of(project.resolved(), "003")} == {"skip"}
+        # a stretch it speaks in left in, after a person moved a mark, asks again
+        from macaw.project.marks import Mark, set_mark
+
+        set_mark(project.resolved(), "003", Mark("skip", 47.0, 48.0, "a further voice"), Mark("skip", 46.0, 48.0, "a further voice"))
+        assert unheard_further_voice(project.resolved(), "003") != {}
+
+    def test_the_cut_button_goes_to_the_segments_page_or_says_why_it_cannot(self, project, monkeypatch):
+        pytest.importorskip("dash")
+        from macaw.interface.app import create_app
+        from macaw.interface.pages import review
+        from macaw.project.marks import marks_of
+
+        app = create_app(project.config)
+        pressed = app.callback_map[next(key for key in app.callback_map if key.startswith("..url.href"))]["callback"].__wrapped__
+        monkeypatch.setattr(review, "ctx", SimpleNamespace(triggered_id={"type": review.FURTHER_CUT, "key": "003"}, triggered=[{"value": 1}]))
+        href, message = pressed([1])
+        assert href is review.no_update and "no further voice was found" in json.dumps(message, default=lambda item: item.to_plotly_json())
+        name_voices(project)
+        TestFurtherVoice().found(project)
+        href, message = pressed([1])
+        assert href == "/segments?recording=003" and message is review.no_update
+        assert len(marks_of(resolve_config(project.config, recording_id="003"), "003")) == 2
+        # the button drawn again fires it with no click behind it
+        assert pressed([None]) == (review.no_update, review.no_update)
 
     def test_a_voice_of_its_own_is_set_for_that_recording_alone(self, project):
         pytest.importorskip("dash")

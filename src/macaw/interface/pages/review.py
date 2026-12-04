@@ -4,6 +4,7 @@ Every button stands for a `macaw` command, shown next to it."""
 from __future__ import annotations
 
 import base64
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -59,6 +60,10 @@ NAMED = {
     "object-start", "object-not-here", "object-keep",
 }
 VOICES_MIXED = "voices-mixed"
+# a button of its own, as it leaves the page rather than drawing it again
+FURTHER_CUT = "further-cut"
+# the mark a further voice is cut out by where segment.cut_marks names none
+CUT_NAME = "cut"
 LINE_PICK, LINE_PERSON, LINE_HERE, LINE_AT = "line-pick", "line-split-person", "line-split-here", "line-split-at"
 # more lines than this are changed from a csv with macaw line-speakers --apply
 _MAX_LINES = 400
@@ -422,11 +427,17 @@ def _further_voice(config, layout, rid: str, directory: Path) -> list:
     """What to show where one more voice than there are people was found: its clips and the three ways on."""
     import json
 
-    from macaw.extractors.audio.content.diarization import describe_further_voice, read_further_voice, unheard_further_voice
+    from macaw.extractors.audio.content.diarization import describe_further_voice, further_voice_cut, read_further_voice, unheard_further_voice
 
     found = read_further_voice(config, rid)
     if not found or config.text.extra_voices:
         return []
+    segments = f"/segments?{urlencode({'recording': rid})}"
+    if further_voice_cut(config, rid, found):
+        return [
+            ui.note(f"A further voice was found ({describe_further_voice(found)}); where it speaks is cut out from the next run.", "ok"),
+            html.Div(dcc.Link("See it on Segments", href=segments, className="button"), className="buttons"),
+        ]
     if not unheard_further_voice(config, rid):
         heard = json.loads(layout.further_voice_path(rid).read_text(encoding="utf-8"))
         return [ui.note(f"A further voice was found ({describe_further_voice(found)}); {heard['by'].split(' ')[0]} heard nobody else.", "ok")]
@@ -434,11 +445,38 @@ def _further_voice(config, layout, rid: str, directory: Path) -> list:
         ui.note(f"Someone else may speak here: {describe_further_voice(found)}. Listen, then choose.", "warn"),
         html.Div([_clip(directory, clip) for clip in found.get("clips", [])], className="clips"),
         html.Div([
-            dcc.Link("Cut that part out", href=f"/segments?{urlencode({'recording': rid})}", className="button"),
+            ui.button("Cut that part out", {"type": FURTHER_CUT, "key": rid}),
             _button("Keep it as a voice of its own", "further-own"),
             _button("Nobody else speaks", "further-nobody"),
         ], className="buttons"),
     ]
+
+
+def cut_further_voice(config_path: Path, rid: str) -> tuple[str, int]:
+    """Marks each stretch the further voice speaks in to be cut out, under the first name segment.cut_marks gives, or cut
+    set for this recording alone; the name, and how many marks were new."""
+    from macaw.extractors.audio.content.diarization import merged_spans, read_further_voice
+    from macaw.interface import project_file
+    from macaw.project.marks import Mark, marks_of, set_mark
+
+    own = resolve_config(config_path, recording_id=rid)
+    spans = merged_spans(read_further_voice(own, rid).get("spans", []))
+    if not len(spans):
+        raise MacawError(f"{rid}: no further voice was found, so nothing is cut out")
+    if not own.segment.cut_marks:
+        # the project's own setting would run every recording again
+        project_file.save_for_recording(config_path, rid, {"segment.cut_marks": [CUT_NAME]})
+        own = resolve_config(config_path, recording_id=rid)
+    name = own.segment.cut_marks[0]
+    there = {(mark.name, mark.start_s, mark.end_s) for mark in marks_of(own, rid)}
+    added = 0
+    for start, end in spans:
+        # to the millisecond, outward, so the marks still hold all of it
+        mark = Mark(name, math.floor(start * 1000) / 1000, math.ceil(end * 1000) / 1000, "a further voice")
+        if (mark.name, mark.start_s, mark.end_s) not in there:
+            set_mark(own, rid, mark)
+            added += 1
+    return name, added
 
 
 def _lines(config, layout, recording):
@@ -1094,6 +1132,23 @@ def register(app, config_path: Path) -> None:
         except Exception:   # the picker still lists the recordings, without what waits on them
             gates = {}
         return [{"label": recording_label(config, rid, len(gates.get(rid, []))), "value": rid} for rid in resolve_recordings(config, None)]
+
+    @app.callback(
+        Output("url", "href"), Output("review-message", "children", allow_duplicate=True),
+        Input({"type": FURTHER_CUT, "key": ALL}, "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def cut_further(clicks):
+        # a button appearing fires this too, with no click behind it
+        if not any(clicks or []) or not ctx.triggered[0]["value"]:
+            return no_update, no_update
+        rid = ctx.triggered_id["key"]
+        try:
+            cut_further_voice(config_path, rid)
+        except (MacawError, OSError) as error:   # OSError: the marks table is open elsewhere
+            return no_update, ui.note(str(error), "bad")
+        # the whole app loads again there, so the Segments page shows the new marks
+        return f"/segments?{urlencode({'recording': rid})}", no_update
 
     @app.callback(Output(RECORDING, "value"), Input("url", "pathname"), Input("url", "search"))
     def linked_recording(pathname, search):
