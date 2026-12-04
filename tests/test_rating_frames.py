@@ -54,6 +54,26 @@ class TestCrop:
         unnamed = rating_frames.crop_for(None, None, None, RatingFrames(), 0.0, 1.0, (640, 480))
         assert (unnamed.box, unnamed.source) == ((0, 0, 640, 480), rating_frames.NO_POSE)
 
+    def test_the_points_a_role_s_own_cut_kept_widen_the_box(self, tmp_path):
+        from macaw.project.layout import layout_for
+        from macaw.project.recording import build_recording
+        from macaw.store.keypoints import write_keypoints
+        from macaw.store.schema import KEYPOINT_SCHEMA, coerce_frame
+
+        config = resolve_config(project(tmp_path, {"seen": {"scales": "names.yaml"}}))
+        rows = [
+            {"recording_id": "r1", "subject_id": who, "source": "pose.keypoints", "video": "room", "frame": 0, "t": 0.0,
+             "joint": joint, "x": x, "y": 10.0, "z": float("nan"), "confidence": sure, "track_id": 0, "units": "pixel",
+             "metric_scale_valid": None}
+            # the child's points came in under pose.min_confidence but above the child's own cut, so they kept their places
+            for who, joint, x, sure in [("parent", "nose", 50.0, 0.9), ("parent", "neck", 60.0, 0.9), ("child", "nose", 300.0, 0.2),
+                                        ("child", "neck", 310.0, 0.2)]
+        ]
+        write_keypoints(coerce_frame(pd.DataFrame(rows), KEYPOINT_SCHEMA, "keypoints"), layout_for(config).keypoints_path("r1"))
+        camera = MediaFile(tmp_path / "room.mp4", "video", device="room")
+        boxes = rating_frames.body_boxes(config, build_recording("r1", config), camera, 0.0, 1.0)
+        assert sorted(boxes["subject_id"]) == ["child", "parent"]
+
     def test_a_box_must_run_from_its_top_left_to_its_bottom_right(self):
         with pytest.raises(ValueError, match="x0 below x1"):
             RatingFrames(crop=(100, 0, 50, 10))

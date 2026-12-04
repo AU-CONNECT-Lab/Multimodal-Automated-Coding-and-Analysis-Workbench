@@ -133,7 +133,7 @@ def crop_for(
 
 
 def body_boxes(config: MacawConfig, recording: Recording, camera: MediaFile, start: float, end: float) -> pd.DataFrame:
-    """A row per named person and frame of camera in start to end: x0, y0, x1, y1 round their confident joints."""
+    """A row per named person and frame of camera in start to end: x0, y0, x1, y1 round the joints pose.keypoints kept."""
     from macaw.extractors.video.pose.keypoints import PoseExtractor
     from macaw.store import keypoints as keypoints_store
 
@@ -141,10 +141,8 @@ def body_boxes(config: MacawConfig, recording: Recording, camera: MediaFile, sta
     if not path.exists():
         return pd.DataFrame(columns=["subject_id", "frame", "x0", "y0", "x1", "y1"])
     points = keypoints_store.read_keypoints(path, recording_id=recording.recording_id, t_range=(start, end))
-    points = points[
-        (points["video"] == camera.name) & points["subject_id"].notna() & (points["confidence"] >= config.pose.min_confidence)
-        & points["x"].notna() & points["y"].notna()
-    ]
+    # a point below its role's cut is stored without a place already
+    points = points[(points["video"] == camera.name) & points["subject_id"].notna() & points["x"].notna() & points["y"].notna()]
     grouped = points.groupby(["subject_id", "frame"], sort=True)
     return pd.DataFrame({
         "x0": grouped["x"].min(), "y0": grouped["y"].min(), "x1": grouped["x"].max(), "y1": grouped["y"].max(),
