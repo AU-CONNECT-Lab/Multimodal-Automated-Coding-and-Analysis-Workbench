@@ -422,7 +422,8 @@
       else if (d.part === 'move') {
         const w = d.b0 - d.a0;
         const a = snap(clamp(d.a0 + t - d.t0, 0, length - w), d.s);
-        d.s.a = a; d.s.b = Math.round((a + w) * 100) / 100;
+        // a moment stays one; a stretch keeps its length to the millisecond, whatever edge it snapped to
+        d.s.a = a; d.s.b = w === 0 ? a : Math.round((a + w) * 1000) / 1000;
       } else {
         d.s[d.part] = snap(t, d.s);
         if (d.s.a > d.s.b) { [d.s.a, d.s.b] = [d.s.b, d.s.a]; d.part = d.part === 'a' ? 'b' : 'a'; }
@@ -474,10 +475,13 @@
         const s = S.sel, lane = S.selE, key = e.target.dataset.k;
         if (!s || !key) return;
         const was = before(s);
+        const typed = parseFloat(e.target.value);
+        // an emptied or unreadable time puts back the one it had
+        if (key !== 'name' && key !== 'note' && !Number.isFinite(typed)) { draw(); return; }
         if (key === 'name') s.name = e.target.value.trim() || was.name;
         else if (key === 'note') s.note = e.target.value.trim();
-        else if (key === 'at') { s.a = clamp(ownOf(parseFloat(e.target.value)), 0, length); s.b = s.a; }
-        else s[key] = clamp(ownOf(parseFloat(e.target.value)), 0, length);
+        else if (key === 'at') { s.a = clamp(ownOf(typed), 0, length); s.b = s.a; }
+        else s[key] = clamp(ownOf(typed), 0, length);
         lane.last = s.name;
         e.target.blur();
         S.said = 'saving';
@@ -594,7 +598,8 @@
   document.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) return;
     // M marks the moment playing, or paused at, on a strip with a lane of marks
-    if (e.code === 'KeyM') { const api = first(); if (api && api.markHere()) e.preventDefault(); return; }
+    // by the letter, wherever the keyboard puts it; a key held down marks once
+    if ((e.key || '').toLowerCase() === 'm') { if (e.repeat) { e.preventDefault(); return; } const api = first(); if (api && api.markHere()) e.preventDefault(); return; }
     if (e.code !== 'Space') return;
     const api = first();
     const video = api && document.getElementById(JSON.parse(api.root.dataset.strip).video || '');
