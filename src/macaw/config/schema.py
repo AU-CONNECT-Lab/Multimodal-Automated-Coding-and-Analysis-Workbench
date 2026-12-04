@@ -325,6 +325,8 @@ class TextSection(_Section):
     diarization_model: str | None = None
     extra_voices: int = Field(default=0, ge=0)
     voice_review: Literal["always", "flagged", "skip"] = "always"
+    # share of each voice's speech that must agree for names to stand after the voices are separated again; 1: only the same
+    voice_names_overlap: float = added(default=0.95, gt=0, le=1)
     crosstalk_margin_db: float = 6.0
     word_timestamps: bool = True
     embedding_model: str | None = None

@@ -338,7 +338,9 @@ class TestGate:
         gate, recording = self.gate(project)
         path = diarization_module.diarization_path(project.resolved(), "003")
         turns = pd.read_parquet(path)
-        _io.write_file(pd.concat([turns, turns.tail(1).assign(t_start=21.5, t_end=22.0)]), path, DIARIZATION_SCHEMA, "diarization")
+        # most of the parent's voice now falls in the child's
+        moved = turns.assign(t_end=turns["t_end"].where(turns["label"] != "S0", 12.0), t_start=turns["t_start"].where(turns["label"] != "S1", 12.0))
+        _io.write_file(moved, path, DIARIZATION_SCHEMA, "diarization")
         # the voices themselves are named again first, since a label may now be someone else
         assert "has run again since" in SpeakerReviewGate(project.resolved()).pending(recording)
         assert gate.pending(recording) is None
@@ -424,9 +426,19 @@ class TestFurtherVoice:
         self.found(project)
         macaw(project, "accept-voices", "--nobody-else")
         path = project.layout.artifacts_dir("003", DiarizationExtractor.name) / FURTHER_NAME
-        path.write_text(json.dumps({**json.loads(path.read_text()), "speech_s": 9.0}))
+        path.write_text(json.dumps({**json.loads(path.read_text()), "speech_s": 9.0, "spans": [[30.0, 39.0]]}))
         gate, recording = self.gate(project)
         assert gate.pending(recording) is not None
+
+    def test_nobody_else_stands_for_a_further_voice_that_moved_a_little(self, project):
+        name_voices(project)
+        self.found(project)
+        macaw(project, "accept-voices", "--nobody-else")
+        path = project.layout.artifacts_dir("003", DiarizationExtractor.name) / FURTHER_NAME
+        path.write_text(json.dumps({**json.loads(path.read_text()), "speech_s": 21.9, "spans": [[10.0, 29.9], [46.0, 48.0]]}))
+        gate, recording = self.gate(project)
+        assert gate.pending(recording) is None
+        assert "shares 99.5% of its speech with the one found now" in {note.check: note.message for note in gate.notes(recording)}["further_voice_carried"]
 
     def test_a_voice_of_its_own_ends_the_question(self, project):
         name_voices(project)

@@ -27,6 +27,7 @@ from macaw.extractors.audio.content.asr import (
     write_transcript,
 )
 from macaw.extractors.audio.content.diarization import (
+    DIARIZATION_SCHEMA,
     VOICES_NAME,
     diarization_path,
     voice_names,
@@ -42,6 +43,7 @@ from macaw.extractors.audio.content.speaker_id import by_pitch, by_words, descri
 from macaw.extractors.prep import MediaPrepExtractor, PrepInfo
 from macaw.project.layout import layout_for
 from macaw.project.recording import build_recording
+from macaw.store import _io
 from setup_helpers import EVERYONE, camera, mics, put, write_setup
 
 from conftest import SAMPLE_RATE
@@ -287,29 +289,70 @@ class TestReview:
         self.voices(project, "SPEAKER_00", "SPEAKER_01", "SPEAKER_02")
         assert self.pending(project) is not None
 
-    def diarized(self, project, content):
+    def diarized(self, project, *spans, writer=None):
+        """Each (label, start, end) a turn of that voice, given again as exclusive."""
         path = diarization_path(project.resolved(), "003")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(content)
+        frame = pd.DataFrame([
+            {"track": "room_mic", "label": label, "t_start": start, "t_end": end, "exclusive": exclusive}
+            for exclusive in (False, True) for label, start, end in spans
+        ])
+        (writer or (lambda frame, path: _io.write_file(frame, path, DIARIZATION_SCHEMA, "diarization")))(frame, path)
 
-    def test_names_given_on_an_earlier_diarization_lapse_when_it_runs_again(self, project, monkeypatch):
-        """The same labels after a new diarization may be other people."""
+    FIRST = (("SPEAKER_00", 0.0, 10.0), ("SPEAKER_01", 10.0, 20.0), ("SPEAKER_00", 20.0, 30.0))
+
+    def named_first(self, project, monkeypatch):
         from macaw.extractors.audio.content import speaker_id
 
         monkeypatch.setattr(speaker_id, "offered_suggestion", lambda config, recording: None)
         self.voices(project, "SPEAKER_00", "SPEAKER_01")
-        self.diarized(project, b"first run")
+        self.diarized(project, *self.FIRST)
         assert self.accept(project, "--rename", "SPEAKER_00=child,SPEAKER_01=parent").exit_code == 0
         assert self.pending(project) is None
-        self.diarized(project, b"second run")
+
+    def notes(self, project):
+        config = project.resolved()
+        return {note.check: note.message for note in SpeakerReviewGate(config).notes(build_recording("003", config))}
+
+    def test_names_given_on_an_earlier_diarization_lapse_when_its_voices_differ(self, project, monkeypatch):
+        """The same labels after a new diarization may be other people."""
+        self.named_first(project, monkeypatch)
+        self.diarized(project, ("SPEAKER_00", 0.0, 5.0), ("SPEAKER_01", 5.0, 20.0), ("SPEAKER_00", 20.0, 30.0))
         assert "has run again since" in self.pending(project)
+        assert voice_names(project.resolved(), "003") == {}
+
+    def test_names_stand_on_the_same_turns_written_by_another_library(self, project, monkeypatch):
+        self.named_first(project, monkeypatch)
+        self.diarized(project, *reversed(self.FIRST), writer=lambda frame, path: frame.to_parquet(path, index=False))
+        assert self.pending(project) is None and "voice_names_carried" not in self.notes(project)
+        assert voice_names(project.resolved(), "003") == {"SPEAKER_00": "child", "SPEAKER_01": "parent"}
+
+    def test_names_stand_where_the_voices_moved_by_a_few_milliseconds(self, project, monkeypatch):
+        self.named_first(project, monkeypatch)
+        self.diarized(project, ("SPEAKER_00", 0.0, 10.02), ("SPEAKER_01", 10.02, 20.0), ("SPEAKER_00", 20.01, 30.0))
+        assert self.pending(project) is None
+        assert voice_names(project.resolved(), "003") == {"SPEAKER_00": "child", "SPEAKER_01": "parent"}
+        assert "each voice shares at least 99.8% of its speech" in self.notes(project)["voice_names_carried"]
+
+    def test_names_follow_their_voices_to_new_labels(self, project, monkeypatch):
+        self.named_first(project, monkeypatch)
+        self.diarized(project, ("SPEAKER_01", 0.0, 10.0), ("SPEAKER_00", 10.0, 20.0), ("SPEAKER_01", 20.0, 30.0))
+        assert voice_names(project.resolved(), "003") == {"SPEAKER_01": "child", "SPEAKER_00": "parent"}
+        assert "SPEAKER_00 is now SPEAKER_01, SPEAKER_01 is now SPEAKER_00" in self.notes(project)["voice_names_carried"]
+
+    def test_an_overlap_of_1_lets_names_stand_only_on_the_same_turns(self, project, monkeypatch):
+        self.named_first(project, monkeypatch)
+        data = yaml.safe_load(project.config.read_text(encoding="utf-8"))
+        data["text"]["voice_names_overlap"] = 1
+        project.config.write_text(yaml.safe_dump(data), encoding="utf-8")
+        self.diarized(project, ("SPEAKER_00", 0.0, 10.02), ("SPEAKER_01", 10.02, 20.0), ("SPEAKER_00", 20.0, 30.0))
         assert voice_names(project.resolved(), "003") == {}
 
     def test_flagged_does_not_name_over_a_person_after_a_new_diarization(self, project, monkeypatch):
         self.voices(project, "S0", "S1")
-        self.diarized(project, b"first run")
+        self.diarized(project, ("S0", 0.0, 10.0), ("S1", 10.0, 20.0))
         self.accept(project, "--rename", "S0=child,S1=parent")
-        self.diarized(project, b"second run")
+        self.diarized(project, ("S0", 0.0, 4.0), ("S1", 4.0, 20.0))
         gate, recording, path = self.review(project, "flagged", {"S0": "parent", "S1": "child"}, monkeypatch)
         from macaw.extractors.audio.content import speaker_id
 

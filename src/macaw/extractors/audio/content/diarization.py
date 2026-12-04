@@ -3,10 +3,14 @@ off, but only after the partner's bleed has been taken back out."""
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import wave
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +27,6 @@ from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
 from macaw.project.segments import clip_intervals
 from macaw.store import _io
-from macaw.store.cache import hash_file
 from macaw.store.longtable import build_long_rows
 from macaw.store.schema import Scale
 
@@ -736,9 +739,21 @@ def unheard_further_voice(config, recording_id: str) -> dict:
     found = read_further_voice(config, recording_id)
     if not found or config.text.extra_voices:
         return {}
+    return {} if further_voice_heard(config, recording_id, found) is not None else found
+
+
+def further_voice_heard(config, recording_id: str, found: dict) -> float | None:
+    """How closely the further voice someone said was nobody else agrees with the one found now; None where nobody said so,
+    or said so of one that agrees less than text.voice_names_overlap."""
     path = layout_for(config, create=False).further_voice_path(recording_id)
     heard = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    return {} if heard.get("found") == further_voice_id(found) else found
+    if heard and heard.get("found") == further_voice_id(found):
+        return 1.0
+    least = float(config.text.voice_names_overlap)
+    if not heard.get("spans") or least >= 1:
+        return None
+    share = span_agreement(merged_spans(heard["spans"]), merged_spans(found.get("spans", [])))
+    return share if share >= least else None
 
 
 def describe_further_voice(found: dict) -> str:
@@ -770,9 +785,120 @@ def diarization_path(config, recording_id: str) -> Path:
     return layout_for(config, create=False).artifacts_dir(recording_id, DiarizationExtractor.name) / DIARIZATION_NAME
 
 
+def turns_fingerprint(turns: pd.DataFrame) -> str:
+    """What the turns say, to the millisecond, whichever library wrote them down."""
+    rows = sorted(zip(
+        turns["exclusive"].astype(bool).tolist(), turns["label"].astype(str).tolist(),
+        turns["t_start"].astype(float).round(3).tolist(), turns["t_end"].astype(float).round(3).tolist(),
+    ))
+    return hashlib.sha256(json.dumps(rows).encode("utf-8")).hexdigest()[:16]
+
+
+@functools.lru_cache(maxsize=64)
+def _fingerprint_of(path: str, stamp: tuple[int, int]) -> str:
+    return turns_fingerprint(pd.read_parquet(path))
+
+
+def _stamp(path: Path) -> tuple[int, int]:
+    found = path.stat()
+    return found.st_mtime_ns, found.st_size
+
+
 def diarization_fingerprint(config, recording_id: str) -> str | None:
     path = diarization_path(config, recording_id)
-    return hash_file(path) if path.is_file() else None
+    return _fingerprint_of(str(path), _stamp(path)) if path.is_file() else None
+
+
+def keep_decided_on(config, recording_id: str) -> str | None:
+    """Keeps a copy of the diarization something is being decided on, under its fingerprint, and gives the fingerprint."""
+    path = diarization_path(config, recording_id)
+    fingerprint = diarization_fingerprint(config, recording_id)
+    if fingerprint is None:
+        return None
+    copy = layout_for(config, create=False).decided_on_path(recording_id, fingerprint)
+    if not copy.is_file():
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, copy)
+    return fingerprint
+
+
+@dataclass(frozen=True)
+class Carried:
+    """How the voices of the diarization a decision was made on pair with today's, and the least share of speech any pair
+    shares; no labels when the diarization is the same."""
+
+    labels: dict[str, str]
+    overlap: float
+
+    def label(self, earlier: str) -> str:
+        return self.labels.get(earlier, earlier)
+
+
+def carried_voices(config, recording_id: str, fingerprint: str | None) -> Carried | None:
+    """Whether a decision made on the diarization of that fingerprint still holds: the same diarization, or one whose
+    voices each share at least text.voice_names_overlap of their speech with one voice of today's; None where neither."""
+    now = diarization_path(config, recording_id)
+    if fingerprint == diarization_fingerprint(config, recording_id):
+        return Carried({}, 1.0)
+    if not fingerprint or not now.is_file():
+        return None
+    least = float(config.text.voice_names_overlap)
+    copy = layout_for(config, create=False).decided_on_path(recording_id, fingerprint)
+    if least >= 1 or not copy.is_file():
+        return None
+    return _carried(str(copy), str(now), _stamp(now), least)
+
+
+@functools.lru_cache(maxsize=64)
+def _carried(copy: str, now: str, stamp: tuple[int, int], least: float) -> Carried | None:
+    return matched_voices(pd.read_parquet(copy), pd.read_parquet(now), least)
+
+
+def matched_voices(before: pd.DataFrame, after: pd.DataFrame, least: float) -> Carried | None:
+    """Each earlier voice paired with one of today's, by the share of the speech of either that both hold; None unless
+    they pair off one to one, every pair sharing at least least."""
+    from scipy.optimize import linear_sum_assignment
+
+    old, new = _voice_spans(before), _voice_spans(after)
+    if not old or len(old) != len(new):
+        return None
+    earlier, later = sorted(old), sorted(new)
+    shares = np.array([[span_agreement(old[a], new[b]) for b in later] for a in earlier])
+    rows, columns = linear_sum_assignment(shares, maximize=True)
+    overlap = float(shares[rows, columns].min())
+    if overlap < least:
+        return None
+    return Carried({earlier[row]: later[column] for row, column in zip(rows, columns)}, overlap)
+
+
+def _voice_spans(turns: pd.DataFrame) -> dict[str, np.ndarray]:
+    spans = turns[~turns["exclusive"].astype(bool)]
+    return {str(label): merged_spans(own[["t_start", "t_end"]].to_numpy(dtype=float)) for label, own in spans.groupby("label", observed=True)}
+
+
+def merged_spans(spans) -> np.ndarray:
+    """Spans as (start, end) rows, sorted, with those that touch or overlap joined."""
+    spans = np.asarray(spans, dtype=float).reshape(-1, 2)
+    merged: list[list[float]] = []
+    for start, end in spans[np.argsort(spans[:, 0], kind="stable")]:
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        elif end > start:
+            merged.append([start, end])
+    return np.array(merged, dtype=float).reshape(-1, 2)
+
+
+def span_agreement(one: np.ndarray, other: np.ndarray) -> float:
+    """The time both sets of merged spans hold, over the time either does; 1 when neither holds any."""
+    shared, i, j = 0.0, 0, 0
+    while i < len(one) and j < len(other):
+        shared += max(0.0, min(one[i, 1], other[j, 1]) - max(one[i, 0], other[j, 0]))
+        if one[i, 1] < other[j, 1]:
+            i += 1
+        else:
+            j += 1
+    either = float((one[:, 1] - one[:, 0]).sum() + (other[:, 1] - other[:, 0]).sum()) - shared
+    return shared / either if either > 0 else 1.0
 
 
 def read_diarization(config, recording_id: str, *, changed: bool = False) -> pd.DataFrame:
@@ -831,9 +957,17 @@ def read_voice_owners(path: Path) -> dict:
 
 
 def voice_owners(config, recording_id: str) -> dict:
-    """Who the voices were given to, empty when they were named on a diarization that has run again since."""
+    """Who the voices were given to, under today's labels; empty when they were named on a diarization that has run again
+    since and no longer agrees closely enough. Names carried over from such a one also give the share agreeing."""
     named = read_voice_owners(layout_for(config, create=False).voice_owners_path(recording_id))
-    return named if named.get("diarization") == diarization_fingerprint(config, recording_id) else {}
+    carried = carried_voices(config, recording_id, named.get("diarization")) if named else None
+    if carried is None:
+        return {}
+    if not carried.labels:
+        return named
+    moved = {earlier: later for earlier, later in carried.labels.items() if earlier != later}
+    people = {carried.label(label): who for label, who in named.get("people", {}).items()}
+    return {**named, "people": people, "carried": carried.overlap, **({"relabelled": moved} if moved else {})}
 
 
 def voices_renamed_since(config, recording_id: str) -> bool:
@@ -878,7 +1012,7 @@ class SpeakerReviewGate(Gate):
     version = "0.1.0"
     scale = Scale.RECORDING
     group = "text"
-    config_sections = ("text.diarization", "text.voice_review")
+    config_sections = ("text.diarization", "text.voice_review", "text.voice_names_overlap")
     requires = (DiarizationExtractor.name,)
     # with faces read in the same run, the suggestion can use them
     runs_after = ("face.movement", "face.speaking")
@@ -919,7 +1053,7 @@ class SpeakerReviewGate(Gate):
 
         payload = {
             "people": {label: who or NO_ONE for label, who in people.items()}, "by": AUTOMATIC,
-            "diarization": diarization_fingerprint(self.config, rid), "suggested": suggestion_record(suggestion),
+            "diarization": keep_decided_on(self.config, rid), "suggested": suggestion_record(suggestion),
         }
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
@@ -928,7 +1062,7 @@ class SpeakerReviewGate(Gate):
             return []
         rid = recording.recording_id
         named = voice_owners(self.config, rid)
-        notes = []
+        notes = carried_notes(self.config, rid, named)
         further = unheard_further_voice(self.config, rid)
         if further:
             notes.append(
@@ -979,12 +1113,44 @@ class SpeakerReviewGate(Gate):
 
         suggestion = offered_suggestion(self.config, recording)
         hint = f"; suggested: {describe_suggestion(suggestion)}, kept with `macaw accept-voices -r {rid}`" if suggestion else ""
-        again = "the voices were named on an earlier diarization, which has run again since, so its labels may be other people; " if voices_renamed_since(self.config, rid) else ""
+        again = (
+            "the voices were named on an earlier diarization, which has run again since and whose voices no longer agree with "
+            f"today's by text.voice_names_overlap ({self.config.text.voice_names_overlap:g}), so its labels may be other people; "
+            if voices_renamed_since(self.config, rid) else ""
+        )
         return again + (
             f"nobody has said which voice is whom ({', '.join(sorted(voices)) or 'none found'}): listen to the clips "
             f"in {clips}{hint}, or name them with `macaw accept-voices -r {rid} --rename LABEL=PERSON,...` "
             f"({NO_ONE} leaves a voice out)"
         )
+
+
+def carried_notes(config, recording_id: str, named: dict) -> list[QCWarning]:
+    """What was decided on an earlier diarization and stands on today's, as it agrees closely enough."""
+    least = config.text.voice_names_overlap
+    notes = []
+    if "carried" in named:
+        moved = named.get("relabelled", {})
+        said = f"; {', '.join(f'{earlier} is now {later}' for earlier, later in sorted(moved.items()))}" if moved else ""
+        notes.append(QCWarning(
+            check="voice_names_carried", recording_id=recording_id, subject_id=None, severity="info",
+            message=(
+                f"the voices were named on an earlier diarization, which has run again since; each voice shares at least "
+                f"{named['carried']:.1%} of its speech with one voice now (text.voice_names_overlap {least:g}), so the names "
+                f"stand{said}"
+            ),
+        ))
+    found = read_further_voice(config, recording_id)
+    share = further_voice_heard(config, recording_id, found) if found and not config.text.extra_voices else None
+    if share is not None and share < 1:
+        notes.append(QCWarning(
+            check="further_voice_carried", recording_id=recording_id, subject_id=None, severity="info",
+            message=(
+                f"nobody else speaks, as a person said of the further voice of an earlier diarization, which shares {share:.1%} "
+                f"of its speech with the one found now (text.voice_names_overlap {least:g})"
+            ),
+        ))
+    return notes
 
 
 def solo_spans(turns: pd.DataFrame, names: dict[str, str | None]) -> dict[str, pd.DataFrame]:

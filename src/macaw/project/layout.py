@@ -124,6 +124,10 @@ class Layout:
     def further_voice_path(self, recording_id: str) -> Path:
         return self.recording_dir(recording_id) / "further_voice.json"
 
+    def decided_on_path(self, recording_id: str, fingerprint: str) -> Path:
+        """A copy of a diarization that voices, lines or a further voice were decided on."""
+        return self.recording_dir(recording_id) / "decided_on" / f"diarization_{fingerprint}.parquet"
+
     # frames a person labelled with whom or what each person looks at; gaze.target's check, and its angles backend's input
     def gaze_labels_path(self, recording_id: str) -> Path:
         return self.recording_dir(recording_id) / "gaze_labels.json"
@@ -195,6 +199,7 @@ class Layout:
             self.line_speakers_path(recording_id),
             self.line_speakers_path(recording_id).with_name(f"{self.line_speakers_path(recording_id).stem}_lines.csv"),
             self.further_voice_path(recording_id),
+            *sorted(self.decided_on_path(recording_id, "x").parent.glob("diarization_*.parquet")),
             self.gaze_labels_path(recording_id),
             self.objects_path(recording_id),
             self.corrected_transcript_path(recording_id),

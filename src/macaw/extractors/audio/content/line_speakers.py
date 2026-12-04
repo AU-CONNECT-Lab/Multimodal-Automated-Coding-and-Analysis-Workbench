@@ -17,7 +17,8 @@ from macaw.extractors.audio.content.diarization import (
     NO_ONE,
     SHARED_MODE,
     SpeakerReviewGate,
-    diarization_fingerprint,
+    carried_voices,
+    keep_decided_on,
     line_changes,
     read_diarization,
     read_line_speakers,
@@ -296,7 +297,7 @@ def write_line_speakers(config, recording_id: str, lines: pd.DataFrame, stamp: s
     path = layout_for(config, create=False).line_speakers_path(recording_id)
     left = lines["suggested"].notna() & (lines["suggested"] != lines["person"]) if "suggested" in lines else pd.Series(False, index=lines.index)
     payload = {
-        "by": stamp, "route": route, "diarization": diarization_fingerprint(config, recording_id), "n_lines": int(len(lines)),
+        "by": stamp, "route": route, "diarization": keep_decided_on(config, recording_id), "n_lines": int(len(lines)),
         "n_doubted_left": int(left.sum()), "evidence": evidence(config, recording_id)[0], "changes": changes_of(lines),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -339,7 +340,7 @@ class LineSpeakersGate(Gate):
     version = "0.1.0"
     scale = Scale.RECORDING
     group = "text"
-    config_sections = ("text.diarization",)
+    config_sections = ("text.diarization", "text.voice_names_overlap")
     requires = (SpeakerReviewGate.name, SHARED_ASR)
     runs_after = ("face.movement", "face.speaking")
 
@@ -359,7 +360,7 @@ class LineSpeakersGate(Gate):
             return None
         rid = recording.recording_id
         kept = read_line_speakers(self.config, rid)
-        if kept and kept.get("diarization") == diarization_fingerprint(self.config, rid):
+        if kept and carried_voices(self.config, rid, kept.get("diarization")) is not None:
             return None
         again = "the voices were separated again since the lines were checked; " if kept else ""
         return (
