@@ -53,6 +53,14 @@ class ProjectSection(_Section):
     # every length a person enters or reads; results keep pixels and metres and are converted where shown
     units: Literal["cm", "m", "in"] = "cm"
 
+    @field_validator("ratings_step")
+    @classmethod
+    def _whole_points_on_the_step(cls, value: float) -> float:
+        # a scale's whole points, its lowest among them, have to lie on the step
+        if abs(1 / value - round(1 / value)) > 1e-9:
+            raise ValueError(f"project.ratings_step {value:g} does not go into 1; use 1, 0.5, 0.25, 0.2 or 0.1, for instance")
+        return value
+
     @model_validator(mode="after")
     def _one_role_per_person(self) -> "ProjectSection":
         if len(self.roles) != self.n_subjects:

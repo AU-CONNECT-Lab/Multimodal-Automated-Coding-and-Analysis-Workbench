@@ -285,3 +285,15 @@ class TestTables:
         said = pd.read_csv(tmp_path / "out" / "prompts_dictionary.csv", keep_default_na=False).set_index("column")
         assert list(said.index) == list(table.columns) and said.at["system", "missing"] == "Never empty."
         assert "warmth.person=parent" in said.at["scale", "settings"]
+
+
+@pytest.mark.parametrize("step", [0.4, 2.0])
+def test_a_step_that_does_not_go_into_one_is_refused(step):
+    from pydantic import ValidationError
+
+    from macaw.config.schema import ProjectSection
+
+    needed = {"name": "demo", "raw_dir": "raw", "output_dir": "out"}
+    with pytest.raises(ValidationError, match="does not go into 1"):
+        ProjectSection(**needed, ratings_step=step)
+    assert ProjectSection(**needed, ratings_step=0.25).ratings_step == 0.25
