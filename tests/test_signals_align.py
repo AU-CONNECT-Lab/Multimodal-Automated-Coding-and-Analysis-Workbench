@@ -416,3 +416,12 @@ def test_the_coherence_nirspipe_saved_follows_the_clock_of_a_member_it_was_compu
     assert [s["name"] for s in lane["series"]] == ["mean of all pairs", "S2_D2"] and (lane["low"], lane["high"]) == (0.0, 1.0)
     assert not [lane for lane in shown["lanes"] if lane["name"] in ("all wtc", "all events")]
     assert page._choices(config, "003", signal_files(config, "003"))["coherent"] == ["S1_D1", "S2_D2"]
+
+
+def test_a_changed_media_offset_names_the_signal_marks_and_offsets_that_stay(aligned_project, tmp_path):
+    from macaw.cli.align import marked_on_the_clock
+
+    project, config, layout = aligned_project
+    assert "Signal marks" not in marked_on_the_clock(config, layout, "003")
+    (tmp_path / "marks.csv").write_text("recording,mark,start_s,end_s\n003,go,10,11\n", encoding="utf-8")
+    assert "Signal marks" in marked_on_the_clock(config, layout, "003")

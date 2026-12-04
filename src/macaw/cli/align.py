@@ -143,12 +143,18 @@ def set_offset(
 
 def marked_on_the_clock(config, layout, recording_id: str) -> list[str]:
     """What people marked on the recording's clock, which a changed offset does not move with the files."""
+    from macaw.media.align import MANUAL
     from macaw.project.segments import segments_of
+    from macaw.signals.align import decided_offsets
+    from macaw.signals.marks import marks_of
 
     found = [
         ("Segments", bool(segments_of(config, recording_id))),
         ("Gaze labels", layout.gaze_labels_path(recording_id).is_file()),
         ("Imported coding", layout.imported_codes_path(recording_id).is_file()),
+        # a signal file placed by marks or set by hand sits where they say on the recording's clock
+        ("Signal marks", bool(marks_of(config, recording_id))),
+        ("Signal offsets set by hand", any(result.method == MANUAL for result in decided_offsets(config, recording_id))),
     ]
     return [name for name, there in found if there]
 
