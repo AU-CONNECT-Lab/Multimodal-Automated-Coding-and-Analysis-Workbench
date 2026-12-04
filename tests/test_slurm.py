@@ -343,6 +343,18 @@ class TestFetchBeforeTheRun:
         with pytest.raises(MacawError, match="nothing ran: text.asr: no connection"):
             self.fetch(project, monkeypatch, ("failed text.asr: not in the cache\n", 1), ("failed text.asr: no connection\n", 1))
 
+    def test_each_step_s_weights_are_checked_in_a_process_of_its_own(self, project, monkeypatch):
+        from macaw.execution import models
+
+        monkeypatch.setattr(models, "fetching_steps", lambda names: ["text.asr", "text.diarize"])
+        fetched, commands = self.fetch(
+            project, monkeypatch, ("fetched text.asr\n", 0), ("failed text.diarize: not in the cache\n", 1), ("fetched text.diarize\n", 0)
+        )
+        # one model in memory at a time: each process names one step, and only the missing one goes online
+        assert fetched == {"text.asr", "text.diarize"}
+        assert [(offline, command[-1]) for offline, command in commands] == [(True, "text.asr"), (True, "text.diarize"), (False, "text.diarize")]
+        assert all(command.count("-e") == 1 for _, command in commands)
+
     def test_nothing_is_fetched_for_finished_steps_or_when_already_offline(self, project, monkeypatch):
         done = {f"{rid}:{name}" for rid in ("003", "004") for name in ("prep.media", "text.asr")}
         assert self.fetch(project, monkeypatch, already=done) == (set(), [])

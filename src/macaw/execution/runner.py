@@ -495,7 +495,8 @@ def finish(config: MacawConfig, recording_ids: list[str], extractors: list[str],
 def _fetch_models(config_path, layout, order, gates, recording_ids, already, execution_id) -> set[str]:
     """Steps with work left whose weights are now on disk, so they run offline. Weights already on disk are
     used as they are, never swapped for a newer upload; only what is missing is downloaded. A failed fetch
-    stops the run before anything runs; with HF_HUB_OFFLINE already set, as in a cluster job, nothing is fetched."""
+    stops the run before anything runs; with HF_HUB_OFFLINE already set, as in a cluster job, nothing is fetched.
+    Each step is checked in a process of its own, so one step's models at most are in memory at a time."""
     if models.offline():
         return set()
     left = [name for name in order if name not in gates and any(task_id_for(r, name) not in already for r in recording_ids)]
@@ -504,12 +505,15 @@ def _fetch_models(config_path, layout, order, gates, recording_ids, already, exe
         return set()
     log_path = layout.logs_dir / execution_id / "fetch-models.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    fetched, missing = _fetch_pass(config_path, recording_ids, names, log_path, offline=True)
-    if missing:
-        more, failed = _fetch_pass(config_path, recording_ids, sorted(missing), log_path, offline=False)
-        if failed:
-            raise MacawError(f"Model weights could not be fetched, so nothing ran: {'; '.join(failed.values())}. See {log_path}")
-        fetched |= more
+    fetched, missing, failed = set(), {}, {}
+    for name in names:
+        found, lacking = _fetch_pass(config_path, recording_ids, [name], log_path, offline=True)
+        fetched, missing = fetched | found, {**missing, **lacking}
+    for name in sorted(missing):
+        found, lacking = _fetch_pass(config_path, recording_ids, [name], log_path, offline=False)
+        fetched, failed = fetched | found, {**failed, **lacking}
+    if failed:
+        raise MacawError(f"Model weights could not be fetched, so nothing ran: {'; '.join(failed.values())}. See {log_path}")
     return fetched
 
 
