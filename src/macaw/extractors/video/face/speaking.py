@@ -13,7 +13,7 @@ from macaw.extractors import register_extractor
 from macaw.extractors.base import Extractor, ExtractorResult, QCWarning
 from macaw.extractors.prep import MediaPrepExtractor, apply_prep_timing, load_prep
 from macaw.extractors.video.face import light_asd
-from macaw.extractors.video.face.au import FACES_NAME, LANDMARKS_NAME, FaceExtractor
+from macaw.extractors.video.face.au import FACES_NAME, LANDMARKS_NAME, FaceExtractor, read_landmarks, require_landmarks
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -49,9 +49,10 @@ class FaceSpeakingExtractor(Extractor):
         from macaw.extractors.audio.content.diarization import SHARED_MODE
 
         # it is read to tell whose a line on a shared microphone is
-        return config.text.diarization == SHARED_MODE
+        return config.text.diarization == SHARED_MODE and config.face.landmarks
 
     def check_available(self) -> None:
+        require_landmarks(self.config, self.name)
         try:
             import python_speech_features  # noqa: F401
             import torch  # noqa: F401
@@ -94,22 +95,20 @@ class FaceSpeakingExtractor(Extractor):
         landmarks, faces = self._files(recording.recording_id)
         prep = load_prep(self.config, recording.recording_id)
         sounds = {self._sound(prep, subject.subject_id) for subject in recording.subjects} - {None}
-        return [landmarks, faces, *sorted(sounds)]
+        return [*([landmarks] if landmarks.is_file() else []), faces, *sorted(sounds)]
 
     def run(self, recording: Recording, workspace: Path) -> ExtractorResult:
         import torch
 
         rid = recording.recording_id
         landmarks_path, faces_path = self._files(rid)
-        if not landmarks_path.is_file():
-            raise MacawError(f"{rid}: face.speaking needs the face landmarks; run face.au with face.landmarks true")
-        landmarks = pd.read_parquet(landmarks_path)
+        landmarks = read_landmarks(landmarks_path)
         views = json.loads(faces_path.read_text(encoding="utf-8"))["views"]
         prep = apply_prep_timing(self.config, recording)
         device = self.config.face.device
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
-        net = self._network(device)
+        net = self._network(device) if not landmarks.empty else None
         by_name = {item.name: item for item in recording.media if item.kind == "video"}
         frames, warnings = [], []
         for video in sorted(set(views.values())):

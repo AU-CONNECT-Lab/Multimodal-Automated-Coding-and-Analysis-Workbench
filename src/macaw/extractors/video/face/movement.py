@@ -7,11 +7,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from macaw.exceptions import MacawError
 from macaw.extractors import register_extractor
 from macaw.extractors.base import Extractor, ExtractorResult, QCWarning
 from macaw.extractors.prep import apply_prep_timing
-from macaw.extractors.video.face.au import LANDMARKS_NAME, FaceExtractor
+from macaw.extractors.video.face.au import LANDMARKS_NAME, FaceExtractor, read_landmarks, require_landmarks
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -87,8 +86,12 @@ class FaceMovementExtractor(Extractor):
     config_sections = ("face.blink_min_eye_px", "segment")
     requires = (FaceExtractor.name,)
 
+    @classmethod
+    def wanted_by_default(cls, config) -> bool:
+        return config.face.landmarks
+
     def check_available(self) -> None:
-        return None
+        require_landmarks(self.config, self.name)
 
     def _files(self, recording_id: str) -> tuple[Path, Path]:
         layout = layout_for(self.config, create=False)
@@ -98,17 +101,21 @@ class FaceMovementExtractor(Extractor):
         )
 
     def inputs_for(self, recording: Recording) -> list[Path]:
-        return list(self._files(recording.recording_id))
+        landmarks, angles = self._files(recording.recording_id)
+        return [*([landmarks] if landmarks.is_file() else []), angles]
 
     def run(self, recording: Recording, workspace: Path) -> ExtractorResult:
         landmarks_path, angles_path = self._files(recording.recording_id)
-        if not landmarks_path.is_file():
-            raise MacawError(f"{recording.recording_id}: face.movement needs the face landmarks; run face.au with face.landmarks true")
-        landmarks = pd.read_parquet(landmarks_path)
+        landmarks = read_landmarks(landmarks_path)
         angles = head_angles(angles_path, recording.recording_id)
         prep = apply_prep_timing(self.config, recording)
         min_eye_px = self.config.face.blink_min_eye_px
         frames, warnings, closed = [], [], []
+        if landmarks.empty:
+            warnings.append(QCWarning(
+                check=self.name, recording_id=recording.recording_id, subject_id=None, severity="warn",
+                message="face.au found no face in this recording, so there is no mouth or eye to measure",
+            ))
         for subject_id, faces in landmarks.groupby("subject_id", sort=True):
             subject_id = str(subject_id)
             faces = faces.sort_values("frame").merge(angles.get(subject_id, _NO_ANGLES), on="t", how="left")

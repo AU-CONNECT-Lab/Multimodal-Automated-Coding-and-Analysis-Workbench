@@ -30,6 +30,16 @@ AGREEMENT_BIN_S = 1.0
 _MIN_AGREEMENT_BINS = 10
 _LOW_FACE_RATE = 0.5
 
+def require_landmarks(config, step: str) -> None:
+    if not config.face.landmarks:
+        raise ConfigError(f"{step} reads the face landmarks face.au keeps: set face.landmarks to true")
+
+
+def read_landmarks(path: Path) -> pd.DataFrame:
+    """face.au writes no landmarks file where it found no face at all: that reads as no faces, not as a missing input."""
+    return pd.read_parquet(path) if path.is_file() else pd.DataFrame({"subject_id": pd.Series(dtype=str), "frame": [], "t": []})
+
+
 ACTION_UNITS = {
     "AU01": "inner brow raiser", "AU02": "outer brow raiser", "AU04": "brow lowerer", "AU05": "upper lid raiser",
     "AU06": "cheek raiser", "AU07": "lid tightener", "AU09": "nose wrinkler", "AU10": "upper lip raiser",

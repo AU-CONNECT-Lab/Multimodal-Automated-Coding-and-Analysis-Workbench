@@ -356,7 +356,7 @@ class LineSpeakersGate(Gate):
     @classmethod
     def brings_along(cls, config) -> tuple[str, ...]:
         # the faces the run reads anyway are what the suggestions go on: whether each speaks, else its mouth movement
-        return ("face.movement", "face.speaking") if config.text.diarization == SHARED_MODE else ()
+        return ("face.movement", "face.speaking") if config.text.diarization == SHARED_MODE and config.face.landmarks else ()
 
     def inputs_for(self, recording: Recording) -> list[Path]:
         return []

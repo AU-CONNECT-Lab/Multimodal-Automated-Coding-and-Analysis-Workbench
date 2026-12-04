@@ -180,3 +180,19 @@ class TestExtractor:
         assert any("do not follow the lids" in warning.message for warning in result.warnings)
         short = run(face(1000))
         assert feature(short, "blinks_per_min")["value"].item() == 0.0 and not short.warnings
+
+
+def test_a_recording_in_which_face_au_found_no_face_gives_no_rows_and_says_so(tmp_path, monkeypatch):
+    from macaw.store.longtable import concat_long_tables
+
+    landmarks_path, angles_path = tmp_path / "landmarks.parquet", tmp_path / "features" / "face.au.parquet"
+    write_long_table(concat_long_tables([]), angles_path)
+    monkeypatch.setattr(FaceMovementExtractor, "_files", lambda self, rid: (landmarks_path, angles_path))
+    monkeypatch.setattr(movement, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=20.0))
+    recording = SimpleNamespace(recording_id="r1", entities=lambda: {"group_id": "1", "session_id": None, "task": None, "run": None})
+    step = FaceMovementExtractor(SimpleNamespace(face=FaceSection()))
+    # face.au writes no landmarks without a face, so the key is made from what is there
+    assert step.inputs_for(recording) == [angles_path]
+    result = step.run(recording, tmp_path)
+    assert result.rows.empty and result.annotations.empty and not result.specs
+    assert [warning.message for warning in result.warnings] == ["face.au found no face in this recording, so there is no mouth or eye to measure"]

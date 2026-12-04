@@ -1103,7 +1103,7 @@ class SpeakerReviewGate(Gate):
     @classmethod
     def brings_along(cls, config) -> tuple[str, ...]:
         # the faces the run reads anyway suggest whose voice is which: whether each speaks, else its mouth movement
-        return ("face.movement", "face.speaking") if config.text.diarization == SHARED_MODE else ()
+        return ("face.movement", "face.speaking") if config.text.diarization == SHARED_MODE and config.face.landmarks else ()
 
     def inputs_for(self, recording: Recording) -> list[Path]:
         return []

@@ -136,4 +136,33 @@ def test_the_sounds_scored_against_are_the_ones_in_the_key():
     finally:
         speaking_module.load_prep = original
     # two shared microphones: each face is scored against its own track, so those are what the key holds
-    assert set(inputs[2:]) == {Path("parent.wav"), Path("child.wav")}
+    assert set(inputs) - {Path("landmarks"), Path("faces")} == {Path("parent.wav"), Path("child.wav")}
+
+
+def test_a_recording_in_which_face_au_found_no_face_is_scored_for_no_one_and_says_whom(tmp_path, monkeypatch):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    from macaw.config.schema import FaceSection
+
+    faces = tmp_path / "faces.json"
+    faces.write_text(json.dumps({"views": {"parent": "cam", "child": "cam"}}), encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False)))
+    prep = SimpleNamespace(shared_tracks={"room": None}, tracks={}, shared_track_path=lambda name: tmp_path / "room.wav", t_origin_s=0.0)
+    monkeypatch.setattr(speaking, "apply_prep_timing", lambda config, rec: prep)
+    monkeypatch.setattr(speaking, "load_prep", lambda config, rid: prep)
+    monkeypatch.setattr(speaking.FaceSpeakingExtractor, "_files", lambda self, rid: (tmp_path / "landmarks.parquet", faces))
+    monkeypatch.setattr(speaking.FaceSpeakingExtractor, "_network", lambda self, device: pytest.fail("no face, no model"))
+    recording = SimpleNamespace(
+        recording_id="r1", subjects=[SimpleNamespace(subject_id="parent"), SimpleNamespace(subject_id="child")],
+        media=[SimpleNamespace(name="cam", kind="video", fps=25.0, offset_s=0.0, frames_path=tmp_path / "cam.mp4")],
+        entities=lambda: {},
+    )
+    step = speaking.FaceSpeakingExtractor(SimpleNamespace(face=FaceSection(device="auto")))
+    assert step.inputs_for(recording) == [faces, tmp_path / "room.wav"]
+    result = step.run(recording, tmp_path)
+    assert result.rows.empty and not result.specs
+    assert sorted((warning.subject_id, warning.message) for warning in result.warnings if warning.subject_id) == [
+        ("child", "not scored: face.au found no face of theirs"), ("parent", "not scored: face.au found no face of theirs"),
+    ]
