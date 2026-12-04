@@ -364,3 +364,15 @@ def test_a_job_asks_for_the_most_memory_cores_and_time_among_its_steps_tiers():
     segment = slurm.Segment(extractors=["a", "b"], gpu=False, profile="big_mem", tiers=["big_mem", "long_cpu"])
     asked = slurm.request(hpc, segment)
     assert (asked.memory, asked.time, asked.cpus_per_task, asked.partition) == ("128gb", "2-00:00:00", 32, "batch")
+
+
+def test_tiers_giving_memory_two_ways_in_one_job_are_named():
+    from macaw.config.hpc import HPCConfig
+    from macaw.exceptions import ConfigError
+
+    hpc = HPCConfig(defaults=ResourceProfile(partition="batch"), resource_profiles={
+        "big_mem": ResourceProfile(memory="64gb"), "shared": ResourceProfile(memory_per_cpu="4gb", cpus_per_task=8),
+    })
+    segment = slurm.Segment(extractors=["a", "b"], gpu=False, profile="big_mem", tiers=["big_mem", "shared"])
+    with pytest.raises(ConfigError, match="memory for big_mem and memory_per_cpu for shared"):
+        slurm.request(hpc, segment)

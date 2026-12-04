@@ -10,7 +10,7 @@ from pathlib import Path
 
 from macaw.config.hpc import HPCConfig, ResourceProfile, resolve_profile
 from macaw.config.schema import MacawConfig
-from macaw.exceptions import ConfigValidationError
+from macaw.exceptions import ConfigError, ConfigValidationError
 from macaw.execution.array_map import array_spec, build_map, write_map
 from macaw.execution.dag import build_dag
 from macaw.execution.models import OFFLINE_ENV
@@ -100,7 +100,16 @@ def segments(config: MacawConfig, hpc: HPCConfig, dag, steps: list[str]) -> list
 def request(hpc: HPCConfig, segment: Segment) -> ResourceProfile:
     """The heaviest tier's job, with the most memory, cores and time any of the segment's tiers asks for."""
     base = resolve_profile(hpc, segment.profile)
-    every = [resolve_profile(hpc, tier) for tier in segment.tiers or [segment.profile]]
+    tiers = segment.tiers or [segment.profile]
+    every = [resolve_profile(hpc, tier) for tier in tiers]
+    total = [tier for tier, profile in zip(tiers, every) if profile.memory is not None]
+    per_cpu = [tier for tier, profile in zip(tiers, every) if profile.memory_per_cpu is not None]
+    if total and per_cpu:
+        # Slurm takes --mem or --mem-per-cpu, not both
+        raise ConfigError(
+            f"the steps {', '.join(segment.extractors)} run as one job, but hpc.yaml gives memory for {', '.join(total)} and "
+            f"memory_per_cpu for {', '.join(per_cpu)}; give these tiers their memory the same way"
+        )
 
     def most(field_name: str, size):
         given = [getattr(profile, field_name) for profile in every if getattr(profile, field_name) is not None]
