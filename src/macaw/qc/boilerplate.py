@@ -218,9 +218,11 @@ def signals_placed(config) -> dict[str, int]:
     from macaw.exceptions import MacawError
     from macaw.media.align import MANUAL, UNALIGNED
     from macaw.signals.align import FOLLOWS, IMU, MARKERS, drift_corrected, signal_offsets
+    from macaw.signals.read import load_info
     from macaw.signals.table import read_signals
 
-    counts = {"files": 0, "xdf": 0, "imu": 0, "markers": 0, "drift": 0, "checked": 0, "follows": 0, "kept": 0, "manual": 0, "unaligned": 0}
+    counts = {"files": 0, "xdf": 0, "imu": 0, "markers": 0, "drift": 0, "imu_drift": 0, "checked": 0, "follows": 0, "unmasked": 0,
+              "kept": 0, "manual": 0, "unaligned": 0}
     try:
         listed = read_signals(config)
     except MacawError:   # a table with a mistake is reported by the step that reads it
@@ -237,10 +239,15 @@ def signals_placed(config) -> dict[str, int]:
                 counts["manual"] += 1
             elif result.method == FOLLOWS:
                 counts["follows"] += 1
+                try:
+                    counts["unmasked"] += not load_info(config, recording_id, item).get("coherence", {}).get("masked_cone", True)
+                except FileNotFoundError:
+                    pass
             elif result.method in (IMU, MARKERS):
                 counts["imu" if result.method == IMU else "markers"] += 1
                 counts["kept"] += bool(result.accepted)
                 counts["drift"] += result.method == MARKERS and drift_corrected(result)
+                counts["imu_drift"] += result.method == IMU and drift_corrected(result)
                 counts["checked"] += result.cross_check_s is not None
     return counts
 
@@ -279,7 +286,10 @@ def _signals(placed: dict[str, int]) -> str:
         text += (
             f" For {share(placed['imu'])} of the {_count(placed['files'])} signal files, {speeds}, and the file was placed at "
             "the correlation peak, refined between grid steps; the match was repeated in stretches of the recording to check "
-            "that they found the same offset. A participant's other files took the same clock."
+            "that they found the same offset"
+            + (f", and {_count(placed['imu_drift'])} files whose stretches showed the two clocks drifting apart were placed along "
+               "a line fitted to the stretches" if placed.get("imu_drift") else "")
+            + ". A participant's other files took the same clock where they had no events of their own paired."
         )
     elif placed["checked"]:
         text += f" In that comparison {speeds}, and the correlation peak gave the offset."
@@ -288,8 +298,11 @@ def _signals(placed: dict[str, int]) -> str:
             f" {_count(placed['follows']).capitalize() if placed['follows'] > 1 else 'One'} series of the wavelet coherence between "
             "participants, computed by nirspipe, "
             f"{'were' if placed['follows'] > 1 else 'was'} averaged at each moment over the frequency band nirspipe analysed, "
-            "leaving out the cells it leaves out (inside the cone of influence and in excluded stretches), and placed on the "
-            "clock of a participant's file it was computed from."
+            + ("leaving out the cells it leaves out (inside the cone of influence and in excluded stretches), "
+               if not placed.get("unmasked") else
+               f"leaving out the cells in excluded stretches, and for {placed['unmasked']} of them none inside the cone of "
+               "influence, as nirspipe was asked, ")
+            + "and placed on the clock of a participant's file it was computed from."
         )
     if placed["kept"]:
         text += f" A person checked and kept {_count(placed['kept'])} of these offsets."

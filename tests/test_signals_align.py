@@ -445,3 +445,14 @@ def test_the_video_and_its_offset_that_give_the_search_its_hint_are_inputs(align
     recording = build_recording("003", config)
     inputs = SignalAlignExtractor(config).inputs_for(recording)
     assert any(item.path in inputs for item in recording.media if item.kind == "video")
+
+
+def test_the_methods_say_which_files_were_placed_along_a_line_and_which_coherence_kept_the_cone():
+    from macaw.qc.boilerplate import _signals
+
+    placed = {"files": 3, "xdf": 0, "imu": 2, "markers": 0, "drift": 0, "imu_drift": 1, "checked": 0, "follows": 1, "unmasked": 1,
+              "kept": 0, "manual": 0, "unaligned": 0}
+    text = _signals(placed)
+    assert "drifting apart were placed along a line fitted to the stretches" in text
+    assert "none inside the cone of influence, as nirspipe was asked" in text
+    assert "inside the cone of influence and in excluded stretches" not in text
