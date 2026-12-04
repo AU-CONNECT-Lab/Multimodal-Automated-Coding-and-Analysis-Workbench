@@ -11,7 +11,7 @@ import yaml
 
 from macaw import __version__
 from macaw.extractors.audio.content.asr import CORRECTED_CHECK, ASRExtractor
-from macaw.extractors.audio.content.diarization import SHARED_MODE, others_take_turns
+from macaw.extractors.audio.content.diarization import DIARIZER_GROUP, SHARED_MODE, others_take_turns
 from macaw.extractors.prep import PREP_SAMPLE_RATE
 from macaw.extractors.video.pose.kinematics import BODY_SIZE_QUANTILE
 from macaw.project.manifest import FeatureManifest, FeatureSpec
@@ -377,13 +377,23 @@ def _cut(found: dict, config, rated: bool, followed: bool = False, diarizer: str
         text += (
             " The voices on the shared microphone were told apart on the whole of its sound, so that cutting a stretch out did "
             "not change them, and their turns within a cut were then left out"
-            + ("; the voices kept were those that spoke longest outside the cuts." if diarizer != "pyannote" else ".")
+            + "; the voices kept were those that spoke longest outside the cuts"
+            + (", the diarizer having been allowed one voice more than otherwise." if not _keeps_longest(diarizer) else ".")
         )
     if followed:
         text += " Each object followed was looked for again by name in each part kept in which it had no start."
     if rated:
         text += " Models rating whole recordings were given only the utterances and frames of the parts kept and told how many minutes were kept."
     return text
+
+
+def _keeps_longest(diarizer: str) -> bool:
+    from macaw.extractors import get_backend
+
+    try:
+        return bool(getattr(get_backend(DIARIZER_GROUP, diarizer), "keeps_longest", False))
+    except Exception:   # a backend not installed here is described as one that does not
+        return False
 
 
 def _drifted(files: int, recordings: int, aligned: int) -> str:

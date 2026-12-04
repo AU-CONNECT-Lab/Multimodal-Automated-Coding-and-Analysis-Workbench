@@ -11,6 +11,7 @@ from macaw.config.loader import resolve_config, scaffold_project_config
 from macaw.extractors.audio.content import diarization as diarization_module
 from macaw.extractors.audio.content.diarization import (
     DIARIZATION_NAME,
+    DROPPED_NAME,
     FURTHER_NAME,
     HEARD_NAME,
     DiarizationExtractor,
@@ -73,7 +74,8 @@ class TestRanking:
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """A parent and a child on one room microphone, 20 s from 10 s on the recording clock."""
+    """A parent and a child on one room microphone, 20 s from 10 s on the recording clock. Asked for a voice more, the
+    diarizer also hears a third that speaks longer than either but only at 1.5 to 8.4 s of the track, and a fourth for 0.5 s."""
     put(tmp_path / "raw", "003", "room_mic", "a.wav")
     config = tmp_path / "project.yaml"
     scaffold_project_config(config, name="demo", raw_dir=tmp_path / "raw", output_dir=tmp_path / "out", roles=("parent", "child"))
@@ -82,7 +84,7 @@ def project(tmp_path, monkeypatch):
     data.setdefault("text", {})["diarization"] = "shared"
     config.write_text(yaml.safe_dump(data), encoding="utf-8")
     resolved = resolve_config(config)
-    state = {"cuts": []}
+    state = {"cuts": [], "ranks": False}
 
     def prep(config, rid):
         return PrepInfo(
@@ -94,10 +96,15 @@ def project(tmp_path, monkeypatch):
     asked = []
 
     class Fake:
+        @property
+        def keeps_longest(self):
+            return state["ranks"]
+
         def diarize(self, path, **counts):
             asked.append((path.name, counts))
-            # a third voice only at 2 to 8 s of the track, which the trial finds
-            rows = [("SPEAKER_00", 0.0, 6.0), ("SPEAKER_01", 9.0, 15.0)] + ([("SPEAKER_02", 2.0, 8.0)] if counts.get("extra_speakers") else [])
+            rows = [("SPEAKER_00", 0.0, 6.0), ("SPEAKER_01", 9.0, 15.0)]
+            if counts.get("extra_speakers"):
+                rows += [("SPEAKER_02", 1.5, 8.4), ("SPEAKER_03", 16.0, 16.5)]
             return pd.DataFrame([
                 {"label": label, "t_start": start, "t_end": end, "exclusive": exclusive}
                 for exclusive in (False, True) for label, start, end in rows
@@ -106,8 +113,8 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(diarization_module, "resolve_diarizer", lambda config: Fake())
     monkeypatch.setattr(diarization_module, "load_audio", lambda path, **kw: (np.zeros(20 * 16000), 16000))
 
-    def run(cuts, workspace):
-        state["cuts"] = cuts
+    def run(cuts, workspace, ranks=False):
+        state["cuts"], state["ranks"] = cuts, ranks
         asked.clear()
         workspace.mkdir(parents=True)
         return DiarizationExtractor(resolved).run(build_recording("003", resolved), workspace)
@@ -115,32 +122,51 @@ def project(tmp_path, monkeypatch):
     return run, asked, resolved
 
 
-def test_the_voices_are_told_apart_on_the_whole_sound_and_turns_in_a_cut_left_out(project, tmp_path):
+def exclusive_of(result, name=DIARIZATION_NAME):
+    turns = pd.read_parquet(result.artifacts[name])
+    return turns[turns["exclusive"]][["label", "t_start", "t_end"]].values.tolist()
+
+
+def test_a_diarizer_that_ranks_is_told_what_to_count_and_hears_the_whole_sound(project, tmp_path):
     run, asked, _ = project
-    result = run([[11.0, 18.5]], tmp_path / "w")
-    # the diarizer hears the copy nothing was silenced in, and counts speech outside 1 to 8.5 s of it
+    result = run([[11.0, 18.5]], tmp_path / "w", ranks=True)
+    # the copy nothing was silenced in, with speech counted outside 1 to 8.5 s of it, for the voices kept and the trial
     assert [name for name, _ in asked] == ["whole_shared_room_mic.wav"] * 2
-    assert asked[0][1]["counted"] == [(0.0, 1.0), (8.5, 20.0)]
-    turns = pd.read_parquet(result.artifacts[DIARIZATION_NAME])
-    exclusive = turns[turns["exclusive"]]
-    assert exclusive[["label", "t_start", "t_end"]].values.tolist() == [["SPEAKER_00", 10.0, 11.0], ["SPEAKER_01", 19.0, 25.0]]
-    heard = pd.read_parquet(result.artifacts[HEARD_NAME])
-    assert heard[heard["exclusive"]][["t_start", "t_end"]].values.tolist() == [[10.0, 16.0], [19.0, 25.0]]
-    # the voice the trial found speaks only in the stretch cut out, so there is nobody further to ask about
+    assert [counts["counted"] for _, counts in asked] == [[(0.0, 1.0), (8.5, 20.0)]] * 2
+    assert exclusive_of(result) == [["SPEAKER_00", 10.0, 11.0], ["SPEAKER_01", 19.0, 25.0]]
+    assert exclusive_of(result, HEARD_NAME) == [["SPEAKER_00", 10.0, 16.0], ["SPEAKER_01", 19.0, 25.0]]
+    # the voice the trial found speaks only in the stretch cut out, and the other too little, so nobody further is asked about
     assert json.loads(result.artifacts[FURTHER_NAME].read_text(encoding="utf-8")) == {}
     note = next(warning for warning in result.warnings if warning.check == "diarization_cut_out")
     assert "5.0 s of their speech" in note.message and note.details == {"speech_left_out_s": 5.0}
 
 
+def test_any_other_is_allowed_a_voice_more_and_the_longest_outside_the_cut_are_kept(project, tmp_path):
+    run, asked, _ = project
+    result = run([[11.0, 18.5]], tmp_path / "w")
+    # one pass, which is the further-voice trial too
+    assert asked == [("whole_shared_room_mic.wav", {"n_speakers": 2, "extra_speakers": 1})]
+    # the third voice speaks longest of all, but only in the cut, so the parent keeps her place with her 1 s outside it
+    assert exclusive_of(result, HEARD_NAME) == [["SPEAKER_00", 10.0, 16.0], ["SPEAKER_01", 19.0, 25.0]]
+    assert json.loads(result.artifacts[DROPPED_NAME].read_text(encoding="utf-8")) == {
+        "SPEAKER_03": {"speech_s": 0.5, "alone_s": 0.5, "first_s": 26.0, "last_s": 26.5},
+    }
+    assert json.loads(result.artifacts[FURTHER_NAME].read_text(encoding="utf-8")) == {}
+    note = next(warning for warning in result.warnings if warning.check == "diarization_voices_dropped")
+    assert "kept the 2 that spoke longest outside the stretches cut out" in note.message
+
+
 def test_without_a_cut_the_sound_and_files_are_as_they_were(project, tmp_path):
     run, asked, _ = project
-    result = run([], tmp_path / "w")
-    assert [name for name, _ in asked] == ["shared_room_mic.wav"] * 2 and all("counted" not in counts for _, counts in asked)
-    assert HEARD_NAME not in result.artifacts
-    assert "diarization_cut_out" not in {warning.check for warning in result.warnings}
+    for ranks in (False, True):
+        result = run([], tmp_path / f"w{ranks}", ranks=ranks)
+        assert asked == [("shared_room_mic.wav", {"n_speakers": 2, "extra_speakers": extra}) for extra in (0, 1)]
+        assert HEARD_NAME not in result.artifacts
+        assert "diarization_cut_out" not in {warning.check for warning in result.warnings}
 
 
-def test_moving_a_cut_keeps_what_the_voices_were_named_on(project, tmp_path):
+@pytest.mark.parametrize("ranks", [False, True])
+def test_moving_a_cut_keeps_what_the_voices_were_named_on(project, tmp_path, ranks):
     run, _, config = project
     artifacts = layout_for(config).artifacts_dir("003", DiarizationExtractor.name)
 
@@ -151,10 +177,11 @@ def test_moving_a_cut_keeps_what_the_voices_were_named_on(project, tmp_path):
         for name, path in result.artifacts.items():
             (artifacts / name).write_bytes(path.read_bytes())
 
-    publish(run([], tmp_path / "a"))
+    publish(run([], tmp_path / "a", ranks))
     named_on = keep_decided_on(config, "003")
-    publish(run([[11.0, 18.5]], tmp_path / "b"))
+    publish(run([[11.0, 18.5]], tmp_path / "b", ranks))
     assert diarization_fingerprint(config, "003") == named_on
     assert turns_fingerprint(pd.read_parquet(artifacts / DIARIZATION_NAME)) != named_on
-    publish(run([[20.0, 22.0]], tmp_path / "c"))
+    # the edges moved, the third voice still wholly inside
+    publish(run([[10.8, 18.6], [27.0, 28.0]], tmp_path / "c", ranks))
     assert diarization_fingerprint(config, "003") == named_on

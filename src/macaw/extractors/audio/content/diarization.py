@@ -102,6 +102,9 @@ class DiarizerBackend(Backend):
 
     version = "0.1.0"
     default_model = ""
+    # where stretches are cut out, one that keeps the voices that speak longest is given counted and ranks by the speech
+    # within it; any other is asked for one voice more, and the longest outside the cuts are kept for it
+    keeps_longest = False
 
     def __init__(self, model: str | None = None, *, device: str = "auto"):
         self.model = model or self.default_model
@@ -112,8 +115,8 @@ class DiarizerBackend(Backend):
     ) -> pd.DataFrame:
         """Speaker turns in one mixed recording: t_start, t_end, label, and exclusive, true on the
         copy where overlapping speech is given to one speaker only. Up to extra_speakers voices
-        beyond n_speakers may be found. A model that keeps the voices that speak longest counts only
-        speech within counted, spans in seconds from the start of the audio, where it is given."""
+        beyond n_speakers may be found. counted, spans in seconds from the start of the audio, is given
+        only to a backend whose keeps_longest is true."""
         raise NotImplementedError
 
     def _load(self):
@@ -127,6 +130,7 @@ class NemotronBackend(DiarizerBackend):
 
     name = "nemotron"
     default_model = "nvidia/Nemotron-3-Diarization"
+    keeps_longest = True
 
     def __init__(self, model: str | None = None, *, device: str = "auto"):
         super().__init__(model, device=device)
@@ -326,7 +330,6 @@ class PyannoteBackend(DiarizerBackend):
     ) -> pd.DataFrame:
         import torch
 
-        # told how many voices to find, it keeps them all and never picks by counted
         samples, sr = load_audio(Path(audio_path))
         # handing over the samples skips pyannote's own decoder, which needs ffmpeg libraries on the path
         waveform = torch.from_numpy(np.asarray(samples, dtype=np.float32)).unsqueeze(0)
@@ -598,25 +601,25 @@ class DiarizationExtractor(Extractor):
         track = shared_track(prep, recording.recording_id)
         # the voices are told apart on all of the sound, so cutting a stretch out does not change who they are
         path = prep.whole_shared_path(track)
-        # given only with a cut, so a backend of a project's own without it runs as before
-        counted = {"counted": [(a - prep.t_origin_s, b - prep.t_origin_s) for a, b in prep.kept()]} if prep.cuts else {}
+        people, extra = len(recording.subjects), self.config.text.extra_voices
         # one backend for both, so the further voice is looked for in the pass already made
         diarizer = resolve_diarizer(self.config)
-        heard = diarizer.diarize(path, n_speakers=len(recording.subjects), extra_speakers=self.config.text.extra_voices, **counted)
-        dropped = {
-            label: {**slot, "first_s": slot["first_s"] + prep.t_origin_s, "last_s": slot["last_s"] + prep.t_origin_s}
-            for label, slot in heard.attrs.get("dropped", {}).items()
-        }
-        heard["t_start"] = heard["t_start"] + prep.t_origin_s
-        heard["t_end"] = heard["t_end"] + prep.t_origin_s
-        heard["track"] = track
+        # with a cut, the voices kept are those that speak longest outside it, so one heard only in it takes no one's place
+        ranks = bool(prep.cuts) and getattr(diarizer, "keeps_longest", False)
+        picks = bool(prep.cuts) and not ranks
+        counted = {"counted": [(a - prep.t_origin_s, b - prep.t_origin_s) for a, b in prep.kept()]} if ranks else {}
+        everyone = _on_clock(diarizer.diarize(path, n_speakers=people, extra_speakers=extra + picks, **counted), prep.t_origin_s, track)
+        if picks:
+            heard, dropped = keep_longest(everyone, people + extra, prep.cuts)
+        else:
+            heard, dropped = everyone, _dropped_on_clock(everyone.attrs.get("dropped", {}), prep.t_origin_s)
         turns = outside_cuts(heard, prep.cuts)
         voices = describe_voices(turns, path, prep.t_origin_s, workspace)
         further = {}
-        if not self.config.text.extra_voices:
-            # one more voice than there are people is looked for once, only to tell a person about it
-            trial = diarizer.diarize(path, n_speakers=len(recording.subjects), extra_speakers=1, **counted)
-            trial = trial.assign(t_start=trial["t_start"] + prep.t_origin_s, t_end=trial["t_end"] + prep.t_origin_s)
+        if not extra:
+            # one more voice than there are people is looked for once, only to tell a person about it; allowed one more
+            # already, the pass made is that look
+            trial = everyone if picks else _on_clock(diarizer.diarize(path, n_speakers=people, extra_speakers=1, **counted), prep.t_origin_s, track)
             further = further_voice(turns, outside_cuts(trial, prep.cuts), path, prep.t_origin_s, workspace)
         values = {
             "n_shared_tracks_diarized": 1.0,
@@ -722,7 +725,8 @@ _DIARIZATION_SPECS = {
     "n_shared_tracks_diarized": ("Shared audio files read for voices; 0 when every person has their own track.", "count"),
     "n_voices_found": (
         "Voices kept on the shared track. Nemotron keeps those that spoke longest, as many as there are people and "
-        "text.extra_voices, and the quality report lists the others; pyannote is asked for that many at most.", "count",
+        "text.extra_voices, and the quality report lists the others; pyannote is asked for that many at most. Where stretches "
+        "are cut out, the voices kept are those that spoke longest outside them, pyannote being allowed one voice more.", "count",
     ),
     "overlapped_speech_fraction": ("Share of the time anyone speaks during which two or more voices do.", None),
 }
@@ -735,6 +739,34 @@ _MISSING = {
         "shared. 0 means voices were found but never two at once."
     ),
 }
+
+
+def _on_clock(turns: pd.DataFrame, t_origin_s: float, track: str) -> pd.DataFrame:
+    """The diarizer's turns, timed from the start of the audio, on the recording clock."""
+    return turns.assign(t_start=turns["t_start"] + t_origin_s, t_end=turns["t_end"] + t_origin_s, track=track)
+
+
+def _dropped_on_clock(dropped: dict, t_origin_s: float) -> dict:
+    return {label: {**slot, "first_s": slot["first_s"] + t_origin_s, "last_s": slot["last_s"] + t_origin_s} for label, slot in dropped.items()}
+
+
+def keep_longest(turns: pd.DataFrame, keep: int, cuts) -> tuple[pd.DataFrame, dict]:
+    """The keep voices that speak longest outside the cuts, and of each other voice speaking there how long it does, how much
+    of that while no kept voice does, and when it first and last does; a voice heard only in the cuts is neither."""
+    spans = {label: found for label, found in _voice_spans(outside_cuts(turns, cuts)).items() if _span_length(found) > 0}
+    ranked = sorted(spans, key=lambda label: (-_span_length(spans[label]), label))
+    kept = ranked[:keep]
+    anyone = merged_spans(np.concatenate([spans[label] for label in kept])) if kept else np.zeros((0, 2))
+    dropped = {
+        label: {
+            "speech_s": _span_length(spans[label]),
+            "alone_s": _span_length(spans[label]) - _span_length(_span_overlap(spans[label], anyone)),
+            "first_s": float(spans[label][0, 0]),
+            "last_s": float(spans[label][-1, 1]),
+        }
+        for label in ranked[keep:]
+    }
+    return turns[turns["label"].astype(str).isin(kept)].reset_index(drop=True), dropped
 
 
 def _speech_s(turns: pd.DataFrame) -> float:
