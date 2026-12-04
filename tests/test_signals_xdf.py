@@ -69,7 +69,8 @@ def test_a_stream_of_numbers_is_read_with_its_channels_and_the_file_s_events(tmp
     assert found.data[0, 0] == pytest.approx(2 * np.sin(1000.0))
     # every event stream of the file is the stream's, numbers named as written
     assert found.markers[["name", "onset"]].values.tolist() == [["start", 1170.3], ["7", 1200.0], ["12", 1270.3], ["end", 1370.3]]
-    assert found.started == "2020-01-01T10:00:00"
+    # the file was written at its first sample, 1000 s into its clock; the hint needs the clock's 0
+    assert found.started == "2020-01-01T09:43:20"
     # two streams of one name are told apart by source_id; with none named the reader says what to write
     with pytest.raises(UnreadableSignalError, match="2 streams are called 'Cap'.*cap-parent"):
         read_xdf(path, "Cap")

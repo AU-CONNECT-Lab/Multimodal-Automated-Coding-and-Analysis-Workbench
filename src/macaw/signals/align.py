@@ -179,7 +179,7 @@ def describe(result: AlignResult) -> str:
 
 
 def timestamp_offset(signal_started: str | None, video_started: str | None, video_offset_s: float = 0.0) -> float | None:
-    """Recording time of the file's first moment by the two devices' own clocks, both read as written; a hint, never applied."""
+    """Recording time of 0 on the file's clock by the two devices' own clocks, both read as written; a hint, never applied."""
     if not signal_started or not video_started:
         return None
     try:

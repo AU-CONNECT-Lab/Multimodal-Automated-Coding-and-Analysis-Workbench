@@ -133,8 +133,9 @@ def file_events(streams: list[dict]) -> pd.DataFrame:
     return found.sort_values("onset", kind="stable", ignore_index=True)
 
 
-def _started(header: dict, streams: list[dict], first: float) -> str | None:
-    """The wall-clock time of the stream's first sample, taking the file's written time as its earliest sample's."""
+def _started(header: dict, streams: list[dict]) -> str | None:
+    """The wall-clock time at 0 on the file's clock, taking the file's written time as its earliest sample's; the clock
+    counts from the recording computer's start, so its first sample lies far from 0."""
     written = _first(header.get("info", {}), "datetime")
     stamps = [float(stream["time_stamps"][0]) for stream in streams if len(stream["time_stamps"])]
     if not written or not stamps:
@@ -146,7 +147,7 @@ def _started(header: dict, streams: list[dict], first: float) -> str | None:
             start = datetime.fromisoformat(written).replace(tzinfo=None)
         except ValueError:
             return None
-    return (start + timedelta(seconds=first - min(stamps))).isoformat()
+    return (start - timedelta(seconds=min(stamps))).isoformat()
 
 
 def read_xdf(path: Path, stream: str | None, loaded: tuple[list[dict], dict] | None = None) -> Snirf:
@@ -161,4 +162,4 @@ def read_xdf(path: Path, stream: str | None, loaded: tuple[list[dict], dict] | N
     if len(labels) != data.shape[1]:
         labels, kinds = [f"ch{index}" for index in range(1, data.shape[1] + 1)], [kinds[0] if kinds else "value"] * data.shape[1]
     return Snirf(times=times, data=data, channels=labels, kinds=kinds, markers=file_events(streams),
-                 started=_started(header, streams, float(times[0])))
+                 started=_started(header, streams))
