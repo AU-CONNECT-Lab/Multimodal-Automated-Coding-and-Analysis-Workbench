@@ -388,11 +388,14 @@ class TestFurtherVoice:
                 return self_turns
 
         self_turns = self.turns(("SPEAKER_00", 0.0, 4.0), ("SPEAKER_01", 4.0, 8.0))
-        monkeypatch.setattr(diarization_module, "resolve_diarizer", lambda config: Fake())
+        made = []
+        monkeypatch.setattr(diarization_module, "resolve_diarizer", lambda config: made.append(Fake()) or made[-1])
         monkeypatch.setattr(diarization_module, "describe_voices", lambda turns, path, origin, workspace: {})
         config = project.resolved()
         result = DiarizationExtractor(config).run(build_recording("003", config), tmp_path)
         assert asked == [{"n_speakers": 2, "extra_speakers": 0}, {"n_speakers": 2, "extra_speakers": 1}]
+        # the same backend answers both, so the model's pass is made once
+        assert len(made) == 1
         assert json.loads(result.artifacts[FURTHER_NAME].read_text(encoding="utf-8")) == {}
 
     def found(self, project):

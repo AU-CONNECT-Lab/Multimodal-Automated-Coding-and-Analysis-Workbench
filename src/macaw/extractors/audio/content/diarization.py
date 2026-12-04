@@ -547,9 +547,9 @@ class DiarizationExtractor(Extractor):
 
         track = shared_track(prep, recording.recording_id)
         path = prep.shared_track_path(track)
-        turns = resolve_diarizer(self.config).diarize(
-            path, n_speakers=len(recording.subjects), extra_speakers=self.config.text.extra_voices
-        )
+        # one backend for both, so the further voice is looked for in the pass already made
+        diarizer = resolve_diarizer(self.config)
+        turns = diarizer.diarize(path, n_speakers=len(recording.subjects), extra_speakers=self.config.text.extra_voices)
         turns["t_start"] = turns["t_start"] + prep.t_origin_s
         turns["t_end"] = turns["t_end"] + prep.t_origin_s
         turns["track"] = track
@@ -557,7 +557,7 @@ class DiarizationExtractor(Extractor):
         further = {}
         if not self.config.text.extra_voices:
             # one more voice than there are people is looked for once, only to tell a person about it
-            trial = resolve_diarizer(self.config).diarize(path, n_speakers=len(recording.subjects), extra_speakers=1)
+            trial = diarizer.diarize(path, n_speakers=len(recording.subjects), extra_speakers=1)
             trial = trial.assign(t_start=trial["t_start"] + prep.t_origin_s, t_end=trial["t_end"] + prep.t_origin_s)
             further = further_voice(turns, trial, path, prep.t_origin_s, workspace)
         values = {
