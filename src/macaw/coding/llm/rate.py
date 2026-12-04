@@ -24,7 +24,7 @@ from macaw.coding.llm.parsing import parse_rating
 from macaw.coding.llm.prompts import PICTURE_MARK, VOICE, build_rating_prompt
 from macaw.coding.llm.rating_frames import (
     CROP_NAME, FRAME_COLUMNS, FRAMES_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME, borrowed_moment, crop_for, frame_camera,
-    frame_times, picture_size, read_borrowed, take_frames, write_preview,
+    frame_times, nearest_frame_cut, on_kept_frames, picture_size, read_borrowed, take_frames, write_preview,
 )
 from macaw.coding.scales import RatingScale, ScaleExample, ScaleSet, read_examples, read_scales, validate_scales
 from macaw.config.hashing import canonical
@@ -467,16 +467,20 @@ class RatingExtractor(Extractor):
                     # no frame is taken in a stretch cut out, which is black; each kept piece starts its own
                     if cuts:
                         spans = [kept for low, high in (spans or [(start, end)]) for kept in kept_spans(cuts, low, high)]
+                        if source is recording:
+                            spans = on_kept_frames(camera, spans)
                     wanted[(segment, scale.scale)] = frame_times(start, end, settings.every_s, spans)
         # each (segment, moment) shown: the moment it is taken at on the source's clock, and whether that went round
         at: dict[tuple[str, float], tuple[float, bool]] = {}
         for (segment, _), times in wanted.items():
             for moment in times:
                 at[(segment, moment)] = (moment, False) if source is recording else borrowed_moment(moment, starts[segment], *where[segment])
-        moments = sorted({taken_at for taken_at, _ in at.values()})
+        # the other recording's stretches cut out are black in its copy, so no frame is taken there
+        lent_cuts = load_prep(self.config, source.recording_id).cuts if source is not recording else []
+        moments = sorted({taken_at for taken_at, _ in at.values() if not nearest_frame_cut(camera, taken_at, lent_cuts)})
         length = video_length(camera.frames_path)
         taken = take_frames(camera, moments, crop, settings.long_side, workspace / "frames", length)
-        names = {key: taken[taken_at].name for key, (taken_at, _) in at.items() if taken[taken_at] is not None}
+        names = {key: taken[taken_at].name for key, (taken_at, _) in at.items() if taken.get(taken_at) is not None}
         pictures = {path.name: path.read_bytes() for path in taken.values() if path is not None}
         write_preview(camera, (low + high) / 2.0, crop, workspace / PREVIEW_NAME, length)
         rows = [

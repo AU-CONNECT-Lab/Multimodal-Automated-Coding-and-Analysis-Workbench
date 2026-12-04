@@ -3,6 +3,7 @@ the one box each recording's frames are cropped to."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -55,6 +56,33 @@ def frame_times(start: float, end: float, every_s: float, spans: list[tuple[floa
         found += [low + index * every_s for index in range(count)]
     found.sort()
     return [moment for index, moment in enumerate(found) if index == 0 or moment - found[index - 1] > _TIME_EPSILON]
+
+
+def on_kept_frames(camera: MediaFile, spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Each span narrowed to the camera's frames in it, its end half a frame past the last, so the frame nearest any
+    moment in it is one of them and never a black one of a stretch cut out beside it; a span holding no frame is dropped."""
+    if not camera.fps:
+        return spans
+    narrowed = []
+    for low, high in spans:
+        first = math.ceil((low - camera.offset_s) * camera.fps - 1e-9)
+        last = math.ceil((high - camera.offset_s) * camera.fps - 1e-9) - 1
+        if last >= first:
+            narrowed.append((first / camera.fps + camera.offset_s, (last + 0.5) / camera.fps + camera.offset_s))
+    return narrowed
+
+
+def nearest_frame_cut(camera: MediaFile, moment: float, cuts) -> bool:
+    """Whether the frame nearest the moment, the one taken for it, lies in a stretch cut out."""
+    from macaw.project.cuts import in_cuts
+
+    if not cuts:
+        return False
+    if not camera.fps:
+        return bool(in_cuts([moment], cuts)[0])
+    # as extract_frame picks it: the first frame from half a frame before the moment
+    frame = max(math.ceil((moment - camera.offset_s) * camera.fps - 0.5 - 1e-9), 0)
+    return bool(in_cuts([frame / camera.fps + camera.offset_s], cuts)[0])
 
 
 def read_borrowed(path: Path) -> dict[str, str]:

@@ -374,6 +374,44 @@ class TestRun:
         pd.DataFrame({"recording": ["r1"], "from_recording": ["r3"]}).to_csv(table_path, index=False)
         assert step.extra_key(build_recording("r1", config)) != before
 
+    def test_no_frame_is_borrowed_from_a_stretch_the_paired_recording_cut_out(self, monkeypatch, tmp_path, server):
+        from types import SimpleNamespace
+
+        from macaw.project.layout import layout_for
+        from macaw.project.recording import build_recording
+
+        (tmp_path / "raw" / "r2").mkdir(parents=True)
+        pd.DataFrame({"recording": ["r1"], "from_recording": ["r2"]}).to_csv(tmp_path / "borrowed.csv", index=False)
+        config = self.framed(tmp_path, server, {"every_s": 5.0, "crop": "whole", "from": "borrowed.csv"})
+        cameras = {
+            "r1": MediaFile(tiny_video(tmp_path / "own.mp4", "color=c=red"), "video", device="room"),
+            "r2": MediaFile(tiny_video(tmp_path / "lent.mp4", "color=c=blue"), "video", device="room", offset_s=100.0),
+        }
+        windows = {"r1": (0.0, 24.0), "r2": (100.0, 118.0)}
+        # r2's copy is black from 104 to 111 s of its recording
+        cuts = {"r1": [], "r2": [[104.0, 111.0]]}
+        monkeypatch.setattr(module, "load_prep", lambda config, rid: SimpleNamespace(
+            cuts=cuts[rid], t_origin_s=windows[rid][0], duration_s=windows[rid][1] - windows[rid][0]))
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: cameras[recording.recording_id])
+        monkeypatch.setattr(module, "load_video_prep", lambda config, rid: {"room": {}})
+        step = module._VERSIONS["seen"](config)
+        result = step.run(build_recording("r1", config), layout_for(config).recording_dir("r1"))
+        table = pd.read_parquet(result.artifacts["frames.parquet"])
+        assert table["from_t"].tolist() == [100.0, 105.0, 110.0, 115.0, 102.0]
+        assert table["shown"].tolist() == [True, False, False, True, True] and len(sent_pictures(server.requests[0])) == 3
+
+    def test_the_moments_of_a_part_kept_stay_on_its_own_frames(self):
+        from macaw.coding.llm.rating_frames import nearest_frame_cut, on_kept_frames
+
+        camera = MediaFile(Path("x.mp4"), "video", device="room", fps=10.0)
+        # a cut from 2.05 to 3.05 s: frames 21 to 30 lie in it
+        spans = on_kept_frames(camera, [(0.0, 2.05), (3.05, 6.0)])
+        assert spans == [pytest.approx((0.0, 2.05)), pytest.approx((3.1, 5.95))]
+        cut = [(2.05, 3.05)]
+        assert nearest_frame_cut(camera, 3.05, cut) and not nearest_frame_cut(camera, 3.1, cut)
+        assert not nearest_frame_cut(camera, 2.04, cut) and nearest_frame_cut(camera, 2.06, cut)
+
     def test_the_paired_recording_s_camera_is_chosen_by_its_own_setup(self, tmp_path, server):
         """r2 was filmed with another setup, where the right camera reads the bodies; r1's setup reads them on the left."""
         import yaml
