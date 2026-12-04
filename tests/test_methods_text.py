@@ -483,6 +483,10 @@ def test_the_methods_say_how_much_was_cut_out_and_that_it_counts_as_missing():
     assert "looked for again by name in each part kept in which it had no start" in boilerplate._cut(one, config(), rated=False, followed=True)
     text, _ = render(describe(specs, config(), cut={"recordings": 4, "cut_s": [], "names": set()}), load_references())
     assert "cut out of the analysis" not in text
+    assert "told apart on the whole of its sound" not in boilerplate._cut(one, config(), rated=False)
+    assert "those that spoke longest outside the cuts" in boilerplate._cut(one, config(), rated=False, diarizer="nemotron")
+    told = boilerplate._cut(one, config(), rated=False, diarizer="pyannote")
+    assert "their turns within a cut were then left out." in told and "longest" not in told
 
 
 def test_the_recordings_cut_are_counted_from_their_preparation(tmp_path, monkeypatch):

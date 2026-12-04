@@ -22,7 +22,7 @@ from macaw.extractors.audio.prosody.backends import load_audio
 from macaw.extractors.base import PERSON, SOFTWARE, Backend, Extractor, ExtractorResult, Gate, QCWarning, distribution_version
 from macaw.extractors.hub import check_hub_model
 from macaw.extractors.prep import MediaPrepExtractor, load_prep
-from macaw.project.cuts import kept_seconds
+from macaw.project.cuts import kept_seconds, outside_cuts
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.marks import cut_spans
@@ -38,7 +38,10 @@ DIARIZER_GROUP = "diarizer"
 # the one mode that reads voices off a shared microphone; the others attribute by track
 SHARED_MODE = "shared"
 
+# the turns outside the stretches cut out, which every step reads
 DIARIZATION_NAME = "diarization.parquet"
+# the turns as the diarizer heard them, cut stretches and all, which the voices are named on; written only with a cut
+HEARD_NAME = "diarization_heard.parquet"
 VOICES_NAME = "voices.json"
 FURTHER_NAME = "further_voice.json"
 # voices the diarizer heard beyond those kept
@@ -104,10 +107,13 @@ class DiarizerBackend(Backend):
         self.model = model or self.default_model
         self.device = device
 
-    def diarize(self, audio_path: Path, *, n_speakers: int | None = None, extra_speakers: int = 0) -> pd.DataFrame:
+    def diarize(
+        self, audio_path: Path, *, n_speakers: int | None = None, extra_speakers: int = 0, counted: list | None = None,
+    ) -> pd.DataFrame:
         """Speaker turns in one mixed recording: t_start, t_end, label, and exclusive, true on the
         copy where overlapping speech is given to one speaker only. Up to extra_speakers voices
-        beyond n_speakers may be found."""
+        beyond n_speakers may be found. A model that keeps the voices that speak longest counts only
+        speech within counted, spans in seconds from the start of the audio, where it is given."""
         raise NotImplementedError
 
     def _load(self):
@@ -173,9 +179,12 @@ class NemotronBackend(DiarizerBackend):
             self._last = (key, probs, processor.feature_extractor.hop_length / rate)
         return self._last[1], self._last[2]
 
-    def diarize(self, audio_path: Path, *, n_speakers: int | None = None, extra_speakers: int = 0) -> pd.DataFrame:
+    def diarize(
+        self, audio_path: Path, *, n_speakers: int | None = None, extra_speakers: int = 0, counted: list | None = None,
+    ) -> pd.DataFrame:
         probs, step_s = self.activity(audio_path)
-        return turns_from_activity(probs, step_s, None if n_speakers is None else n_speakers + extra_speakers)
+        keep = None if n_speakers is None else n_speakers + extra_speakers
+        return turns_from_activity(probs, step_s, keep, counted=None if counted is None else frames_within(len(probs), step_s, counted))
 
 
 # what to do about a transformers without Nemotron; whisperx holds huggingface-hub below 1.0 and with it transformers below 5
@@ -213,14 +222,16 @@ def diarizer_note(config) -> str:
     )
 
 
-def turns_from_activity(probs: np.ndarray, step_s: float, keep: int | None = None) -> pd.DataFrame:
+def turns_from_activity(probs: np.ndarray, step_s: float, keep: int | None = None, counted: np.ndarray | None = None) -> pd.DataFrame:
     """Turns from per-frame voice probabilities: each slot's speech, and the exclusive copy giving every frame to the
-    likeliest voice speaking in it. Only the keep slots that speak longest are kept; attrs["dropped"] tells of the others."""
+    likeliest voice speaking in it. Only the keep slots that speak longest in the counted frames are kept, a slot that
+    speaks in none of them never; attrs["dropped"] tells of the others."""
     active = probs > _ACTIVE
-    talk = active.sum(axis=0)
+    counted = np.ones(len(active), dtype=bool) if counted is None else counted
+    talk = active[counted].sum(axis=0)
     ranked = [int(slot) for slot in np.argsort(-talk, kind="stable") if talk[slot] > 0]
     slots = sorted(ranked[:keep] if keep is not None else ranked)
-    dropped = dropped_slots(active, step_s, slots, [slot for slot in ranked if slot not in slots])
+    dropped = dropped_slots(active & counted[:, None], step_s, slots, [slot for slot in ranked if slot not in slots])
     rows = []
     for slot in slots:
         rows += [(a * step_s, b * step_s, f"SPEAKER_{slot:02d}", False) for a, b in _runs(active[:, slot])]
@@ -246,6 +257,15 @@ def dropped_slots(active: np.ndarray, step_s: float, kept: list[int], dropped: l
             "first_s": float(frames[0] * step_s),
             "last_s": float((frames[-1] + 1) * step_s),
         }
+    return found
+
+
+def frames_within(n_frames: int, step_s: float, spans) -> np.ndarray:
+    """Whether the middle of each frame lies in one of the spans, in seconds."""
+    middle = (np.arange(n_frames) + 0.5) * step_s
+    found = np.zeros(n_frames, dtype=bool)
+    for start, end in spans:
+        found |= (middle >= start) & (middle < end)
     return found
 
 
@@ -301,9 +321,12 @@ class PyannoteBackend(DiarizerBackend):
             self._pipeline = pipeline.to(torch.device(resolve_device(self.device)))
         return self._pipeline
 
-    def diarize(self, audio_path: Path, *, n_speakers: int | None = None, extra_speakers: int = 0) -> pd.DataFrame:
+    def diarize(
+        self, audio_path: Path, *, n_speakers: int | None = None, extra_speakers: int = 0, counted: list | None = None,
+    ) -> pd.DataFrame:
         import torch
 
+        # told how many voices to find, it keeps them all and never picks by counted
         samples, sr = load_audio(Path(audio_path))
         # handing over the samples skips pyannote's own decoder, which needs ffmpeg libraries on the path
         waveform = torch.from_numpy(np.asarray(samples, dtype=np.float32)).unsqueeze(0)
@@ -528,7 +551,7 @@ class DiarizationExtractor(Extractor):
     """Who speaks when on a shared microphone, as anonymous voices; text.review says who they are."""
 
     name = "text.diarize"
-    version = "0.3.1"
+    version = "0.4.0"
     scale = Scale.RECORDING
     group = "text"
     config_sections = ("text.diarization", "text.diarizer", "text.diarization_model", "text.extra_voices", "text.device", "segment")
@@ -559,7 +582,7 @@ class DiarizationExtractor(Extractor):
 
     def inputs_for(self, recording: Recording) -> list[Path]:
         prep = load_prep(self.config, recording.recording_id)
-        return [prep.shared_track_path(name) for name in sorted(prep.shared_tracks)]
+        return [prep.whole_shared_path(name) for name in sorted(prep.shared_tracks)]
 
     def extra_key(self, recording: Recording) -> str:
         # where Nemotron gave way, the run once it can be had is a different one
@@ -573,24 +596,28 @@ class DiarizationExtractor(Extractor):
             return ExtractorResult(rows=self._rows(recording, (prep.t_origin_s, prep.t_origin_s + prep.duration_s), values), specs=self._specs(values))
 
         track = shared_track(prep, recording.recording_id)
-        path = prep.shared_track_path(track)
+        # the voices are told apart on all of the sound, so cutting a stretch out does not change who they are
+        path = prep.whole_shared_path(track)
+        # given only with a cut, so a backend of a project's own without it runs as before
+        counted = {"counted": [(a - prep.t_origin_s, b - prep.t_origin_s) for a, b in prep.kept()]} if prep.cuts else {}
         # one backend for both, so the further voice is looked for in the pass already made
         diarizer = resolve_diarizer(self.config)
-        turns = diarizer.diarize(path, n_speakers=len(recording.subjects), extra_speakers=self.config.text.extra_voices)
+        heard = diarizer.diarize(path, n_speakers=len(recording.subjects), extra_speakers=self.config.text.extra_voices, **counted)
         dropped = {
             label: {**slot, "first_s": slot["first_s"] + prep.t_origin_s, "last_s": slot["last_s"] + prep.t_origin_s}
-            for label, slot in turns.attrs.get("dropped", {}).items()
+            for label, slot in heard.attrs.get("dropped", {}).items()
         }
-        turns["t_start"] = turns["t_start"] + prep.t_origin_s
-        turns["t_end"] = turns["t_end"] + prep.t_origin_s
-        turns["track"] = track
+        heard["t_start"] = heard["t_start"] + prep.t_origin_s
+        heard["t_end"] = heard["t_end"] + prep.t_origin_s
+        heard["track"] = track
+        turns = outside_cuts(heard, prep.cuts)
         voices = describe_voices(turns, path, prep.t_origin_s, workspace)
         further = {}
         if not self.config.text.extra_voices:
             # one more voice than there are people is looked for once, only to tell a person about it
-            trial = diarizer.diarize(path, n_speakers=len(recording.subjects), extra_speakers=1)
+            trial = diarizer.diarize(path, n_speakers=len(recording.subjects), extra_speakers=1, **counted)
             trial = trial.assign(t_start=trial["t_start"] + prep.t_origin_s, t_end=trial["t_end"] + prep.t_origin_s)
-            further = further_voice(turns, trial, path, prep.t_origin_s, workspace)
+            further = further_voice(turns, outside_cuts(trial, prep.cuts), path, prep.t_origin_s, workspace)
         values = {
             "n_shared_tracks_diarized": 1.0,
             "n_voices_found": float(len(voices)),
@@ -602,12 +629,14 @@ class DiarizationExtractor(Extractor):
             FURTHER_NAME: _write_json(workspace / FURTHER_NAME, further),
             DROPPED_NAME: _write_json(workspace / DROPPED_NAME, dropped),
         }
+        if prep.cuts:
+            artifacts[HEARD_NAME] = _io.write_file(heard, workspace / HEARD_NAME, DIARIZATION_SCHEMA, "diarization")
         artifacts.update({clip["file"]: workspace / clip["file"] for voice in (*voices.values(), further) for clip in voice.get("clips", [])})
         return ExtractorResult(
             rows=self._rows(recording, (prep.t_origin_s, prep.t_origin_s + prep.duration_s), values),
             specs=self._specs(values),
             artifacts=artifacts,
-            warnings=self._warnings(recording, voices, track, dropped),
+            warnings=self._warnings(recording, voices, track, dropped, _speech_s(heard) - _speech_s(turns) if prep.cuts else None),
         )
 
     def summarise(self, recording: Recording, start_s: float, end_s: float) -> pd.DataFrame | None:
@@ -645,18 +674,30 @@ class DiarizationExtractor(Extractor):
             if name in values
         ]
 
-    def _warnings(self, recording: Recording, voices: dict, track: str, dropped: dict) -> list[QCWarning]:
+    def _warnings(self, recording: Recording, voices: dict, track: str, dropped: dict, left_out: float | None) -> list[QCWarning]:
+        """left_out: the speech in the stretches cut out, None where none was cut out."""
         rid = recording.recording_id
         warnings = []
+        if left_out is not None:
+            warnings.append(QCWarning(
+                check="diarization_cut_out", recording_id=rid, subject_id=None, severity="info",
+                message=(
+                    f"the voices on {track} were told apart on all of its sound, the stretches cut out too, so cutting one out "
+                    f"does not change who they are; the {left_out:.1f} s of their speech in those stretches is left out of every "
+                    "measure, and which voices are kept goes by how long each speaks outside them"
+                ),
+                details={"speech_left_out_s": round(left_out, 3)},
+            ))
         if dropped:
             speech = sum(slot["speech_s"] for slot in dropped.values())
             alone = sum(slot["alone_s"] for slot in dropped.values())
             each = ", ".join(f"{label} {slot['speech_s']:.0f} s between {slot['first_s']:.0f} and {slot['last_s']:.0f} s" for label, slot in dropped.items())
+            outside = " outside the stretches cut out" if left_out is not None else ""
             warnings.append(QCWarning(
                 check="diarization_voices_dropped", recording_id=rid, subject_id=None,
                 severity="warn" if alone >= _MIN_VOICE_S else "info",
                 message=(
-                    f"on {track}, the diarizer heard {len(voices) + len(dropped)} voices and kept the {len(voices)} that spoke longest; "
+                    f"on {track}, the diarizer heard {len(voices) + len(dropped)} voices and kept the {len(voices)} that spoke longest{outside}; "
                     f"the others ({each}) spoke {speech:.0f} s, {alone:.0f} s of it while no kept voice did; words said then go to "
                     "a kept voice whose turn lies within half a second, and to no one otherwise"
                 ),
@@ -694,6 +735,11 @@ _MISSING = {
         "shared. 0 means voices were found but never two at once."
     ),
 }
+
+
+def _speech_s(turns: pd.DataFrame) -> float:
+    exclusive = turns[turns["exclusive"].astype(bool)]
+    return float((exclusive["t_end"] - exclusive["t_start"]).sum())
 
 
 def overlapped_fraction(turns: pd.DataFrame) -> float:
@@ -843,6 +889,12 @@ def diarization_path(config, recording_id: str) -> Path:
     return layout_for(config, create=False).artifacts_dir(recording_id, DiarizationExtractor.name) / DIARIZATION_NAME
 
 
+def heard_path(config, recording_id: str) -> Path:
+    """The turns the voices are named on: as the diarizer heard them, which no stretch cut out changes."""
+    heard = diarization_path(config, recording_id).with_name(HEARD_NAME)
+    return heard if heard.is_file() else diarization_path(config, recording_id)
+
+
 def turns_fingerprint(turns: pd.DataFrame) -> str:
     """What the turns say, to the millisecond, whichever library wrote them down."""
     rows = sorted(zip(
@@ -863,13 +915,13 @@ def _stamp(path: Path) -> tuple[int, int]:
 
 
 def diarization_fingerprint(config, recording_id: str) -> str | None:
-    path = diarization_path(config, recording_id)
+    path = heard_path(config, recording_id)
     return _fingerprint_of(str(path), _stamp(path)) if path.is_file() else None
 
 
 def keep_decided_on(config, recording_id: str) -> str | None:
     """Keeps a copy of the diarization something is being decided on, under its fingerprint, and gives the fingerprint."""
-    path = diarization_path(config, recording_id)
+    path = heard_path(config, recording_id)
     fingerprint = diarization_fingerprint(config, recording_id)
     if fingerprint is None:
         return None
@@ -898,7 +950,7 @@ class Carried:
 def carried_voices(config, recording_id: str, fingerprint: str | None) -> Carried | None:
     """Whether a decision made on the diarization of that fingerprint still holds: the same diarization, or one whose
     voices each share at least text.voice_names_overlap of their speech with one voice of today's; None where neither."""
-    now = diarization_path(config, recording_id)
+    now = heard_path(config, recording_id)
     if fingerprint == diarization_fingerprint(config, recording_id):
         return Carried({}, 1.0)
     if not fingerprint or not now.is_file():

@@ -186,7 +186,10 @@ def describe(
         if name == "prep.media" and short and short[0]:
             text += " " + _short(*short)
         if name == "prep.media" and cut and cut["cut_s"]:
-            text += " " + _cut(cut, config, rated=any(other.startswith("coding.rate.") for other in names), followed="objects.track" in names)
+            voices = next((spec.backend for spec in by_extractor.get("text.diarize", []) if spec.name == "n_voices_found"), None)
+            text += " " + _cut(
+                cut, config, rated=any(other.startswith("coding.rate.") for other in names), followed="objects.track" in names, diarizer=voices,
+            )
         sections.setdefault("Ratings" if rating else SECTIONS.get(name.split(".")[0], "Other features"), []).append(text)
     in_pixels = any(pixel_power(spec.unit) for spec in manifest.specs.values())
     if scaled and scaled[0] and in_pixels:
@@ -353,7 +356,8 @@ def _short(short: int, kept: int) -> str:
     return f"{_count(short).capitalize()} of the {_count(kept)} recordings {were} shorter than the part to be kept and {were} analysed whole."
 
 
-def _cut(found: dict, config, rated: bool, followed: bool = False) -> str:
+def _cut(found: dict, config, rated: bool, followed: bool = False, diarizer: str | None = None) -> str:
+    """diarizer: the backend that told the voices on a shared microphone apart, if any did."""
     seconds, of = found["cut_s"], found["recordings"]
     where = ("In the recording" if of == 1 else "In each recording") if len(seconds) == of else f"In {_count(len(seconds))} of the {_count(of)} recordings"
     amount = _seconds(round(sum(seconds), 1))
@@ -367,6 +371,12 @@ def _cut(found: dict, config, rated: bool, followed: bool = False) -> str:
         "part kept was treated as a recording of its own, so that no turn, pause, floor transfer or other sequence was formed "
         "across a cut."
     )
+    if diarizer:
+        text += (
+            " The voices on the shared microphone were told apart on the whole of its sound, so that cutting a stretch out did "
+            "not change them, and their turns within a cut were then left out"
+            + ("; the voices kept were those that spoke longest outside the cuts." if diarizer != "pyannote" else ".")
+        )
     if followed:
         text += " Each object followed was looked for again by name in each part kept in which it had no start."
     if rated:

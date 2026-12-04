@@ -102,7 +102,10 @@ _TALK = {
 }
 _VOICES = {
     "track": ("The shared microphone's track the voice was heard on.", None, "Never empty."),
-    "label": ("The diarizer's name for the voice, the same across the recording.", None, "Never empty."),
+    "label": (
+        "The diarizer's name for the voice, the same across the recording. A turn within a stretch segment.cut_marks cuts out "
+        "has no row, and one across its edge ends or starts there.", None, "Never empty.",
+    ),
     "person": ("The person the voice was given to.", None, "Empty for a voice given to no one, and before anyone names the voices."),
     "exclusive": (
         "True for the diarizer's version in which no two voices overlap, which the words are given out by; false for the one in "
