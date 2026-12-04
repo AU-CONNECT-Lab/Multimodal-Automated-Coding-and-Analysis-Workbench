@@ -50,6 +50,20 @@ class TestSentences:
         parts = sentences_of("你好。今天怎样？", words, characters)
         assert [(text, len(own)) for text, own in parts] == [("你好。", 2), ("今天怎样？", 4)]
 
+    def test_marks_and_closing_quotes_stay_with_the_sentence_they_end(self):
+        def characters(text):
+            return len([c for c in text if c.isalpha()])
+
+        words = [word(c, i * 0.3) for i, c in enumerate("本当うそ")]
+        parts = sentences_of("本当？！うそ。", words, characters)
+        assert [(text, len(own)) for text, own in parts] == [("本当？！", 2), ("うそ。", 2)]
+        words = [word(c, i * 0.3) for i, c in enumerate("说好然后")]
+        parts = sentences_of("说“好。”然后。", words, characters)
+        assert [text for text, _ in parts] == ["说“好。”", "然后。"]
+        words = [word(w, i * 0.3) for i, w in enumerate("He said Stop Then left".split())]
+        parts = sentences_of('He said "Stop." Then left.', words, self.count)
+        assert [text for text, _ in parts] == ['He said "Stop."', "Then left."]
+
 
 def test_the_aligner_splits_words_by_the_language_name(monkeypatch):
     monkeypatch.setitem(sys.modules, ALIGNER_NAMES, SimpleNamespace(LANGUAGE_CODE_TO_NAME={"ko": "Korean", "en": "English"}))
@@ -178,6 +192,19 @@ def test_only_lines_read_without_word_times_are_read_again():
     timed = SimpleNamespace(text=SimpleNamespace(asr_backend="qwen3", word_timestamps=True))
     untimed = SimpleNamespace(text=SimpleNamespace(asr_backend="qwen3", word_timestamps=False))
     assert asr_module.untimed_lines_key(timed) == "" and asr_module.untimed_lines_key(untimed) != ""
+
+
+def test_the_word_splitters_are_in_the_key_only_where_japanese_or_korean_may_be_split(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(asr_module, "distribution_version", lambda name: {"nagisa": "0.2.11", "soynlp": "not installed"}[name])
+
+    def key(language, backend="qwen3", timed=True):
+        return asr_module.qwen3_key(SimpleNamespace(text=SimpleNamespace(asr_backend=backend, word_timestamps=timed, language=language)))
+
+    assert key("en") == "" and key("en", timed=False) == "lines are stretches of speech"
+    assert key("ja") == key(None) == key("Korean") == "nagisa 0.2.11; soynlp not installed"
+    assert key("ja", backend="faster_whisper") == ""
 
 
 def test_fetching_the_weights_puts_the_files_in_the_cache_without_loading_the_models(monkeypatch, tmp_path):

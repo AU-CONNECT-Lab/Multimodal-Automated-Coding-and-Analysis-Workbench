@@ -443,8 +443,15 @@ _WHISPER_NAMES = frozenset({"tiny", "base", "small", "medium", "large", "large-v
                             "tiny.en", "base.en", "small.en", "medium.en", "distil-large-v2", "distil-large-v3"})
 # pieces recognised and aligned at once, fixed because the batch nudges the words recognised
 _QWEN_BATCH = 16
-# full-width marks end a sentence without a space after them, as Chinese and Japanese write them
-_SENTENCE_END = re.compile(r"(?<=[.?!])\s+|(?<=[\u3002\uff1f\uff01])\s*")
+# full-width marks end a sentence without a space after them, as Chinese and Japanese write them; a run of marks and the
+# quote or bracket closing after them stay with the sentence they end
+_FULL_END = "\u3002\uff1f\uff01"
+_CLOSERS = "\u300d\u300f\u201d\u2019\uff09\u3011\u300b\u3009\u3015\"')\\]"
+_SENTENCE_END = re.compile(
+    rf"(?:(?<=[.?!])|(?<=[.?!][\"')\]]))\s+"
+    rf"|(?<=[{_FULL_END}])(?![{_FULL_END}{_CLOSERS}])\s*"
+    rf"|(?<=[{_FULL_END}][{_CLOSERS}])(?![{_CLOSERS}])\s*"
+)
 
 
 def speech_pieces(samples: np.ndarray, sample_rate: int = WHISPER_SAMPLE_RATE, *, joined: bool = True) -> list[tuple[float, float]]:
@@ -673,6 +680,19 @@ def untimed_lines_key(config) -> str:
     return "lines are stretches of speech" if text.asr_backend == Qwen3ASRBackend.name and not text.word_timestamps else ""
 
 
+def word_splitter_key(config) -> str:
+    """The Japanese and Korean word splitters, where Qwen3-ASR's words and sentences may come from them."""
+    text = config.text
+    spoken = (text.language or "").lower()
+    if text.asr_backend != Qwen3ASRBackend.name or not text.word_timestamps or spoken not in ("", "ja", "ko", "japanese", "korean"):
+        return ""
+    return f"nagisa {distribution_version('nagisa')}; soynlp {distribution_version('soynlp')}"
+
+
+def qwen3_key(config) -> str:
+    return "; ".join(part for part in (untimed_lines_key(config), word_splitter_key(config)) if part)
+
+
 @register_extractor
 class ASRExtractor(Extractor):
     name = "text.asr"
@@ -711,7 +731,7 @@ class ASRExtractor(Extractor):
         return get_backend(BACKEND_GROUP, cfg.asr_backend)(cfg.asr_model, device=cfg.device, compute_type=cfg.compute_type)
 
     def extra_key(self, recording: Recording) -> str:
-        return untimed_lines_key(self.config)
+        return qwen3_key(self.config)
 
     def backends(self) -> list[Backend]:
         from macaw.extractors import get_backend
@@ -1285,7 +1305,7 @@ class SharedASRExtractor(Extractor):
         return ASRExtractor(self.config).backend_info() if self._shared() else (None, None)
 
     def extra_key(self, recording: Recording) -> str:
-        return untimed_lines_key(self.config) if self._shared() else ""
+        return qwen3_key(self.config) if self._shared() else ""
 
     def backends(self) -> list[Backend]:
         return ASRExtractor(self.config).backends()[:1] if self._shared() else []
