@@ -32,7 +32,7 @@ from macaw.extractors.audio.prosody.backends import load_audio
 from macaw.extractors.base import Backend, Extractor, ExtractorResult, QCWarning, distribution_version
 from macaw.extractors.hub import check_hub_model
 from macaw.extractors.prep import MediaPrepExtractor, cuts_of, load_prep
-from macaw.project.cuts import TIME_NOT_COUNTED, in_cuts, kept_seconds
+from macaw.project.cuts import TIME_NOT_COUNTED, in_cuts, kept_seconds, kept_spans
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -841,23 +841,25 @@ class ASRExtractor(Extractor):
         return kept.drop(columns="n_words"), _concat([], WORD_SCHEMA)
 
     def _without_cuts(self, recording: Recording, utterances: pd.DataFrame, words: pd.DataFrame, prep, warnings: list[QCWarning]):
-        """Lines and words whose middle lies in a stretch cut out, on the prepared-track clock, are left out: the tracks are
-        silent there, so a recogniser's are its own invention, and a person's were cut out of the analysis."""
+        """Lines are cut at the stretches cut out, on the prepared-track clock, as at the edges of the analysed part: the
+        tracks are silent there, so a recogniser's words are its own invention, and a person's were cut out of the analysis."""
         if not prep.cuts:
             return utterances, words
         cuts = [(a - prep.t_origin_s, b - prep.t_origin_s) for a, b in prep.cuts]
-        inside = in_cuts((utterances["t_start"].to_numpy(dtype=float) + utterances["t_end"].to_numpy(dtype=float)) / 2.0, cuts)
-        if inside.any():
-            self._keep_dropped(utterances[inside].assign(reason="cut out", detail="in a stretch segment.cut_marks names"))
+        utterances, words, gone, crossed = split_at_cuts(utterances, words, cuts)
+        if not gone.empty:
+            self._keep_dropped(gone.assign(reason="cut out", detail="in a stretch segment.cut_marks names"))
+        if not crossed.empty:
+            self._keep_dropped(crossed.assign(reason="cut out", detail="crossed a stretch segment.cut_marks names; the parts outside it were kept"))
+        if len(gone) or len(crossed):
             warnings.append(QCWarning(
                 check="asr_cut_out", recording_id=recording.recording_id, subject_id=None, severity="info",
-                message=f"{int(inside.sum())} line(s) lie in a stretch cut out and were left out of the transcript",
+                message=(
+                    f"{len(gone)} line(s) lie in a stretch cut out and were left out of the transcript, and {len(crossed)} crossing "
+                    "one were cut at its edges, each part keeping the words whose middle lies in it"
+                ),
             ))
-            utterances = utterances[~inside].reset_index(drop=True)
-            words = _keep_utterances(words, utterances)
-        if not words.empty:
-            words = words[~in_cuts((words["t_start"].to_numpy(dtype=float) + words["t_end"].to_numpy(dtype=float)) / 2.0, cuts)]
-        return utterances, words.reset_index(drop=True)
+        return utterances, words
 
     def _keep_dropped(self, frame: pd.DataFrame) -> None:
         self.__dict__.setdefault("_dropped", []).append(frame)
@@ -1373,6 +1375,52 @@ def voice_pitch(config, path: Path, turns: pd.DataFrame) -> dict[str, dict]:
             "median_hz": float(np.median(f0[voiced])) if voiced.any() else None,
         }
     return out
+
+
+def split_at_cuts(utterances: pd.DataFrame, words: pd.DataFrame, cuts) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """(lines, words, lines wholly cut out, lines that crossed a cut) with each line crossing a stretch cut out split into
+    its parts outside, each keeping the words whose middle falls in it, a part left without words dropped. A line keeps its
+    number, the first part of a split one too; a later part takes a number after the person's last."""
+    owned = {key: group for key, group in words.groupby(["subject_id", "utterance_index"], sort=False)} if not words.empty else {}
+    kept, kept_words, gone, crossed = [], [], [], []
+    for _, line in utterances.iterrows():
+        start, end = float(line["t_start"]), float(line["t_end"])
+        own = owned.get((line["subject_id"], line["utterance_index"]), words.iloc[0:0])
+        if end <= start:
+            spans = [] if in_cuts([start], cuts)[0] else [(start, end)]
+        else:
+            spans = kept_spans(cuts, start, end)
+        if spans == [(start, end)]:
+            kept.append(line)
+            kept_words.append(own)
+            continue
+        (crossed if spans else gone).append(line)
+        middle = (own["t_start"].to_numpy(dtype=float) + own["t_end"].to_numpy(dtype=float)) / 2.0
+        for low, high in spans:
+            said = _words_inside(line, words, low, high)
+            if int(line["n_words"]) > 0 and not said:
+                continue
+            part = line.copy()
+            part["t_start"], part["t_end"], part["text"], part["n_words"] = low, high, " ".join(said), len(said)
+            kept.append(part)
+            kept_words.append(own[(middle >= low) & (middle < high)])
+    frame = lambda rows: pd.DataFrame(rows).reset_index(drop=True) if rows else utterances.iloc[0:0].copy()  # noqa: E731
+    lines = frame(kept)
+    if lines.empty:
+        return lines, words.iloc[0:0].copy(), frame(gone), frame(crossed)
+    last = utterances.groupby("subject_id")["utterance_index"].max().to_dict()
+    seen: set[tuple] = set()
+    numbers = []
+    for subject, index in zip(lines["subject_id"], lines["utterance_index"]):
+        if (subject, index) in seen:
+            last[subject] += 1
+            index = last[subject]
+        seen.add((subject, index))
+        numbers.append(int(index))
+    lines["utterance_index"] = pd.array(numbers, dtype="int64")
+    parts = [group.assign(utterance_index=index) for group, index in zip(kept_words, numbers) if not group.empty]
+    found = pd.concat(parts, ignore_index=True) if parts else words.iloc[0:0].copy()
+    return lines, found.reset_index(drop=True), frame(gone), frame(crossed)
 
 
 def _keep_utterances(words: pd.DataFrame, utterances: pd.DataFrame) -> pd.DataFrame:

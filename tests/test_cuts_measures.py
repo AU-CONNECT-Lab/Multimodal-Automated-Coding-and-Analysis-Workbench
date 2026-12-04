@@ -159,6 +159,27 @@ class TestText:
         assert list(kept["text"]) == ["kept"] and list(kept_words["utterance_index"]) == [0]
         assert step._dropped[0]["reason"].tolist() == ["cut out"] and warnings[0].check == "asr_cut_out"
 
+    def test_a_line_crossing_a_cut_is_cut_at_its_edges_keeping_its_words_outside(self):
+        from macaw.extractors.audio.content.asr import split_at_cuts
+
+        lines = pd.DataFrame({
+            "subject_id": ["A", "A", "B", "A"], "utterance_index": [0, 1, 0, 2],
+            "t_start": [5.0, 15.0, 22.0, 40.0], "t_end": [7.0, 32.0, 25.0, 41.0],
+            "text": ["before", "one two three four", "inside", "after"], "n_words": [1, 4, 1, 1],
+        })
+        words = pd.DataFrame({
+            "subject_id": ["A", "A", "A", "A", "A", "B", "A"], "utterance_index": [0, 1, 1, 1, 1, 0, 2],
+            "t_start": [5.0, 15.0, 18.0, 21.0, 30.0, 22.0, 40.0], "t_end": [6.0, 16.0, 19.0, 22.0, 31.0, 23.0, 41.0],
+            "word": ["before", "one", "two", "three", "four", "inside", "after"],
+        })
+        kept, kept_words, gone, crossed = split_at_cuts(lines, words, CUT)
+        # 15 to 32 s crosses the cut from 20 to 30 s: 15 to 20 s keeps one and two, 30 to 32 s keeps four
+        assert kept[["subject_id", "utterance_index", "t_start", "t_end", "text", "n_words"]].values.tolist() == [
+            ["A", 0, 5.0, 7.0, "before", 1], ["A", 1, 15.0, 20.0, "one two", 2], ["A", 3, 30.0, 32.0, "four", 1], ["A", 2, 40.0, 41.0, "after", 1],
+        ]
+        assert kept_words.groupby("utterance_index")["word"].apply(list).to_dict() == {0: ["before"], 1: ["one", "two"], 2: ["after"], 3: ["four"]}
+        assert gone["text"].tolist() == ["inside"] and crossed["text"].tolist() == ["one two three four"]
+
     def test_questions_per_minute_are_per_minute_kept(self, make_transcript):
         from macaw.extractors.audio.content.features import TextFeatureExtractor
 
