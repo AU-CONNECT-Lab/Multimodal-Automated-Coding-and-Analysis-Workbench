@@ -557,9 +557,12 @@ class Qwen3ASRBackend(ASRBackend):
         return self._aligner
 
     def prefetch(self, *, language: str, align: bool) -> None:
-        self._load()
-        if align:
-            self._load_aligner()
+        from huggingface_hub import snapshot_download
+
+        # the files are all it takes; loaded on the processor the models would fill its memory
+        for name in [self.model, *([self.aligner_model] if align else [])]:
+            if not Path(name).is_dir():
+                snapshot_download(name)
 
     def transcribe(
         self, audio_path: Path, *, language: str | None, word_timestamps: bool

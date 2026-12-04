@@ -178,3 +178,19 @@ def test_only_lines_read_without_word_times_are_read_again():
     timed = SimpleNamespace(text=SimpleNamespace(asr_backend="qwen3", word_timestamps=True))
     untimed = SimpleNamespace(text=SimpleNamespace(asr_backend="qwen3", word_timestamps=False))
     assert asr_module.untimed_lines_key(timed) == "" and asr_module.untimed_lines_key(untimed) != ""
+
+
+def test_fetching_the_weights_puts_the_files_in_the_cache_without_loading_the_models(monkeypatch, tmp_path):
+    fetched = []
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=lambda name: fetched.append(name)))
+    backend = Qwen3ASRBackend(None, device="cpu")
+    monkeypatch.setattr(backend, "_parts", lambda name: pytest.fail("the model was loaded"))
+    backend.prefetch(language="en", align=True)
+    assert fetched == [backend.model, backend.aligner_model]
+    fetched.clear()
+    backend.prefetch(language="en", align=False)
+    assert fetched == [backend.model]
+    # a model in a folder of its own is used where it is
+    local = Qwen3ASRBackend(str(tmp_path), device="cpu")
+    local.prefetch(language="en", align=False)
+    assert fetched == [backend.model]
