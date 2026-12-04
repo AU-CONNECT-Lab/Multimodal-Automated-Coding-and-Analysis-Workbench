@@ -13,6 +13,8 @@ Span = Sequence[float]
 # said of every measure whose denominator is time, or frames, of the analysed part
 TIME_NOT_COUNTED = "Time cut out by segment.cut_marks is not counted."
 FRAMES_NOT_COUNTED = "Frames cut out by segment.cut_marks are not counted."
+# a frame's time worked out a hair below an edge still falls where the frame counts and the black copies put it
+_EDGE = 1e-9
 
 
 def kept_spans(cuts: Iterable[Span], start: float, end: float) -> list[tuple[float, float]]:
@@ -45,13 +47,13 @@ def in_cuts(times, cuts: Iterable[Span]) -> np.ndarray:
     times = np.asarray(times, dtype=float)
     found = np.zeros(times.shape, dtype=bool)
     for low, high in cuts:
-        found |= (times >= low) & (times < high)
+        found |= (times >= low - _EDGE) & (times < high - _EDGE)
     return found
 
 
 def piece_of(times, cuts: Iterable[Span]) -> np.ndarray:
     """The kept piece each time falls in, counted by the cuts that end at or before it; equal numbers share a piece."""
-    ends = np.sort(np.asarray([float(high) for _, high in cuts], dtype=float))
+    ends = np.sort(np.asarray([float(high) for _, high in cuts], dtype=float)) - _EDGE
     return np.searchsorted(ends, np.asarray(times, dtype=float), side="right")
 
 
@@ -68,8 +70,8 @@ def frames_between(item, start_s: float, end_s: float) -> int:
     """Frames of a video whose time on the recording clock falls in start_s to end_s, end excluded."""
     if not item.fps:
         return 0
-    first = max(math.ceil((start_s - item.offset_s) * item.fps - 1e-9), 0)
-    stop = math.ceil((end_s - item.offset_s) * item.fps - 1e-9)
+    first = max(math.ceil((start_s - item.offset_s) * item.fps - _EDGE), 0)
+    stop = math.ceil((end_s - item.offset_s) * item.fps - _EDGE)
     if item.span_s is not None:
         stop = min(stop, math.floor(item.span_s * item.fps + 1e-9))
     return max(stop - first, 0)

@@ -38,6 +38,20 @@ class TestKeptTime:
         frame = pd.DataFrame({"t_start": times})
         assert [list(part["t_start"]) for part in by_piece(frame, [(2.0, 3.0)])] == [[1.0, 2.0, 2.5], [3.0, 9.0]]
 
+    def test_a_frame_worked_out_a_hair_below_a_cut_s_edge_falls_where_its_frame_counts(self):
+        from types import SimpleNamespace
+
+        from macaw.project.cuts import frames_cut
+
+        # 30 fps from 0.37 s: frame 900 is at 30.37 s, where the cut ends, and frame 600 at 20.37 s, where it starts
+        item = SimpleNamespace(fps=30.0, offset_s=0.37, span_s=None)
+        cuts = [(20.37, 30.37)]
+        times = np.array([599, 600, 899, 900]) / 30.0 + 0.37
+        hair = np.array([0.0, -1e-12, 0.0, -1e-12])
+        assert list(in_cuts(times + hair, cuts)) == [False, True, True, False]
+        assert list(piece_of(times + hair, cuts)) == [0, 0, 0, 1]
+        assert frames_cut(item, 0.0, 60.0, cuts) == 300
+
     def test_frames_kept_leave_out_those_in_a_cut(self):
         video = SimpleNamespace(fps=10.0, offset_s=0.0, span_s=None)
         assert frames_kept(video, 0.0, 10.0, [(2.0, 3.5)]) == 100 - 15

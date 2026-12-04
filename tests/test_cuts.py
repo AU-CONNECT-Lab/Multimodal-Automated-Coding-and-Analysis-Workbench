@@ -10,6 +10,7 @@ import yaml
 from macaw.config.loader import resolve_config, scaffold_project_config
 from macaw.extractors import prep as prep_module
 from macaw.extractors.prep import MediaPrepExtractor
+from macaw.project.cuts import frames_cut
 from macaw.project.marks import cut_spans
 from macaw.project.recording import build_recording
 from setup_helpers import EVERYONE, write_setup
@@ -128,7 +129,8 @@ def test_a_video_copy_is_black_over_the_stretch_cut_out_and_only_there(tmp_path)
     source = tmp_path / "white.mp4"
     run_ffmpeg(["-f", "lavfi", "-i", "color=c=white:size=160x96:rate=10:duration=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source)])
     copy = tmp_path / "copy.mp4"
-    normalise_video(source, copy, fps=Fraction(10), start_s=0.0, quality=23, black=[(2.0, 3.5)])
+    # the second is shorter than a frame and holds no frame's time
+    normalise_video(source, copy, fps=Fraction(10), start_s=0.0, quality=23, black=[(2.0, 3.5), (4.25, 4.3)])
     capture, levels = cv2.VideoCapture(str(copy)), []
     while True:
         ok, picture = capture.read()
@@ -137,8 +139,10 @@ def test_a_video_copy_is_black_over_the_stretch_cut_out_and_only_there(tmp_path)
         levels.append(float(picture.mean()))
     capture.release()
     dark = [index for index, level in enumerate(levels) if level < 40]
-    # frames 20 to 35 lie at 2.0 to 3.5 s
-    assert dark == list(range(20, 36)) and len(levels) == 60
+    # frames 20 to 34 lie at 2.0 s up to 3.5 s, which belongs to what is kept, as the measures count it
+    assert dark == list(range(20, 35)) and len(levels) == 60
+    item = SimpleNamespace(fps=10.0, offset_s=0.0, span_s=6.0)
+    assert frames_cut(item, 0.0, 6.0, [(2.0, 3.5), (4.25, 4.3)]) == len(dark)
 
 
 def test_the_stretches_cut_out_lie_on_each_video_s_own_clock(project, tmp_path):

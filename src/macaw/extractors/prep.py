@@ -721,7 +721,7 @@ class VideoPrepExtractor(Extractor):
     """Each video re-encoded once, so every video step reads the same frames on the same clock."""
 
     name = "prep.video"
-    version = "0.2.0"
+    version = "0.2.1"
     scale = Scale.RECORDING
     group = "prep"
     phase = Phase.PREP

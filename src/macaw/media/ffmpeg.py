@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 from fractions import Fraction
@@ -113,6 +114,14 @@ def tone_map_filters(stream: StreamInfo) -> list[str]:
     ]
 
 
+def black_frames(black, fps: Fraction) -> list[tuple[int, int]]:
+    """(first, stop) frame numbers of a constant-rate copy whose time lies in each (start, end), end excluded, counted as
+    the measures count frames cut out (cuts.frames_between)."""
+    rate = float(fps)
+    frames = [(max(math.ceil(start * rate - 1e-9), 0), math.ceil(end * rate - 1e-9)) for start, end in black]
+    return [(first, stop) for first, stop in frames if stop > first]
+
+
 def normalise_video(
     src: Path, dest: Path, *, fps: Fraction, start_s: float, quality: int, encoder: str = "libx264",
     tone_map: StreamInfo | None = None, black: list | None = None,
@@ -130,8 +139,9 @@ def normalise_video(
         f"setpts=PTS-({start_s:.6f}/TB)",
         f"fps=fps={fps.numerator}/{fps.denominator}:start_time=0",
     ]
-    if black:
-        spans = "+".join(f"between(t,{start:.6f},{end:.6f})" for start, end in black)
+    frames = black_frames(black or [], fps)
+    if frames:
+        spans = "+".join(f"between(n,{first},{stop - 1})" for first, stop in frames)
         filters.append(f"drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='{spans}'")
     command = [
         # -copyts: without it a transport stream read for its pictures alone starts at its first picture, not the file's start
