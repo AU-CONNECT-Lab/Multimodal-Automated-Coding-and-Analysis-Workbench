@@ -275,6 +275,28 @@ def test_a_frame_is_taken_counting_from_the_first_picture(sources, tmp_path, whi
     assert cv2.imread(str(before)).mean() < 128 < cv2.imread(str(white)).mean()
 
 
+def test_a_frame_of_a_program_stream_with_far_keyframes_is_the_one_asked_for(tmp_path):
+    """Four bands of grey count each frame in base 8; keyframes 60 frames apart, where a jump lands on a later one."""
+    from macaw.media.ffmpeg import extract_frame
+    from macaw.media.probe import jumps_exactly
+
+    cv2 = pytest.importorskip("cv2")
+    digit = lambda k: f"28+24*mod(floor(N/{8 ** k}),8)"  # noqa: E731
+    bands = f"if(lt(X,W/4),{digit(0)},if(lt(X,W/2),{digit(1)},if(lt(X,3*W/4),{digit(2)},{digit(3)})))"
+    video = tmp_path / "far_keyframes.mpg"
+    run_ffmpeg([
+        "-f", "lavfi", "-i", f"nullsrc=size=480x240:rate=25:duration=32,format=yuv420p,geq=lum='{bands}':cb=128:cr=128",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=32", "-c:a", "mp2",
+        "-c:v", "mpeg2video", "-g", "60", "-bf", "2", "-b:v", "6M", "-f", "vob", str(video),
+    ])
+    assert not jumps_exactly(probe(video))
+    for wanted in (100, 700):
+        grey = cv2.imread(str(extract_frame(video, wanted / 25, tmp_path / f"f{wanted}.png")), cv2.IMREAD_GRAYSCALE)
+        width = grey.shape[1]
+        levels = [float(np.median(grey[60:180, int(width * (k + 0.3) / 4):int(width * (k + 0.7) / 4)])) * 219 / 255 + 16 for k in range(4)]
+        assert sum(round((level - 28) / 24) * 8 ** k for k, level in enumerate(levels)) == wanted
+
+
 @pytest.mark.parametrize("size,long_side,expected", [("640x480", 320, (320, 240)), ("480x640", 320, (240, 320)), ("320x240", 960, (320, 240))])
 def test_a_frame_is_shrunk_to_its_longer_side_and_never_enlarged(tmp_path, size, long_side, expected):
     from macaw.media.ffmpeg import extract_frame

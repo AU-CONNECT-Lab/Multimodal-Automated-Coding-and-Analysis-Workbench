@@ -224,9 +224,12 @@ def probe(path: Path) -> MediaInfo:
     )
 
 
+# MPEG transport and program streams have no index: a jump lands near a time, at a keyframe that can lie after it
+_UNINDEXED = frozenset({"mpegts", "mpeg", "mpegvideo"})
+
+
 def jumps_exactly(info: MediaInfo) -> bool:
-    """A transport stream has no index: a jump in it lands near a time and decoding resumes at the next keyframe."""
-    return "mpegts" not in info.format_name.split(",")
+    return not _UNINDEXED & set(info.format_name.split(","))
 
 
 def frame_timestamps(path: Path, stream_index: int = 0) -> list[float]:
