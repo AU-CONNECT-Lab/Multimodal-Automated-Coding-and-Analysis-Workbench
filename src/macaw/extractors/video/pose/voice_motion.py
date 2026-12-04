@@ -47,16 +47,21 @@ def frame_levels(path: Path) -> np.ndarray:
     return 10 * np.log10(np.mean(np.square(frames, dtype=float), axis=1) + 1e-12)
 
 
-def speech_activity(tracks: dict[str, Path], t_origin: float, edges: np.ndarray) -> dict[str, np.ndarray]:
-    """Share of each bin in which a person's own mic carries their voice; tracks start at t_origin."""
+def speech_activity(tracks: dict[str, Path], t_origin: float, edges: np.ndarray, cuts=()) -> dict[str, np.ndarray]:
+    """Share of each bin in which a person's own mic carries their voice; tracks start at t_origin. The stretches cut out,
+    silent in the tracks, are neither speech nor part of the floor."""
+    from macaw.project.cuts import in_cuts
+
     levels = {subject: frame_levels(path) for subject, path in tracks.items()}
     if not levels:
         return {}
     length = min(level.size for level in levels.values())
     stacked = np.vstack([level[:length] for level in levels.values()])
-    floors = np.percentile(stacked, 10, axis=1, keepdims=True)
-    active = (stacked > floors + ABOVE_FLOOR_DB) & (stacked > stacked.max(axis=0) - BELOW_LOUDEST_DB)
     times = t_origin + np.arange(length) * ENERGY_FRAME_S
+    kept = ~in_cuts(times, cuts)
+    floors = np.percentile(stacked[:, kept], 10, axis=1, keepdims=True) if kept.any() else np.percentile(stacked, 10, axis=1, keepdims=True)
+    active = (stacked > floors + ABOVE_FLOOR_DB) & (stacked > stacked.max(axis=0) - BELOW_LOUDEST_DB)
+    active = np.where(kept, active, np.nan)
     return {subject: _binned(times, row.astype(float), edges, "mean") for subject, row in zip(levels, active)}
 
 

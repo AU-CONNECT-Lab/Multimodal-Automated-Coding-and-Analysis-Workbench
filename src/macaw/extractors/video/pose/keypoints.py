@@ -707,7 +707,7 @@ class PoseExtractor(Extractor):
             return {person: head_motion(first[person], edges) for person in people}, None, edges
         tracks = {person: prep.track_path(person) for person in people if person in prep.tracks}
         if tracks:
-            return None, speech_activity(tracks, prep.t_origin_s, edges), edges
+            return None, speech_activity(tracks, prep.t_origin_s, edges, prep.cuts), edges
         return None, None, None
 
     def summarise(self, recording: Recording, start_s: float, end_s: float) -> pd.DataFrame | None:

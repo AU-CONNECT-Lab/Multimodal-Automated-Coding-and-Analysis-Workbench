@@ -77,6 +77,20 @@ class TestSpeechActivity:
         assert activity["a"][:4].min() > 0.9 and activity["a"][4:].max() < 0.1
         assert activity["b"].max() < 0.1
 
+    def test_a_stretch_cut_out_is_no_speech_and_no_part_of_the_quiet_level(self, tmp_path):
+        rate, t = 16000, np.arange(16000 * 4) / 16000
+        voice = np.where(t < 1, np.sin(2 * np.pi * 180 * t) * 0.5, 0.0)
+        # the room's hum, silent where the tracks were cut out from 2 to 3.5 s
+        hum = np.where((t >= 2) & (t < 3.5), 0.0, RNG.normal(0, 1e-2, t.size))
+        write_wav(tmp_path / "a.wav", voice + hum)
+        write_wav(tmp_path / "b.wav", voice * 0.05 + hum * 0.5)
+        tracks, edges = {"a": tmp_path / "a.wav", "b": tmp_path / "b.wav"}, bin_edges(10.0, 14.0)
+        activity = speech_activity(tracks, 10.0, edges, [[12.0, 13.5]])
+        # bins of 0.5 s: talk in the first two, hum after, nothing known in the cut
+        assert activity["a"][:2].min() > 0.9 and activity["a"][2:4].max() < 0.1 and np.isnan(activity["a"][4:7]).all()
+        # without the cut the silence becomes the quiet level, and the hum reads as talk
+        assert speech_activity(tracks, 10.0, edges)["a"][2:4].min() > 0.5
+
 
 class TestHeadMotion:
     def test_speed_is_per_body_size_and_binned_on_the_recording_clock(self):
