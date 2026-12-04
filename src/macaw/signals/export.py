@@ -129,13 +129,15 @@ def event_spans(config, recording_id: str, annotations: pd.DataFrame, marks, seg
 
 
 def on_file(spans: pd.DataFrame, clock: tuple[float, float], first_s: float, last_s: float) -> tuple[pd.DataFrame, int]:
-    """Spans as onset and duration on a file's own clock, cut to the file's samples; and how many fell outside it."""
+    """Spans as onset from the file's first sample and duration, on its own clock and cut to its samples; and how many
+    fell outside it."""
     if spans.empty:
         return pd.DataFrame(columns=list(EVENT_COLUMNS)), 0
     start = np.maximum(own_times(spans["start_s"], clock), first_s)
     end = np.minimum(own_times(spans["end_s"], clock), last_s)
     inside = end > start
-    out = pd.DataFrame({"onset": start[inside], "duration": (end - start)[inside], "trial_type": spans["trial_type"].to_numpy()[inside]})
+    # nirspipe, as BIDS, counts an onset from the first sample, which a file's own clock need not put at 0
+    out = pd.DataFrame({"onset": (start - first_s)[inside], "duration": (end - start)[inside], "trial_type": spans["trial_type"].to_numpy()[inside]})
     return out.sort_values(["onset", "trial_type"], kind="stable").reset_index(drop=True), int((~inside).sum())
 
 
