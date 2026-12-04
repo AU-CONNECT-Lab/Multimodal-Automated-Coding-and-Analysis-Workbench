@@ -113,6 +113,11 @@ def test_nirspipe_gets_events_and_bad_spans_and_each_file_its_samples_with_the_m
     runner = CliRunner()
     said = runner.invoke(app, ["export", "-c", str(project), "-f", "nirspipe"])
     assert said.exit_code != 0 and "waits for a person" in str(said.exception)
+    # nothing is written while a file waits, so no table of an earlier export is left beside new ones
+    assert not (layout.output_dir / "exports" / "nirspipe").exists()
+    said = runner.invoke(app, ["export", "-c", str(project), "-f", "signals"])
+    assert said.exit_code != 0 and "no signal file was exported" in str(said.exception)
+    assert not (layout.output_dir / "exports" / "signals").exists()
     runner.invoke(app, ["accept-signal-offset", "-c", str(project), "-r", "003", "--by", "tester"])
     runner.invoke(app, ["set-signal-offset", "-c", str(project), "-r", "003", "--person", "parent", "--offset", "-140", "--by", "tester"])
 

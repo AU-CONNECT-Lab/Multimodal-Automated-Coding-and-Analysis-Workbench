@@ -336,6 +336,24 @@ def _export_video(config_path: Path, resolved, layout, recording_ids: list[str],
         )
 
 
+def _signals_ready(config_path: Path, resolved, recording_ids: list[str], *, snirf_only: bool = False) -> None:
+    """Stops, naming every file, before anything is written while any offset is missing or waits for a person."""
+    from macaw.signals.export import ready_clock
+    from macaw.signals.table import signal_files
+
+    said = []
+    for recording_id in recording_ids:
+        files = [item for item in signal_files(resolved, recording_id) if not snirf_only or item.path.suffix.lower() == ".snirf"]
+        own = resolve_config(config_path, recording_id=recording_id) if files else None
+        for item in files:
+            try:
+                ready_clock(own, recording_id, item)
+            except MacawError as error:
+                said.append(str(error))
+    if said:
+        raise MacawError("no signal file was exported, as these are not placed yet:\n" + "\n".join(said))
+
+
 def _export_signals(config_path: Path, resolved, layout, recording_ids: list[str], out: Path | None) -> None:
     """One table per signal file: its own samples, their time on the recording's clock, its channels, and every frame
     measure averaged over the frames nearest each sample."""
@@ -343,6 +361,7 @@ def _export_signals(config_path: Path, resolved, layout, recording_ids: list[str
     from macaw.signals.read import load_info, load_samples
     from macaw.signals.table import signal_files
 
+    _signals_ready(config_path, resolved, recording_ids)
     directory = out or (layout.output_dir / "exports" / "signals")
     units, written = resolved.project.units, []
     for recording_id in recording_ids:
@@ -421,6 +440,7 @@ def _export_nirspipe(config_path: Path, resolved, layout, recording_ids: list[st
     if not resolved.signals.events and not resolved.signals.bad_marks:
         raise MacawError("signals.events and signals.bad_marks are both empty; list in the project's settings the tiers, marks "
                          "or segments to write as events, and the marks to write as bad spans")
+    _signals_ready(config_path, resolved, recording_ids, snirf_only=True)
     directory = out or (layout.output_dir / "exports" / "nirspipe")
     events: dict[str, pd.DataFrame] = {}
     bad, templates, outside, files_seen = [], set(), 0, 0
