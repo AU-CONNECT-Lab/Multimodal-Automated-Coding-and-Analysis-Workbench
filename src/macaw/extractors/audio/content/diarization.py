@@ -654,8 +654,8 @@ class DiarizationExtractor(Extractor):
                 severity="warn" if alone >= _MIN_VOICE_S else "info",
                 message=(
                     f"on {track}, the diarizer heard {len(voices) + len(dropped)} voices and kept the {len(voices)} that spoke longest; "
-                    f"the others ({each}) spoke {speech:.0f} s, {alone:.0f} s of it while no kept voice did, whose words fall in "
-                    "no one's turns"
+                    f"the others ({each}) spoke {speech:.0f} s, {alone:.0f} s of it while no kept voice did; words said then go to "
+                    "a kept voice whose turn lies within half a second, and to no one otherwise"
                 ),
             ))
         if note := diarizer_note(self.config):
@@ -677,8 +677,8 @@ class DiarizationExtractor(Extractor):
 _DIARIZATION_SPECS = {
     "n_shared_tracks_diarized": ("Shared audio files read for voices; 0 when every person has their own track.", "count"),
     "n_voices_found": (
-        "Voices kept on the shared track: those that spoke longest, as many as there are people and text.extra_voices; "
-        "voices heard beyond them are listed in the quality report.", "count",
+        "Voices kept on the shared track. Nemotron keeps those that spoke longest, as many as there are people and "
+        "text.extra_voices, and the quality report lists the others; pyannote is asked for that many at most.", "count",
     ),
     "overlapped_speech_fraction": ("Share of the time anyone speaks during which two or more voices do.", None),
 }
