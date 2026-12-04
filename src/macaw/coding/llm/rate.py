@@ -109,6 +109,15 @@ class Shot(NamedTuple):
     table: pd.DataFrame
     crop: dict
     taken_from: dict[tuple[str, float], tuple[str, float]]
+    # what the frames are and how they were cut, for the quality report, after their number
+    told: str = ""
+
+    def asked_only(self, asked: set[tuple[str, str]]) -> int:
+        """Leaves shown and numbered only the frames of the (segment, scale) a prompt went out for; how many moments those are."""
+        unasked = ~pd.Series(list(zip(self.table["segment"], self.table["scale"]))).isin(asked).to_numpy()
+        self.table.loc[unasked, "shown"] = False
+        self.table.loc[unasked, "number"] = pd.NA
+        return int(len(self.table.loc[self.table["shown"].astype(bool), ["segment", "t"]].drop_duplicates()))
 
     def shown(self, segment: str, scale: str) -> tuple[list[tuple[float, str]], pd.DataFrame]:
         """(moment, file) of each frame a part and scale shows, and the same numbered as the prompt numbers them."""
@@ -394,6 +403,10 @@ class RatingExtractor(Extractor):
                         f"the excerpts table marks no stretch with a line in it for {', '.join(unmarked)} in this recording, so "
                         f"{'that scale was' if len(unmarked) == 1 else 'those scales were'} not rated",
                     )
+        if shot is not None:
+            shown = shot.asked_only({(prompt.segment, prompt.scale.scale if marked is not None else "") for prompt in prompts})
+            if shot.told:
+                note("rating_frames", "info", f"{shown} {shot.told}")
         kept = layout_for(self.config, create=False).answers_path(rid, self.name)
         counted = partial(picture_cost, backend, prompts, note) if any(prompt.pictures for prompt in prompts) else None
         answers = ask(prompts, backend, cfg, kept, room=_EVIDENCE_ROOM if own.evidence else 0, picture_tokens=counted)
@@ -434,6 +447,12 @@ class RatingExtractor(Extractor):
         camera = frame_camera(source)
         low, high = min(span[0] for span in where.values()), max(span[1] for span in where.values())
         crop = crop_for(self.config, source, camera, cut, low, high, picture_size(camera.frames_path))
+        if isinstance(cut.crop, tuple) and (min(cut.crop[:2]) < 0 or cut.crop[2] > crop.width or cut.crop[3] > crop.height):
+            note(
+                "rating_frames_box_outside", "warn",
+                f"the box frames.crop gives, {[round(value) for value in cut.crop]}, reaches outside the {crop.width} x {crop.height} "
+                f"picture of {camera.name}; the frames are cut to {list(crop.box)}",
+            )
         wanted: dict[tuple[str, str], list[float]] = {}
         starts = {segment: start for segment, start, _ in parts}
         for segment, start, end in parts:
@@ -473,7 +492,7 @@ class RatingExtractor(Extractor):
             )
         else:
             whose = f"{source.recording_id}'s {camera.name}" if lent else camera.name
-            note("rating_frames", "info", f"{len(names)} frames from {whose}, {said[crop.source]} {list(crop.box)}; {PREVIEW_NAME} shows it")
+            told = f"frames from {whose}, {said[crop.source]} {list(crop.box)}; {PREVIEW_NAME} shows it"
         if lent:
             went_round = sum(again for _, again in at.values())
             note(
@@ -486,7 +505,7 @@ class RatingExtractor(Extractor):
             note("rating_frames_unseen", "info", f"{unseen} of {len(at)} moments fall where the video does not reach and show no frame.")
         crop_said = crop.as_dict(camera.name) | ({"from_recording": source.recording_id} if lent else {})
         taken_from = {key: (source.recording_id, taken_at) for key, (taken_at, _) in at.items()}
-        return Shot(wanted, names, pictures, table, crop_said, taken_from)
+        return Shot(wanted, names, pictures, table, crop_said, taken_from, told if crop.source != NO_POSE else "")
 
     def _source(self, recording: Recording, parts) -> tuple[Recording, dict[str, tuple[float, float]], RatingFrames]:
         """The recording the frames are taken from, where each part rated lies on its clock, and how they are cut."""

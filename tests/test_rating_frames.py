@@ -488,6 +488,33 @@ class TestRun:
         checks = {warning.check: warning.message for warning in result.warnings}
         assert "rating_frames_whole" in checks and "700 tokens" in checks["rating_frame_tokens"]
 
+    def test_only_the_frames_of_parts_asked_about_count_as_shown(self, monkeypatch, tmp_path, server):
+        config = self.framed(tmp_path, server, {"every_s": 5.0, "crop": "whole"}, segments=["talk", "quiet"])
+        # nothing is said in the quiet part, so it is not asked about and its frames are not shown
+        pd.DataFrame({"recording": ["r1", "r1"], "segment": ["talk", "quiet"], "start_s": [0.0, 10.0], "end_s": [10.0, 18.0]}).to_csv(
+            tmp_path / "segments.csv", index=False
+        )
+        camera = MediaFile(tiny_video(tmp_path / "room.mp4"), "video", device="room")
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: camera)
+        result = rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        table = pd.read_parquet(result.artifacts["frames.parquet"])
+        talk, quiet = table[table["segment"] == "talk"], table[table["segment"] == "quiet"]
+        assert talk["shown"].all() and talk["number"].tolist() == [1, 2]
+        assert not quiet["shown"].any() and quiet["number"].isna().all() and quiet["t"].tolist() == [10.0, 15.0]
+        checks = {warning.check: warning.message for warning in result.warnings}
+        assert checks["rating_frames"].startswith("2 frames from room")
+
+    def test_a_box_reaching_outside_the_picture_is_said(self, monkeypatch, tmp_path, server):
+        config = self.framed(tmp_path, server, {"every_s": 5.0, "crop": [10, 20, 400, 300]})
+        camera = MediaFile(tiny_video(tmp_path / "room.mp4"), "video", device="room")
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: camera)
+        result = rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        checks = {warning.check: warning.message for warning in result.warnings}
+        assert "[10, 20, 400, 300], reaches outside the 320 x 240 picture of room" in checks["rating_frames_box_outside"]
+        assert "cut to [10, 20, 320, 240]" in checks["rating_frames_box_outside"]
+
     def test_the_crop_is_drawn_for_a_person_to_check_without_opencv(self, monkeypatch, tmp_path):
         from PIL import Image
 
