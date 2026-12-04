@@ -480,6 +480,10 @@ def test_the_methods_say_how_much_was_cut_out_and_that_it_counts_as_missing():
     text, _ = render(describe(manifest(spec("prep.media", "n_media")), config(objects={"names": ["ball"]}), cut=one), load_references())
     # the objects named were not followed in this run
     assert "In the recording, stretches were cut out of the analysis by hand (5 s)" in text and "looked for again" not in text
+    # objects.track writes no rows of its own, so the objects followed show in the steps that read them
+    followed = manifest(spec("prep.media", "n_media"), spec("objects.position", "object_x"))
+    text, _ = render(describe(followed, config(objects={"names": ["ball"]}), cut=one), load_references())
+    assert "looked for again by name in each part kept" in text
     assert "looked for again by name in each part kept in which it had no start" in boilerplate._cut(one, config(), rated=False, followed=True)
     text, _ = render(describe(specs, config(), cut={"recordings": 4, "cut_s": [], "names": set()}), load_references())
     assert "cut out of the analysis" not in text

@@ -188,7 +188,9 @@ def describe(
         if name == "prep.media" and cut and cut["cut_s"]:
             voices = next((spec.backend for spec in by_extractor.get("text.diarize", []) if spec.name == "n_voices_found"), None)
             text += " " + _cut(
-                cut, config, rated=any(other.startswith("coding.rate.") for other in names), followed="objects.track" in names, diarizer=voices,
+                cut, config, rated=any(other.startswith("coding.rate.") for other in names), diarizer=voices,
+                # objects.track writes no rows of its own; the steps reading what it followed do
+                followed=any(other.startswith("objects.") for other in names),
             )
         sections.setdefault("Ratings" if rating else SECTIONS.get(name.split(".")[0], "Other features"), []).append(text)
     in_pixels = any(pixel_power(spec.unit) for spec in manifest.specs.values())
