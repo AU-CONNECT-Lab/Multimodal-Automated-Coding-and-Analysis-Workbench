@@ -425,3 +425,13 @@ def test_a_changed_media_offset_names_the_signal_marks_and_offsets_that_stay(ali
     assert "Signal marks" not in marked_on_the_clock(config, layout, "003")
     (tmp_path / "marks.csv").write_text("recording,mark,start_s,end_s\n003,go,10,11\n", encoding="utf-8")
     assert "Signal marks" in marked_on_the_clock(config, layout, "003")
+
+
+def test_coherence_whose_member_has_no_start_is_said_plainly(tmp_path):
+    from macaw.exceptions import UnreadableSignalError
+    from macaw.signals.coherence import read_coherence
+
+    tmp_path.joinpath("nirs").mkdir()
+    path = write_coherence(tmp_path / "nirs", {"sub-c003": 10.0, "sub-p003": None})
+    with pytest.raises(UnreadableSignalError, match="no start on the shared clock for sub-p003"):
+        read_coherence(path)

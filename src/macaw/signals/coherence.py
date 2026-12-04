@@ -54,6 +54,9 @@ def read_coherence(path: Path) -> Coherence:
     params = json.loads(sidecar.read_text(encoding="utf-8")).get("parameters", {})
     if not params.get("aligned") or not params.get("align_offset_s"):
         raise UnreadableSignalError(f"{sidecar.name} does not say where each member starts on the shared clock (align_offset_s)")
+    unplaced = sorted(str(member) for member, start in params["align_offset_s"].items() if not isinstance(start, (int, float)))
+    if unplaced:
+        raise UnreadableSignalError(f"{sidecar.name} gives no start on the shared clock for {', '.join(unplaced)} (align_offset_s)")
     band = (float(params["band_fmin"]), float(params["band_fmax"]))
     mask_cone = bool(params.get("mask_coi", True))
     try:
@@ -63,6 +66,9 @@ def read_coherence(path: Path) -> Coherence:
     with npz:
         freqs, times = np.asarray(npz["freqs"], dtype=float), np.asarray(npz["times"], dtype=float)
         pairs = [name.split(SEPARATOR)[1:] for name in npz.files if name.startswith("wtc" + SEPARATOR)]
+        odd = [SEPARATOR.join(parts) for parts in pairs if len(parts) != 4]
+        if odd:
+            raise UnreadableSignalError(f"{path.name}: maps named {', '.join(odd)} are not a pair of members, a channel and its partner")
         several = len({(first, second) for first, second, *_ in pairs}) > 1
         columns = {}
         for first, second, label, other in pairs:
