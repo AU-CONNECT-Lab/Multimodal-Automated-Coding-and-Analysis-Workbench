@@ -114,7 +114,7 @@ class FaceMovementExtractor(Extractor):
         if landmarks.empty:
             warnings.append(QCWarning(
                 check=self.name, recording_id=recording.recording_id, subject_id=None, severity="warn",
-                message="face.au found no face in this recording, so there is no mouth or eye to measure",
+                message="face.au read no face in this recording, so there is no mouth or eye to measure",
             ))
         for subject_id, faces in landmarks.groupby("subject_id", sort=True):
             subject_id = str(subject_id)

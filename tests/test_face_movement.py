@@ -195,4 +195,4 @@ def test_a_recording_in_which_face_au_found_no_face_gives_no_rows_and_says_so(tm
     assert step.inputs_for(recording) == [angles_path]
     result = step.run(recording, tmp_path)
     assert result.rows.empty and result.annotations.empty and not result.specs
-    assert [warning.message for warning in result.warnings] == ["face.au found no face in this recording, so there is no mouth or eye to measure"]
+    assert [warning.message for warning in result.warnings] == ["face.au read no face in this recording, so there is no mouth or eye to measure"]

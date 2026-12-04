@@ -163,6 +163,7 @@ def test_a_recording_in_which_face_au_found_no_face_is_scored_for_no_one_and_say
     assert step.inputs_for(recording) == [faces, tmp_path / "room.wav"]
     result = step.run(recording, tmp_path)
     assert result.rows.empty and not result.specs
-    assert sorted((warning.subject_id, warning.message) for warning in result.warnings if warning.subject_id) == [
+    assert sorted((warning.subject_id or "", warning.message) for warning in result.warnings if warning.severity == "warn") == [
+        ("", "face.au read no face in this recording, so no face is scored"),
         ("child", "not scored: face.au found no face of theirs"), ("parent", "not scored: face.au found no face of theirs"),
     ]

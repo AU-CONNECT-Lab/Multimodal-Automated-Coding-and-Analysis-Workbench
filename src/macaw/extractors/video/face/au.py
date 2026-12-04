@@ -173,6 +173,8 @@ class FaceExtractor(Extractor):
         backend = self.backend()
         per_subject, seen_frames, views = self.faces(recording, model=cfg.model, landmarks=cfg.landmarks, gaze=cfg.gaze, backend=backend)
         warnings: list[QCWarning] = []
+        if not views:
+            warnings.append(self._warning(recording, None, "warn", "the setup reads no one's face from any camera (face under a camera), so no face was read"))
         if cfg.action_units and not getattr(backend, "provides_action_units", True):
             warnings.append(self._warning(recording, None, "info", f"face.backend {backend.name} gives no action units, only head angles and landmarks"))
         frames, landmark_rows = [], []

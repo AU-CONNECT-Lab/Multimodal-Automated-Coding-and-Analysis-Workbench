@@ -111,6 +111,11 @@ class FaceSpeakingExtractor(Extractor):
         net = self._network(device) if not landmarks.empty else None
         by_name = {item.name: item for item in recording.media if item.kind == "video"}
         frames, warnings = [], []
+        if landmarks.empty:
+            warnings.append(QCWarning(
+                check=self.name, recording_id=rid, subject_id=None, severity="warn",
+                message="face.au read no face in this recording, so no face is scored",
+            ))
         for video in sorted(set(views.values())):
             item = by_name[video]
             plans = {}

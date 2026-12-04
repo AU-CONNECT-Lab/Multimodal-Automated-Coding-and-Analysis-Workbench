@@ -330,3 +330,12 @@ def test_openfaces_version_comes_from_its_release_folder_or_is_unknown(monkeypat
     assert backend.version == "unknown"
     spec = FeatureSpec(name="au12", description="", unit=None, scale="frame", group="face", extractor="face.au", extractor_version="0", backend="openface", backend_version="unknown")
     assert _backend(_FACE, spec) == "OpenFace [baltrusaitis2018]"
+
+
+def test_a_setup_that_reads_no_face_says_so(run):
+    body_only = video_file("room.mp4", ("parent", "child"), uses=("body",), fps=FPS, offset_s=0.0)
+    backend, result = run(heads({"parent": (100, 100)}), faces([(80, 80, 40, 40, 0.9)]), [body_only])
+    assert not backend.calls and result.rows.empty and "landmarks.parquet" not in result.artifacts
+    assert any(w.severity == "warn" and "reads no one's face from any camera" in w.message for w in result.warnings)
+    _, read = run(heads({"parent": (100, 100)}), faces([(80, 80, 40, 40, 0.9)]), [video("room.mp4")])
+    assert not any("reads no one's face" in w.message for w in read.warnings)
