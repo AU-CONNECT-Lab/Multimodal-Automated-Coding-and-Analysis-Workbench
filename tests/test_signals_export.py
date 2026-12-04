@@ -12,29 +12,6 @@ pytest.importorskip("h5py")
 from test_signals_align import TRUE_OFFSET, aligned_project, run_steps  # noqa: E402,F401  (the fixture is used by name)
 
 
-def test_marks_of_one_name_are_kept_apart_moved_and_removed(tmp_path):
-    from macaw.exceptions import ConfigError
-    from macaw.signals.marks import Mark, marks_of, remove_mark, set_mark
-
-    config = SimpleNamespace(project=SimpleNamespace(marks=tmp_path / "marks.csv"))
-    set_mark(config, "003", Mark("touched_cap", 40.0, 41.5))
-    set_mark(config, "003", Mark("touched_cap", 10.0, 12.0, "reached up"))
-    set_mark(config, "003", Mark("touched_cap", 40.0, 43.0), old=Mark("touched_cap", 40.0, 41.5))
-    assert [(m.start_s, m.end_s, m.note) for m in marks_of(config, "003")] == [(10.0, 12.0, "reached up"), (40.0, 43.0, "")]
-    remove_mark(config, "003", Mark("touched_cap", 10.0, 12.0))
-    assert [(m.name, m.start_s) for m in marks_of(config, "003")] == [("touched_cap", 40.0)]
-    with pytest.raises(ConfigError, match="has to end after it starts"):
-        set_mark(config, "003", Mark("x", 5.0, 4.0))
-    with pytest.raises(ConfigError, match="changed elsewhere"):
-        set_mark(config, "003", Mark("x", 1.0, 2.0), old=Mark("y", 1.0, 2.0))
-    # a table written by hand needs no note column
-    (tmp_path / "marks.csv").write_text("recording,mark,start_s,end_s\n004,cried,3,9\n", encoding="utf-8")
-    assert marks_of(config, "004") == [Mark("cried", 3.0, 9.0, "")]
-    # written as the other tables people fill, so a spreadsheet program shows é as é
-    set_mark(config, "004", Mark("pleuré", 10.0, 11.0))
-    assert config.project.marks.read_bytes().startswith(b"\xef\xbb\xbf") and marks_of(config, "004")[-1].name == "pleuré"
-
-
 def test_frame_measures_are_averaged_over_each_sample_and_empty_beyond_the_video():
     from macaw.signals.export import measures_on_samples
 
@@ -55,7 +32,7 @@ def test_events_come_from_tiers_marks_and_segments_and_land_on_each_file_s_clock
     from macaw.exceptions import ConfigError
     from macaw.project.segments import Segment
     from macaw.signals.export import bids_entities, event_spans, events_name, events_template, on_file
-    from macaw.signals.marks import Mark
+    from macaw.project.marks import Mark
 
     coded = pd.DataFrame({
         "tier": ["speech_act"] * 3 + ["mood"], "annotator": ["ann", "ann", "llm", "ann"], "subject_id": ["child", None, "child", None],
@@ -95,20 +72,25 @@ def test_events_come_from_tiers_marks_and_segments_and_land_on_each_file_s_clock
         bids_entities(Path("sub-01_nirs.snirf"))
 
 
-def test_nirspipe_gets_events_and_bad_spans_and_each_file_its_samples_with_the_measures(aligned_project):
+def test_nirspipe_gets_events_and_bad_spans_and_each_file_its_samples_with_the_measures(aligned_project, monkeypatch):
     from typer.testing import CliRunner
 
+    import importlib
+
+    export_cli = importlib.import_module("macaw.cli.export")
     from macaw.cli.main import app
-    from macaw.signals.marks import Mark, set_mark
+    from macaw.project.marks import Mark, set_mark
 
     project, config, layout = aligned_project
     with project.open("a", encoding="utf-8") as handle:
-        handle.write("signals:\n  events: [touched_cap, free_play]\n  bad_marks: [touched_cap]\n")
+        handle.write("signals:\n  events: [touched_cap, free_play]\n  bad_marks: [touched_cap, sneezed]\n")
     (project.parent / "segments.csv").write_text("recording,segment,start_s,end_s\n003,free_play,30,90\n", encoding="utf-8")
     from macaw.config.loader import resolve_config
 
     config = resolve_config(project)
     set_mark(config, "003", Mark("touched_cap", 20.0, 22.0))
+    # a moment has no length to leave out
+    set_mark(config, "003", Mark("sneezed", 25.0, 25.0))
     run_steps(config, layout)
     runner = CliRunner()
     said = runner.invoke(app, ["export", "-c", str(project), "-f", "nirspipe"])
@@ -121,6 +103,8 @@ def test_nirspipe_gets_events_and_bad_spans_and_each_file_its_samples_with_the_m
     runner.invoke(app, ["accept-signal-offset", "-c", str(project), "-r", "003", "--by", "tester"])
     runner.invoke(app, ["set-signal-offset", "-c", str(project), "-r", "003", "--person", "parent", "--offset", "-140", "--by", "tester"])
 
+    warned = []
+    monkeypatch.setattr(export_cli.logger, "warning", lambda message, *args: warned.append(message % args))
     said = runner.invoke(app, ["export", "-c", str(project), "-f", "nirspipe"])
     assert said.exit_code == 0, said.output
     folder = layout.output_dir / "exports" / "nirspipe"
@@ -133,6 +117,7 @@ def test_nirspipe_gets_events_and_bad_spans_and_each_file_its_samples_with_the_m
     assert list(bad.columns) == ["participant_id", "session", "task", "acq", "run", "onset", "duration"]
     assert bad["participant_id"].tolist() == ["sub-c003", "sub-p003"] and bad["run"].fillna("").tolist() == ["", "1"]
     assert bad["duration"].tolist() == pytest.approx([2.0, 2.0], abs=1e-3)
+    assert any("sneezed at 25 s left out of the bad spans" in line for line in warned), warned
     assert "--events-path" in said.output and "sub-{sub}_task-{task}_events.tsv" in said.output and "--bad-spans" in said.output
 
     said = runner.invoke(app, ["export", "-c", str(project), "-f", "signals"])
@@ -152,7 +137,7 @@ def test_the_signals_page_draws_each_file_under_the_video_and_saves_marks(aligne
     from macaw.config.loader import resolve_config
     from macaw.interface.app import create_app, shown_tabs
     from macaw.interface.pages import overview, signals
-    from macaw.signals.marks import marks_of
+    from macaw.project.marks import marks_of
 
     project, config, layout = aligned_project
     run_steps(config, layout)

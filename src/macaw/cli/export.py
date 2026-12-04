@@ -435,7 +435,7 @@ def _export_nirspipe(config_path: Path, resolved, layout, recording_ids: list[st
     from macaw.signals.export import (
         bad_span_rows, bids_entities, event_spans, events_name, events_template, on_file, ready_clock, same_run_events, write_tsv,
     )
-    from macaw.signals.marks import marks_of
+    from macaw.project.marks import marks_of
     from macaw.signals.read import load_info
     from macaw.signals.table import signal_files
 
@@ -458,8 +458,13 @@ def _export_nirspipe(config_path: Path, resolved, layout, recording_ids: list[st
         if absent:
             logger.warning("%s: no tier, mark or segment named %s", recording_id, ", ".join(absent))
         wanted = set(own.signals.bad_marks)
+        moments = [mark for mark in marks if mark.name in wanted and mark.point]
+        if moments:
+            logger.warning("%s: %s left out of the bad spans: a moment has no length to leave out", recording_id,
+                           ", ".join(f"{mark.name} at {mark.start_s:g} s" for mark in moments))
         left_out = pd.DataFrame(
-            [(mark.start_s, mark.end_s, mark.name) for mark in marks if mark.name in wanted], columns=["start_s", "end_s", "trial_type"],
+            [(mark.start_s, mark.end_s, mark.name) for mark in marks if mark.name in wanted and not mark.point],
+            columns=["start_s", "end_s", "trial_type"],
         )
         for item in files:
             info = load_info(own, recording_id, item)

@@ -146,7 +146,7 @@ def marked_on_the_clock(config, layout, recording_id: str) -> list[str]:
     from macaw.media.align import MANUAL
     from macaw.project.segments import segments_of
     from macaw.signals.align import decided_offsets
-    from macaw.signals.marks import marks_of
+    from macaw.project.marks import marks_of
 
     found = [
         ("Segments", bool(segments_of(config, recording_id))),

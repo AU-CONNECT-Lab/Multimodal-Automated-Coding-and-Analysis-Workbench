@@ -20,7 +20,7 @@ from macaw.project.layout import layout_for
 from macaw.project.recording import Recording
 from macaw.signals.imu import AGREEMENT_S, FACE_ANGLES, POSE_ANGLES, gyro_speed, head_speed, match
 from macaw.signals.markers import RESIDUAL_S, MarkerMatch, match_markers
-from macaw.signals.marks import marks_of, marks_path
+from macaw.project.marks import marks_of, marks_path
 from macaw.signals.read import COHERENCE, SNIRF, XDF, SignalReadExtractor, aux_name, info_name, load_aux, load_info, read_dir
 from macaw.signals.table import SignalFile, read_signals, signal_files
 from macaw.store.longtable import read_long_table

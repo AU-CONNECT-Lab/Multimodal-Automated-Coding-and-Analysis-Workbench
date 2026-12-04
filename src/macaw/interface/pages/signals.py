@@ -202,7 +202,7 @@ def event_names(own, rid: str) -> list[str]:
 
 
 def strip_marks(own, rid: str, clock: tuple[float, float]) -> list[dict]:
-    from macaw.signals.marks import marks_of
+    from macaw.project.marks import marks_of
 
     return [
         {"name": mark.name, "a": a, "b": b, "note": mark.note, "done": True}
@@ -415,7 +415,7 @@ def _file_label(item) -> str:
 
 def mark_edit(own, rid: str, edit: dict, clock: tuple[float, float]) -> str:
     """Saves one change made on the marks lane, whose times are the played copy's own; what the strip says after it."""
-    from macaw.signals.marks import Mark, remove_mark, set_mark
+    from macaw.project.marks import Mark, remove_mark, set_mark
 
     def recorded(t):
         return round(float(t) * clock[1] + clock[0], 3)

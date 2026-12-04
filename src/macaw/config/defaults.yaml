@@ -15,7 +15,7 @@ project:
   ratings: ratings.csv               # table of people's scores on the rating scales (recording, segment, scale, coder, score)
   ratings_step: 1                    # people's scores are multiples of this, which goes into 1; 0.5 takes half points, e.g. a mean of two coders
   signals: signals.csv               # table of other signals recorded alongside, such as fNIRS (recording, person, stage, file); needs pymacaw[signals]
-  marks: marks.csv                   # table of spans marked on the Signals page (recording, mark, start_s, end_s, note)
+  marks: marks.csv                   # table of moments and stretches marked on the Segments or Signals page (recording, mark, start_s, end_s, note); a moment ends where it starts
   n_subjects: 2                      # people per recording; tested with 2
   roles: [subject_1, subject_2]      # what each person is called, e.g. [parent, child]; one per person
   units: cm                          # cm | m | in, for every length entered or shown

@@ -1,4 +1,4 @@
-"""Spans a person marks on a recording's clock while looking at its signals, such as a child touching the cap."""
+"""Moments and stretches a person marks on a recording's clock, such as a child touching the cap; a moment ends where it starts."""
 
 from __future__ import annotations
 
@@ -22,6 +22,10 @@ class Mark:
     start_s: float
     end_s: float
     note: str = ""
+
+    @property
+    def point(self) -> bool:
+        return self.end_s == self.start_s
 
 
 def marks_path(config) -> Path:
@@ -51,8 +55,8 @@ def read_marks(config) -> dict[str, list[Mark]]:
         if not row["recording"] or not row["mark"]:
             raise ConfigError(f"{path} line {line}: a mark needs both a recording and a name")
         start, end = seconds_cell(row["start_s"], path, line, "start_s"), seconds_cell(row["end_s"], path, line, "end_s")
-        if start < 0 or end <= start:
-            raise ConfigError(f"{path} line {line}: {row['mark']} has to end after it starts, at 0 s or later ({start:g} to {end:g} s)")
+        if start < 0 or end < start:
+            raise ConfigError(f"{path} line {line}: {row['mark']} cannot end before it starts or start before 0 s ({start:g} to {end:g} s)")
         found.setdefault(row["recording"], []).append(Mark(row["mark"], start, end, row["note"]))
     return {recording: sorted(marks, key=lambda m: (m.start_s, m.name)) for recording, marks in found.items()}
 
@@ -73,8 +77,8 @@ def set_mark(config, recording_id: str, mark: Mark, old: Mark | None = None) -> 
     """Adds the mark, or changes the one that was old, keeping any other columns people added."""
     if not mark.name.strip():
         raise ConfigError("A mark needs a name")
-    if mark.start_s < 0 or mark.end_s <= mark.start_s:
-        raise ConfigError(f"{mark.name} has to end after it starts, at 0 s or later ({mark.start_s:g} to {mark.end_s:g} s)")
+    if mark.start_s < 0 or mark.end_s < mark.start_s:
+        raise ConfigError(f"{mark.name} cannot end before it starts or start before 0 s ({mark.start_s:g} to {mark.end_s:g} s)")
     path = marks_path(config)
     frame = _read_frame(path) if path.is_file() else pd.DataFrame(columns=list(COLUMNS))
     row = {"recording": recording_id, "mark": mark.name.strip(), "start_s": seconds_text(mark.start_s),

@@ -45,7 +45,7 @@ class ProjectSection(_Section):
     ratings_step: float = Field(1.0, gt=0)
     # other signals recorded alongside, such as fNIRS, one file per row; no file, no signals
     signals: Path = added(default=Path("signals.csv"))
-    # spans a person marked on the recording's clock on the Signals page; no file, no marks
+    # moments and stretches people marked on the recording's clock on the Segments or Signals page; no file, no marks
     marks: Path = added(default=Path("marks.csv"))
     excluded_recordings: list[str] = Field(default_factory=list)
     n_subjects: int = 2
