@@ -404,9 +404,11 @@ def _signal_dictionary(table: pd.DataFrame, rows: pd.DataFrame, specs: dict, uni
             f"The sample's time on the recording's clock: {offset:+.3f} s + time x {scale:.7f}, from the offset signals.align "
             "found or a person set."), "unit": "s", "missing": NEVER, "step": PACKAGE},
     ]
+    stated = {channel["name"]: channel.get("unit") or "" for channel in info["channels"]}
     entries += [
-        {"column": column, "meaning": f"Channel {column} ({kinds[column]}) as {name} holds it.", "missing": "Empty where the file has no number.",
-         "step": "signals.read"}
+        {"column": column, "unit": stated[column] or None,
+         "meaning": f"Channel {column} ({kinds[column]}) as {name} holds it" + ("." if stated[column] else ", in a unit the file does not state."),
+         "missing": "Empty where the file has no number.", "step": "signals.read"}
         for column in table.columns if column in kinds
     ]
     measured = [column for column in table.columns if column not in kinds and column not in ("time", "recording_time")]

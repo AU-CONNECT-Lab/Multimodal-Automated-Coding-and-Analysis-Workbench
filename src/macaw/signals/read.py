@@ -55,7 +55,7 @@ def load_info(config, recording_id: str, item: SignalFile) -> dict:
 @register_extractor
 class SignalReadExtractor(Extractor):
     name = "signals.read"
-    version = "0.3.4"
+    version = "0.3.5"
     scale = Scale.RECORDING
     group = "signals"
     phase = Phase.PREP
@@ -177,7 +177,8 @@ def _info(item: SignalFile, found: Snirf) -> dict:
         "rate_hz": found.rate_hz,
         "start_s": float(found.times[0]) if found.times.size else None,
         "end_s": float(found.times[-1]) if found.times.size else None,
-        "channels": [{"name": name, "kind": kind} for name, kind in zip(found.channels, found.kinds)],
+        "channels": [{"name": name, "kind": kind, "unit": unit}
+                     for name, kind, unit in zip(found.channels, found.kinds, found.units or [""] * len(found.channels))],
         "markers": [
             {"name": str(row.name), "onset": float(row.onset), "duration": float(row.duration)}
             for row in found.markers.itertuples(index=False)

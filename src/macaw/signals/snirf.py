@@ -36,6 +36,7 @@ class Snirf:
     aux: dict[str, AuxSeries] = field(default_factory=dict)
     started: str | None = None         # MeasurementDate and MeasurementTime as written, joined by T
     time_unit: str = "s"
+    units: list[str] | None = None     # each channel's unit as the file states it, "" where it states none
 
     @property
     def rate_hz(self) -> float | None:
@@ -80,7 +81,7 @@ def _field(group, name: str, index: int | None = None):
 
 
 def _measurements(block) -> list[dict]:
-    keys = ("sourceIndex", "detectorIndex", "wavelengthIndex", "dataType", "dataTypeLabel")
+    keys = ("sourceIndex", "detectorIndex", "wavelengthIndex", "dataType", "dataTypeLabel", "dataUnit")
     if "measurementLists" in block:   # the columnar form of SNIRF 1.1
         lists = block["measurementLists"]
         count = np.asarray(lists["sourceIndex"][()]).size
@@ -202,6 +203,7 @@ def read_snirf(path: Path) -> Snirf:
                 aux=_aux(nirs, scale),
                 started=started,
                 time_unit=unit,
+                units=[str(m.get("dataUnit") or "").strip() for m in measurements] if measurements else None,
             )
     except (KeyError, ValueError, TypeError) as error:
         raise UnreadableSignalError(f"{path} could not be read as SNIRF: {error}") from None

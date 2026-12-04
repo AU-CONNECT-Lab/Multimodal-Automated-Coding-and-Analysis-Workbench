@@ -79,6 +79,17 @@ def pick_stream(streams: list[dict], name: str, wanted: str | None) -> dict:
     raise UnreadableSignalError(f"{name} has no stream of numbers called {wanted!r}; its streams of numbers: {listed}")
 
 
+def channel_units(info: dict, count: int) -> list[str]:
+    """Each channel's unit as the stream's description gives it, "" where it gives none."""
+    desc = info.get("desc")
+    desc = desc[0] if isinstance(desc, list) and desc else desc
+    try:
+        channels = desc["channels"][0]["channel"] if desc else []
+    except (KeyError, IndexError, TypeError):
+        channels = []
+    return [_first(channel, "unit") for channel in channels] if len(channels) == count else [""] * count
+
+
 def channel_labels(info: dict) -> tuple[list[str], list[str]]:
     """(labels, kinds) of a stream's channels from its description, numbered where the description gives none."""
     count = int(float(_first(info, "channel_count", "0")))
@@ -162,4 +173,4 @@ def read_xdf(path: Path, stream: str | None, loaded: tuple[list[dict], dict] | N
     if len(labels) != data.shape[1]:
         labels, kinds = [f"ch{index}" for index in range(1, data.shape[1] + 1)], [kinds[0] if kinds else "value"] * data.shape[1]
     return Snirf(times=times, data=data, channels=labels, kinds=kinds, markers=file_events(streams),
-                 started=_started(header, streams))
+                 started=_started(header, streams), units=channel_units(chosen["info"], data.shape[1]))

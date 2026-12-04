@@ -212,3 +212,18 @@ def test_a_trigger_column_gives_an_event_where_the_code_starts(tmp_path):
     pd.DataFrame({"time": np.arange(10) / 10, "hr": 1.0, "event": codes}).to_csv(tmp_path / "t.csv", index=False)
     found, _ = read_table(tmp_path / "t.csv")
     assert found.markers[["name", "onset"]].values.tolist() == [["5", 0.2], ["7", 0.6], ["5", 0.9]]
+
+
+def test_a_channel_s_unit_is_read_as_the_file_states_it(tmp_path):
+    import h5py
+
+    from macaw.signals.snirf import read_snirf
+    from macaw.signals.xdf import channel_units
+
+    path = write_snirf(tmp_path / "hb.snirf", haemo=True)
+    with h5py.File(path, "a") as handle:
+        handle["nirs/data1/measurementList1/dataUnit"] = "uM"
+    # the second channel states none
+    assert read_snirf(path).units == ["uM", ""]
+    described = {"desc": [{"channels": [{"channel": [{"label": ["HbO"], "unit": ["mM"]}, {"label": ["HbR"]}]}]}]}
+    assert channel_units(described, 2) == ["mM", ""] and channel_units({}, 2) == ["", ""]
