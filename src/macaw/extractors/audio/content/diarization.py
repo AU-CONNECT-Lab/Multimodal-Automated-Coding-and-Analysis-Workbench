@@ -868,7 +868,10 @@ def keep_decided_on(config, recording_id: str) -> str | None:
     copy = layout_for(config, create=False).decided_on_path(recording_id, fingerprint)
     if not copy.is_file():
         copy.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, copy)
+        # copied whole beside it first, as a half copy would stand for this fingerprint for good
+        staging = copy.with_name(f".{copy.name}.tmp")
+        shutil.copyfile(path, staging)
+        _io.swap_in(staging, copy)
     return fingerprint
 
 

@@ -735,3 +735,26 @@ class TestSharedASR:
         assert pitch["S0"]["median_hz"] == pytest.approx(120.0, rel=0.05)
         assert pitch["S1"]["median_hz"] == pytest.approx(300.0, rel=0.05)
         assert pitch["S1"]["speech_s"] == pytest.approx(1.6)
+
+
+def test_a_copy_of_the_diarization_cut_short_does_not_stand_for_it(project, monkeypatch):
+    from pathlib import Path
+
+    from macaw.extractors.audio.content import diarization as module
+    from macaw.extractors.audio.content.diarization import keep_decided_on
+
+    TestReview().diarized(project, *TestReview.FIRST)
+    config = project.resolved()
+    real = module.shutil.copyfile
+
+    def killed(source, target):
+        Path(target).write_bytes(Path(source).read_bytes()[:10])
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(module.shutil, "copyfile", killed)
+    with pytest.raises(KeyboardInterrupt):
+        keep_decided_on(config, "003")
+    monkeypatch.setattr(module.shutil, "copyfile", real)
+    fingerprint = keep_decided_on(config, "003")
+    copy = layout_for(config).decided_on_path("003", fingerprint)
+    assert copy.read_bytes() == diarization_path(config, "003").read_bytes()
