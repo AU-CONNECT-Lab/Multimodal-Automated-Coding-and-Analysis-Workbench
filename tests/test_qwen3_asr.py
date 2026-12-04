@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import wave
 from types import SimpleNamespace
 
@@ -9,6 +10,8 @@ import pytest
 from macaw.config.schema import TextSection
 from macaw.extractors.audio.content import asr as asr_module
 from macaw.extractors.audio.content.asr import ASRExtractor, Qwen3ASRBackend, joined_stretches, sentences_of, track_language
+
+ALIGNER_NAMES = "transformers.models.qwen3_asr.processing_qwen3_asr"
 
 
 class TestPieces:
@@ -39,6 +42,28 @@ class TestSentences:
         words = [word("Hi", 0.0), word("there", 0.4)]
         assert sentences_of("Hi there. Yes.", words, self.count) == [("Hi there. Yes.", words)]
 
+    def test_full_width_marks_end_sentences_without_a_space(self):
+        def characters(text):
+            return len([c for c in text if c not in "。？！ "])
+
+        words = [word(c, i * 0.3) for i, c in enumerate("你好今天怎样")]
+        parts = sentences_of("你好。今天怎样？", words, characters)
+        assert [(text, len(own)) for text, own in parts] == [("你好。", 2), ("今天怎样？", 4)]
+
+
+def test_the_aligner_splits_words_by_the_language_name(monkeypatch):
+    monkeypatch.setitem(sys.modules, ALIGNER_NAMES, SimpleNamespace(LANGUAGE_CODE_TO_NAME={"ko": "Korean", "en": "English"}))
+    asked = []
+    processor = SimpleNamespace(split_words_for_alignment=lambda text, language: asked.append(language) or text.split())
+    assert asr_module.word_counter(processor, "ko")("an nyeong") == 2
+    asr_module.word_counter(processor, "xx")("a")
+    assert asked == ["Korean", "xx"]
+
+
+def test_the_speech_detector_version_is_in_the_key(monkeypatch):
+    monkeypatch.setattr(asr_module, "distribution_version", lambda name: {"transformers": "5.2", "faster-whisper": "1.2.1"}[name])
+    assert Qwen3ASRBackend(None, device="cpu").key_version() == "5.2; faster-whisper 1.2.1"
+
 
 class TestTranscribe:
     @pytest.fixture
@@ -52,6 +77,7 @@ class TestTranscribe:
         return path
 
     def test_pieces_become_sentences_with_their_word_times(self, track, monkeypatch):
+        monkeypatch.setitem(sys.modules, ALIGNER_NAMES, SimpleNamespace(LANGUAGE_CODE_TO_NAME={"en": "English"}))
         monkeypatch.setattr(asr_module, "speech_pieces", lambda samples, joined=True: [(1.0, 5.0), (20.0, 26.0)])
         backend = Qwen3ASRBackend(None, device="cpu")
         monkeypatch.setattr(backend, "_recognise", lambda samples, pieces, language: [("Hello there. Fine.", "en"), ("Bye.", "en")])

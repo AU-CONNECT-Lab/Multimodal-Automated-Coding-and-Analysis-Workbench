@@ -442,7 +442,8 @@ _WHISPER_NAMES = frozenset({"tiny", "base", "small", "medium", "large", "large-v
                             "tiny.en", "base.en", "small.en", "medium.en", "distil-large-v2", "distil-large-v3"})
 # pieces recognised and aligned at once, fixed because the batch nudges the words recognised
 _QWEN_BATCH = 16
-_SENTENCE_END = re.compile(r"(?<=[.?!])\s+")
+# full-width marks end a sentence without a space after them, as Chinese and Japanese write them
+_SENTENCE_END = re.compile(r"(?<=[.?!])\s+|(?<=[\u3002\uff1f\uff01])\s*")
 
 
 def speech_pieces(samples: np.ndarray, sample_rate: int = WHISPER_SAMPLE_RATE, *, joined: bool = True) -> list[tuple[float, float]]:
@@ -476,6 +477,15 @@ def sentences_of(text: str, words: list[dict], count) -> list[tuple[str, list[di
     return [(sentence, words[a:b]) for sentence, a, b in zip(sentences, edges[:-1], edges[1:]) if b > a]
 
 
+def word_counter(processor, spoken: str | None):
+    """How many words the aligner made of a part of a piece, split as it splits them in that language."""
+    from transformers.models.qwen3_asr.processing_qwen3_asr import LANGUAGE_CODE_TO_NAME
+
+    # the aligner splits by the language's full name, and Japanese and Korean only by it
+    named = LANGUAGE_CODE_TO_NAME.get(spoken, spoken)
+    return lambda part: len(processor.split_words_for_alignment(part, named))
+
+
 def track_language(pieces: list[tuple[float, float]], heard: list[tuple[str, str | None]]) -> str | None:
     """The language heard over the most speech, counting pieces with any text."""
     spoken: dict[str | None, float] = {}
@@ -500,6 +510,10 @@ class Qwen3ASRBackend(ASRBackend):
     @property
     def version(self) -> str:
         return distribution_version("transformers")
+
+    def key_version(self) -> str:
+        # faster-whisper brings the speech detector that cuts the pieces
+        return f"{self.version}; faster-whisper {distribution_version('faster-whisper')}"
 
     def check_available(self) -> None:
         if self.model in _WHISPER_NAMES:
@@ -562,7 +576,7 @@ class Qwen3ASRBackend(ASRBackend):
         for (start, end), (text, spoken), timed in zip(pieces, heard, aligned):
             if not text.strip():
                 continue
-            count = (lambda part: len(processor.split_words_for_alignment(part, spoken))) if processor else (lambda part: 0)
+            count = word_counter(processor, spoken) if processor else (lambda part: 0)
             for sentence, own in sentences_of(text, timed, count) if timed else [(text.strip(), [])]:
                 index = len(rows)
                 rows.append({
