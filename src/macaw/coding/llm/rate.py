@@ -661,7 +661,8 @@ def part_lines(lines: pd.DataFrame, words: pd.DataFrame, start: float, end: floa
     cut["gap_before"] = gaps
     if len(cuts) and len(cut):
         pieces = piece_of(cut["t_start"].to_numpy(dtype=float), cuts)
-        cut.loc[np.r_[False, pieces[1:] != pieces[:-1]], "gap_before"] = np.nan
+        cut["after_cut"] = np.r_[False, pieces[1:] != pieces[:-1]]
+        cut.loc[cut["after_cut"], "gap_before"] = np.nan
     return cut
 
 

@@ -28,8 +28,9 @@ from macaw.extractors import register_extractor
 from macaw.extractors.audio.content.asr import ASRExtractor, load_transcript, load_words
 from macaw.extractors.audio.prosody.frame import FrameProsodyExtractor
 from macaw.extractors.base import Backend, Extractor, ExtractorResult, QCWarning
-from macaw.extractors.prep import MediaPrepExtractor, VideoPrepExtractor, apply_prep_timing
+from macaw.extractors.prep import MediaPrepExtractor, VideoPrepExtractor, apply_prep_timing, cuts_of
 from macaw.media.ffmpeg import extract_frame
+from macaw.project.cuts import piece_of
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording, detect_recordings
@@ -375,7 +376,8 @@ def _letter(index: int) -> str:
 
 def coding_units(config: MacawConfig, recording: Recording, unit: str, coded_roles: list[str] | tuple = ()) -> pd.DataFrame:
     """Every line in time order, other voices' too: subject_id, speaker letter, times, the pause or overlap
-    before, and the words. Lines to code (coded_roles, or everyone's when empty) have a unit_id, the rest none."""
+    before, and the words. Lines to code (coded_roles, or everyone's when empty) have a unit_id, the rest none. piece
+    numbers the parts kept between stretches cut out; the first line after one has no pause before it."""
     loader = load_transcript if unit == "utterance" else load_turns
     source = loader(config, recording.recording_id, others=True)
     frame = source[["subject_id", "t_start", "t_end", "text"]].copy()
@@ -395,7 +397,11 @@ def coding_units(config: MacawConfig, recording: Recording, unit: str, coded_rol
         frame["gap_before"] = voice_gaps(frame, talk)
     else:
         frame["gap_before"] = frame["t_start"] - frame["t_end"].cummax().shift()
-    return frame[["unit_id", "subject_id", "speaker", "t_start", "t_end", "gap_before", "text"]]
+    pieces = piece_of(frame["t_start"].to_numpy(dtype=float), cuts_of(config, recording.recording_id))
+    frame["piece"] = pieces
+    frame["after_cut"] = np.r_[False, pieces[1:] != pieces[:-1]][: len(frame)]
+    frame.loc[frame["after_cut"], "gap_before"] = np.nan
+    return frame[["unit_id", "subject_id", "speaker", "t_start", "t_end", "gap_before", "text", "piece", "after_cut"]]
 
 
 def prosody_rows_file(config: MacawConfig, recording_id: str) -> Path:
@@ -566,6 +572,9 @@ def sample_labels(
         first, last = coded[start], coded[min(start + size, len(coded)) - 1]
         batch = lines.iloc[first : last + 1]
         context = lines.iloc[max(0, first - cfg.context_units) : first]
+        if "piece" in lines.columns:
+            # what was said before a stretch cut out is no context for what follows it
+            context = context[context["piece"] == lines["piece"].iloc[first]]
         system, user = build_annotation_prompt(
             codebook, batch, context, allow_abstain=cfg.allow_abstain, show=cfg.show, notes=notes,
             examples=examples, reasons=cfg.reasons,

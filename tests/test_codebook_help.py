@@ -208,6 +208,11 @@ def described(system, user):
 
 
 class TestDraft:
+    @pytest.fixture(autouse=True)
+    def nothing_cut_out(self, monkeypatch):
+        # the stand-in settings have no project to find a recording's preparation in
+        monkeypatch.setattr(judge, "cuts_of", lambda config, rid: [])
+
     def test_units_are_described_then_gathered_into_codes_with_their_own_words_as_examples(self, monkeypatch):
         monkeypatch.setattr(judge, "load_transcript", transcript_of(TALK))
         lines = {"r1": judge.coding_units(PER_TRACK, RECORDING, "utterance")}

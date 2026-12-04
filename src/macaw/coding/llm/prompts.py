@@ -119,6 +119,8 @@ def _details(row, show: Sequence[str]) -> list[str]:
         gap = row.gap_before
         if getattr(row, "opens", False):
             timing = "opens an excerpt"
+        elif getattr(row, "after_cut", False):
+            timing = "follows a stretch cut out of the recording"
         elif pd.isna(gap):
             timing = "opens the conversation"
         elif gap < 0:

@@ -1155,5 +1155,6 @@ def test_no_pause_is_shown_across_a_stretch_cut_out_and_an_excerpt_opens_again_a
     })
     shown = part_lines(lines, pd.DataFrame(), 0.0, 20.0, cuts=[[5.0, 10.0]])
     assert shown["gap_before"].isna().tolist() == [True, False, True] and shown.loc[1, "gap_before"] == pytest.approx(1.0)
+    assert shown["after_cut"].tolist() == [False, False, True]
     assert part_lines(lines, pd.DataFrame(), 0.0, 20.0).loc[2, "gap_before"] == pytest.approx(8.0)
     assert excerpt_lines(shown, [(0.0, 20.0)], [[5.0, 10.0]])["opens"].tolist() == [True, False, True]

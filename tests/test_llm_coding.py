@@ -126,6 +126,12 @@ def no_waiting(monkeypatch):
     monkeypatch.setattr(backends_module.time, "sleep", lambda seconds: None)
 
 
+@pytest.fixture(autouse=True)
+def nothing_cut_out(monkeypatch):
+    # the stand-in settings have no project to find a recording's preparation in
+    monkeypatch.setattr(module, "cuts_of", lambda config, rid: [])
+
+
 def units(rows):
     frame = pd.DataFrame(rows, columns=["subject_id", "t_start", "t_end", "text"])
     frame["utterance_index"] = frame.groupby("subject_id").cumcount()
@@ -222,6 +228,20 @@ class TestUnitsAndPrompt:
         assert "id u0 |" not in user
         assert "overlaps the talk before by 0.5 s" in user
         assert "context |" not in user and "researcher" not in system
+
+    def test_a_stretch_cut_out_gives_no_pause_and_no_context_across_it(self, monkeypatch):
+        from llm_helpers import CountingBackend
+
+        monkeypatch.setattr(module, "load_transcript", transcript_of(TALK))
+        monkeypatch.setattr(module, "cuts_of", lambda config, rid: [[3.2, 3.8]])
+        found = coding_units(PER_TRACK, RECORDING, "utterance")
+        assert found["after_cut"].tolist() == [False, False, True] and pd.isna(found["gap_before"].iloc[2])
+        _, user = build_annotation_prompt(CODEBOOK, found.iloc[2:], None)
+        assert "at 4.0 s, lasts 1.0 s, follows a stretch cut out of the recording" in user
+        backend = CountingBackend(label_by_text_and_seed)
+        sample_labels(found, CODEBOOK, backend, LLMSection(model="tiny", n_samples=1, batch_size=1, context_units=5))
+        before_cut, after_cut = (next(user for user, _ in backend.calls if f"id {unit} |" in user) for unit in ("u1", "u2"))
+        assert "Earlier in the conversation" in before_cut and "Earlier in the conversation" not in after_cut
 
     def test_other_voices_and_people_not_coded_are_lines_without_an_id(self, monkeypatch):
         monkeypatch.setattr(module, "load_transcript", transcript_of(WITH_OTHER))
