@@ -82,9 +82,14 @@ def read_signals(config) -> dict[str, list[SignalFile]]:
         file = Path(name)
         if stream and file.suffix.lower() not in (".xdf", ".xdfz"):
             raise ConfigError(f"{path} line {line}: a stream is named, but {file.name} is not an XDF file; leave stream empty")
-        found.setdefault(recording, []).append(
-            SignalFile(recording, person, stage, file if file.is_absolute() else (path.parent / file).resolve(), stream)
-        )
+        item = SignalFile(recording, person, stage, file if file.is_absolute() else (path.parent / file).resolve(), stream)
+        # the key names the file's tables, so two rows sharing one would overwrite each other's
+        same = next((other for other in found.get(recording, []) if other.key == item.key), None)
+        if same is not None:
+            raise ConfigError(
+                f"{path} line {line}: {item.key} is also the name of {same.path.name} in {recording}; rename this stage or stream"
+            )
+        found.setdefault(recording, []).append(item)
     return found
 
 

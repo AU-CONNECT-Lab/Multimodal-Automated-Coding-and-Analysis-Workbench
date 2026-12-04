@@ -126,6 +126,10 @@ def test_the_signals_table_is_read_and_checked(project, tmp_path):
         (tmp_path / "signals.csv").write_text("recording,person,stage,file\n" + text + "\n", encoding="utf-8")
         with pytest.raises(ConfigError, match=reason):
             read_signals(config)
+    # stage raw_a and stage raw's stream a would write the same tables
+    (tmp_path / "signals.csv").write_text("recording,person,stage,file,stream\n003,,raw_a,a.snirf,\n003,,raw,b.xdf,a\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="all_raw_a is also the name of a.snirf"):
+        read_signals(config)
     (tmp_path / "signals.csv").write_text("recording,person,file\n003,child,a.snirf\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="no stage column"):
         read_signals(config)
