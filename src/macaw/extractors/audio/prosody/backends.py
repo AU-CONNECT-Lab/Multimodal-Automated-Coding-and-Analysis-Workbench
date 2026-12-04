@@ -28,13 +28,14 @@ def frame_times(n_samples: int, sr: float, step_s: float) -> np.ndarray:
 
 
 def loud_share(audio: np.ndarray, sr: float) -> float:
-    """The track's loud level (LOUD_PERCENTILE of its PEAK_WINDOW_S peaks) as a share of its loudest sample, for Praat's gates."""
+    """The track's loud level (LOUD_PERCENTILE of its PEAK_WINDOW_S peaks) as a share of its loudest sample, for Praat's gates;
+    windows of digital silence, such as a stretch cut out, are no sound recorded and are left out."""
     x = np.abs(np.asarray(audio, dtype=float))
     window = max(1, int(round(PEAK_WINDOW_S * sr)))
     if x.size < window or not x.max() > 0:
         return 1.0
     peaks = x[: x.size // window * window].reshape(-1, window).max(axis=1)
-    return float(np.percentile(peaks, LOUD_PERCENTILE) / x.max())
+    return float(np.percentile(peaks[peaks > 0], LOUD_PERCENTILE) / x.max())
 
 
 def _to_grid(values: np.ndarray, src_times: np.ndarray, target_times: np.ndarray) -> np.ndarray:

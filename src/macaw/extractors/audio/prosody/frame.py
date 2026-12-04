@@ -83,7 +83,7 @@ _ELSEWHERE = (
     "outside their transcribed words"
 )
 _FRAMES = f"Empty for {UNHEARD}, {_ELSEWHERE}. {OWN_WORDS}"
-_QUIET = "With Praat, a frame counts as silent when it stays below {share} of the track's loud level (the 99.5th percentile of its 10 ms peaks)."
+_QUIET = "With Praat, a frame counts as silent when it stays below {share} of the track's loud level (the 99.5th percentile of its 10 ms peaks, digital silence such as a stretch cut out left out)."
 _PITCHLESS = (
     "Empty in frames where no pitch was found: silence, unvoiced sound, or a voice outside prosody.f0_min_hz to f0_max_hz "
     f"(or the person's prosody.f0_range_by_role). {_QUIET.format(share='3%')} Also empty for {UNHEARD}, {_ELSEWHERE}. "
@@ -117,7 +117,7 @@ _MISSING = {
 @register_extractor
 class FrameProsodyExtractor(Extractor):
     name = "prosody.frame"
-    version = "0.4.0"
+    version = "0.4.1"
     scale = Scale.FRAME
     group = "prosody"
     config_sections = ("prosody", "segment", "text.diarization")

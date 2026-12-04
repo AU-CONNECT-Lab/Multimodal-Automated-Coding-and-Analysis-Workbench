@@ -43,6 +43,14 @@ def test_one_loud_knock_leaves_pitch_and_hnr_of_the_rest_of_the_track_as_they_we
     assert knocked_with_hnr == pytest.approx(with_hnr, abs=0.05)
 
 
+def test_digital_silence_cut_into_a_track_leaves_its_loud_level_as_it_was():
+    rng = np.random.default_rng(1)
+    talk = rng.normal(0, 0.1, SR * 20) * np.repeat(rng.uniform(0.2, 1.0, 200), SR // 10)
+    cut = talk.copy()
+    cut[SR * 4:SR * 8] = 0.0
+    assert loud_share(cut, SR) * np.abs(cut).max() == pytest.approx(loud_share(talk[np.r_[:SR * 4, SR * 8:SR * 20]], SR) * np.abs(cut).max())
+
+
 def test_the_loud_level_of_silence_or_of_a_too_short_track_leaves_praat_as_it_is():
     assert loud_share(np.zeros(SR), SR) == 1.0
     assert loud_share(np.ones(10), SR) == 1.0
@@ -55,4 +63,4 @@ def test_the_methods_text_says_how_the_silence_thresholds_were_taken():
     manifest.extend([spec])
     config = MacawConfig.model_validate({"project": {"name": "t", "raw_dir": "raw", "output_dir": "out"}})
     text = " ".join(" ".join(part) for part in describe(manifest, config).values())
-    assert "relative to the 99.5th percentile of the track's 10 ms peak amplitudes rather than to its maximum" in text
+    assert "relative to the 99.5th percentile of the track's 10 ms peak amplitudes, digital silence left out, rather than to its maximum" in text

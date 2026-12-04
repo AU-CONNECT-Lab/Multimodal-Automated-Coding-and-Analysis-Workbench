@@ -125,7 +125,7 @@ def load_turns(config, recording_id: str):
 @register_extractor
 class VoiceReportExtractor(Extractor):
     name = "prosody.voice_report"
-    version = "0.8.0"
+    version = "0.8.1"
     scale = Scale.EVENT
     group = "prosody"
     config_sections = ("prosody", "turns", "segment", "text.diarization")

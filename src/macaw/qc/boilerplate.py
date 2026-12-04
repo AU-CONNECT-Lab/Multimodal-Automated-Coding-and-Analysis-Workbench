@@ -585,7 +585,7 @@ def _frame(config, spec, names) -> str:
         measured.append("formants F1 to F4")
     gate = (
         " Praat's silence thresholds for pitch (3%) and harmonicity (10%) were taken relative to the 99.5th percentile of "
-        "the track's 10 ms peak amplitudes rather than to its maximum, so that a single loud sound did not leave the rest "
+        "the track's 10 ms peak amplitudes, digital silence left out, rather than to its maximum, so that a single loud sound did not leave the rest "
         "of the track below them."
     ) if spec.backend == "parselmouth" else ""
     return (
@@ -624,7 +624,7 @@ def _voice_report(config, spec, names) -> str:
         "APQ5, APQ11, DDA) with Praat's standard settings (periods 0.1 to 20 ms, period factor 1.3, amplitude factor "
         "1.6); the mean harmonics-to-noise ratio; and smoothed cepstral peak prominence [hillenbrand1996] with a "
         "least-squares straight trend line. Praat's silence thresholds for pitch (3%) and harmonicity (10%) were taken "
-        "relative to the 99.5th percentile of the whole track's 10 ms peak amplitudes rather than to the turn's maximum."
+        "relative to the 99.5th percentile of the whole track's 10 ms peak amplitudes, digital silence left out, rather than to the turn's maximum."
         + f" On a participant's own track, the parts of a turn {_OWN_WORDS} were measured, joined end to end."
         + (" For a participant heard only on the shared microphone, the stretches of a turn where their voice was the "
            "only one were measured, joined end to end." if _shared(config) else "")
