@@ -85,7 +85,7 @@ class LLMBackend(Backend):
     # called from several threads at once when concurrency is above 1: nothing of one request is kept on the instance
     def complete(self, system: str, user: str, *, seed: int | None = None, images: Sequence[bytes] = ()) -> LLMResponse:
         """images are JPEG pictures for a model that reads them: each in place of a picture mark in user where it holds one
-        for each, else after the text."""
+        for each, else where the backend puts them (after the text on OpenAI-compatible servers, before it for Anthropic)."""
         raise NotImplementedError
 
     def reads_pictures(self) -> bool | None:

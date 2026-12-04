@@ -366,7 +366,7 @@ class RatingExtractor(Extractor):
                         scale, asked, people=people, minutes=(end - start) / 60.0, show=cfg.show, notes=told, reasons=cfg.reasons,
                         evidence=own.evidence, examples=examples.get(scale.scale, ()), excerpts=marked is not None,
                         start=start, end=end, frames=frames, every_s=own.frames.every_s if own.frames else None,
-                        cropped=bool(shot) and shot.crop["source"] in (PEOPLE, GIVEN),
+                        cropped={PEOPLE: "people", GIVEN: "box"}.get(shot.crop["source"]) if shot else None,
                         spans=marked.get(scale.scale, []) if marked is not None else None,
                     )
                     pictures = tuple(shot.pictures[name] for name in PICTURE_MARK.findall(user)) if shot else ()

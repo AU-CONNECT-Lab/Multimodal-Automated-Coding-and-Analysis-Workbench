@@ -116,11 +116,15 @@ class TestPrompt:
         frames = [(0.0, "f00001.jpg"), (2.0, "f00002.jpg"), (4.0, "f00003.jpg")]
         asked = [
             build_rating_prompt(scale, shown_lines(), people=["parent", "child"], minutes=1.0, show=["timing"], start=0.0, end=60.0,
-                                frames=frames, every_s=2.0, cropped=True)
+                                frames=frames, every_s=2.0, cropped="people")
             for scale in read_scales_from(SCALES).scales
         ]
         system, user = asked[0]
         assert "one every 2 s, cropped to the people" in system
+        boxed, _ = build_rating_prompt(read_scales_from(SCALES).scales[0], shown_lines(), people=["parent", "child"], minutes=1.0,
+                                       show=["timing"], start=0.0, end=60.0, frames=frames, every_s=2.0, cropped="box")
+        # a box given by hand may hold a table or leave a researcher out, not the people as such
+        assert "cropped to a set part of the picture" in boxed and "to the people" not in boxed
         body = user[: user.index("Rate the conversation")]
         order = [body.index(text) for text in (
             "[t=0.0 s]\n<frame f00001.jpg>", "How was school today?", "[t=2.0 s]\n<frame f00002.jpg>", "It was fine.",

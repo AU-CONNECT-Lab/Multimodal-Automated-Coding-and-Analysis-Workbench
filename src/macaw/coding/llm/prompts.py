@@ -153,12 +153,13 @@ def build_rating_prompt(
     end: float | None = None,
     frames: Sequence[tuple[float, str]] = (),
     every_s: float | None = None,
-    cropped: bool = False,
+    cropped: str | None = None,
     spans: Sequence[tuple[float, float]] | None = None,
 ) -> tuple[str, str]:
     """Returns (system, user). lines carry speaker (a role), t_start and t_end on the recording's clock, gap_before, text
     and the voice items of show, with evidence the line number each is shown with, and with excerpts opens, true on the
-    first line of each excerpt. frames are (moment, file name) on the same clock, each put before the lines that start
+    first line of each excerpt. frames are (moment, file name) on the same clock, cut round the people or to a box as
+    cropped says, each put before the lines that start
     between it and the next, a mark in the text standing for its picture; with excerpts, spans group them with their lines.
     Only the end of the user part names the scale, so every scale asked about one conversation starts the same and a
     server can reuse what it read; examples follow the scale."""
@@ -182,7 +183,7 @@ def build_rating_prompt(
             "not be measured is left out."
         )
     if frames:
-        crop = ", cropped to the people" if cropped else ""
+        crop = {"people": ", cropped to the people", "box": ", cropped to a set part of the picture"}.get(cropped or "", "")
         label = "its number and its time" if evidence else "its time"
         system.append(
             f"Frames of the video come between the lines, one every {every_s:g} s{crop}. Each follows a line giving {label} "
