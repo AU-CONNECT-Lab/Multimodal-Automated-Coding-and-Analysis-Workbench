@@ -244,3 +244,25 @@ def test_two_files_of_a_run_ending_a_few_samples_apart_give_one_events_table():
     assert same_run_events(raw, processed)["duration"].tolist() == [2.0, 10.0]
     assert same_run_events(raw, raw.assign(onset=[1.0, 49.0])) is None
     assert same_run_events(raw, raw.iloc[:1]) is None
+
+
+def test_a_person_s_files_placed_apart_get_rows_of_their_own(monkeypatch, tmp_path):
+    from macaw.interface.pages import signals as page
+    from macaw.media.align import AlignResult
+    from macaw.signals import align
+    from macaw.signals.table import SignalFile
+
+    files = [SignalFile("003", "child", stage, tmp_path / f"{stage}.snirf") for stage in ("raw", "preproc")]
+    found = {
+        "child_raw": AlignResult(reference="recording", target="child_raw", offset_s=10.0, confidence=1.0, method=align.MARKERS),
+        # a cut copy placed by its own events, with a doubt of its own
+        "child_preproc": AlignResult(reference="recording", target="child_preproc", offset_s=130.0, confidence=1.0,
+                                     method=align.MARKERS, doubt="the marked events disagree by up to 0.8 s"),
+    }
+    monkeypatch.setattr(align, "signal_offsets", lambda own, rid: found)
+    own = SimpleNamespace(signals=SimpleNamespace(review="flagged", min_confidence=0.3, min_agreement=0.5))
+    card = str(page.offsets_card(own, "003", files))
+    # each row's Keep and typed offset reach its own file only
+    assert "'files': 'child_raw'" in card and "'files': 'child_preproc'" in card and "child_raw,child_preproc" not in card
+    found["child_preproc"] = AlignResult(reference="recording", target="child_preproc", offset_s=10.0, confidence=1.0, method=align.MARKERS)
+    assert "child_raw,child_preproc" in str(page.offsets_card(own, "003", files))

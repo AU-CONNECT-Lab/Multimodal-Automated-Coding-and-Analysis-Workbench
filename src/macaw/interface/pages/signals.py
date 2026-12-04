@@ -367,9 +367,18 @@ def offsets_card(own, rid: str, files):
     from macaw.signals.table import EVERYONE
 
     offsets = signal_offsets(own, rid)
-    clocks: dict[str, list] = {}
+
+    def placed(item):
+        result = offsets.get(item.key)
+        if result is None:
+            return None
+        offset, scale = file_clock(result)
+        return result.method, result.accepted, result.doubt, needs_person(result, own.signals), round(offset, 3), round(scale, 9)
+
+    # files on one clock share a row only where they were placed alike, as a cut copy placed by its own events need not be
+    clocks: dict[tuple, list] = {}
     for item in files:
-        clocks.setdefault(item.clock, []).append(item)
+        clocks.setdefault((item.clock, placed(item)), []).append(item)
     rows = []
     for items in clocks.values():
         result = offsets.get(items[0].key)
@@ -395,7 +404,7 @@ def offsets_card(own, rid: str, files):
         "Where each file sits",
         ui.table(["Who", "Files", "Offset (s)", "Found", "", ""], rows),
         desc="Recording time = the file's own time + the offset. Files on one row share a clock (a person's SNIRF files, an XDF "
-             "file's streams), so one offset sets them all; type another to set it by hand.",
+             "file's streams) and were placed alike, so one offset sets them all; type another to set it by hand.",
     )
 
 
