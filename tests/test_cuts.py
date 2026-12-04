@@ -61,16 +61,26 @@ def test_prep_silences_the_stretches_cut_out_and_keeps_them(project, monkeypatch
     notes = [warning for warning in result.warnings if warning.check == "cut_out"]
     assert "1 stretch(es) cut out" in notes[0].message and "2.0 s of the 9.0 s analysed" in notes[0].message
     assert notes[1].severity == "warn" and "cut at 6.0 s marks a moment" in notes[1].message
+    cut_out = result.rows[result.rows["feature"] == "cut_out_s"]
+    assert list(cut_out["value"]) == [2.0] and "cut_out_s" in {spec.name for spec in result.specs}
 
 
-def test_only_a_recording_with_stretches_cut_out_has_them_in_its_key(project):
-    config = project.resolved()
-    extractor, recording = MediaPrepExtractor(config), build_recording("003", config)
-    assert extractor.extra_key(recording) == ""
+def test_only_a_recording_with_stretches_cut_out_has_them_in_every_step_s_key(project):
+    from macaw.execution.runner import task_key
+
+    def keys():
+        config = project.resolved()
+        recording = build_recording("003", config)
+        return [task_key(config, step, recording) for step in ("prep.media", "segments.summary")]
+
+    before = keys()
+    project.mark("003,talk,2,4,")
+    assert keys() == before
     project.mark("003,cut,2,4,")
-    before = MediaPrepExtractor(project.resolved()).extra_key(recording)
+    cut = keys()
     project.mark("003,cut,2,4.5,")
-    assert before == "[[2.0, 4.0]]" and MediaPrepExtractor(project.resolved()).extra_key(recording) != before
+    moved = keys()
+    assert all(a != b for a, b in zip(before, cut)) and all(a != b for a, b in zip(cut, moved))
 
 
 def test_cutting_out_everything_is_refused(project, monkeypatch, tmp_path):
@@ -147,3 +157,21 @@ def test_a_recording_with_stretches_cut_out_needs_the_prepared_copies(project, t
                                 "cuts": [[10.0, 20.0]]}), encoding="utf-8")
     with pytest.raises(ConfigError, match="turn video.normalise on"):
         VideoPrepExtractor(config).run(build_recording("003", config), tmp_path / "work")
+
+
+def test_a_frame_in_a_cut_is_not_written_whatever_step_made_it(monkeypatch):
+    import pandas as pd
+
+    from macaw.execution import runner
+    from macaw.extractors.base import ExtractorResult
+    from macaw.store.schema import Scale
+
+    rows = pd.DataFrame({
+        "scale": [Scale.FRAME.value, Scale.FRAME.value, Scale.FRAME.value, Scale.RECORDING.value],
+        "t_start": [19.0, 25.0, 30.0, 0.0], "feature": ["x", "x", "x", "y"], "value": [1.0, 2.0, 3.0, 4.0],
+    })
+    monkeypatch.setattr(runner, "cuts_of", lambda config, rid: [[20.0, 30.0]])
+    kept = runner._without_cut_frames(ExtractorResult(rows=rows), None, "r").rows
+    assert list(kept["value"]) == [1.0, 3.0, 4.0]
+    monkeypatch.setattr(runner, "cuts_of", lambda config, rid: [])
+    assert len(runner._without_cut_frames(ExtractorResult(rows=rows), None, "r").rows) == 4

@@ -28,6 +28,7 @@ from macaw.media.align import (
 )
 from macaw.media.ffmpeg import HDR_TRANSFERS, decode_audio, has_filter, normalise_video, run_ffmpeg
 from macaw.media.probe import frame_rate, is_variable_rate, picture_lead, probe
+from macaw.project.cuts import cut_seconds, kept_seconds, kept_spans
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -83,9 +84,18 @@ class PrepInfo:
             "cuts": self.cuts,
         }
 
-    def kept_s(self) -> float:
-        """The length of the analysed part less what was cut out of it."""
-        return self.duration_s - sum(end - start for start, end in self.cuts)
+    @property
+    def window(self) -> tuple[float, float]:
+        return (self.t_origin_s, self.t_origin_s + self.duration_s)
+
+    def kept(self) -> list[tuple[float, float]]:
+        """The pieces of the analysed part outside every stretch cut out."""
+        return kept_spans(self.cuts, *self.window)
+
+    def kept_s(self, start: float | None = None, end: float | None = None) -> float:
+        """The length of the analysed part, or of start to end, less what was cut out of it."""
+        low, high = self.window
+        return kept_seconds(self.cuts, low if start is None else start, high if end is None else end)
 
 
 def prep_info_path(config, recording_id: str) -> Path:
@@ -103,6 +113,14 @@ def load_prep(config, recording_id: str) -> PrepInfo:
         )
     payload = json.loads(path.read_text(encoding="utf-8"))
     return PrepInfo(root=root, **payload)
+
+
+def cuts_of(config, recording_id: str) -> list[list[float]]:
+    """The stretches prep.media cut out of this recording, on the recording clock; none before it has run."""
+    path = prep_info_path(config, recording_id)
+    if not path.is_file():
+        return []
+    return json.loads(path.read_text(encoding="utf-8")).get("cuts", [])
 
 
 def load_video_prep(config, recording_id: str) -> dict[str, dict]:
@@ -277,8 +295,13 @@ def _window(recording: Recording) -> tuple[float, float]:
     return start, end
 
 
+CUT_OUT = "cut_out_s"
 _SPECS = {
     "media_duration_s": ("Length of the prepared task window.", "s"),
+    CUT_OUT: (
+        "Seconds of the analysed part, or of the segment, that lie in the stretches segment.cut_marks names: silent in the "
+        "prepared tracks, black in the prepared videos and left out of every measure.", "s",
+    ),
     "n_media": ("Playable files found for this recording.", "count"),
     "n_audio_tracks": ("Per-subject audio tracks prepared.", "count"),
     "track_offset_s": ("Seconds added to this track's clock to reach recording time.", "s"),
@@ -288,6 +311,7 @@ _SPECS = {
 _SAME_IN_SEGMENTS = "Empty only in segments, which do not repeat it: the files are the same throughout the recording."
 _NO_OWN_TRACK = "Empty for a person no device with sound hears alone, and in segments, which do not repeat it."
 _MISSING = {
+    CUT_OUT: "Empty for a recording with no stretch cut out of its analysed part. 0 means a segment none of whose time was cut out.",
     "n_audio_tracks": f"{_SAME_IN_SEGMENTS} 0 means no device with sound hears one person alone, as with only a shared microphone.",
     "track_offset_s": (
         f"{_NO_OWN_TRACK} 0 means this device is the reference the others are aligned to, or was taken to start with it: "
@@ -387,13 +411,6 @@ class MediaPrepExtractor(Extractor):
             recording.recording_id
         )
         return path if path.is_file() else None
-
-    def extra_key(self, recording: Recording) -> str:
-        from macaw.project.marks import cut_spans
-
-        # where the stretches cut out lie; nothing for a recording without, so its key stays as it was
-        spans, _ = cut_spans(self.config, recording.recording_id)
-        return json.dumps([[round(a, 3), round(b, 3)] for a, b in spans]) if spans else ""
 
     def run(self, recording: Recording, workspace: Path) -> ExtractorResult:
         """Reads the offset table produced by `macaw align`; it does not estimate offsets."""
@@ -496,8 +513,8 @@ class MediaPrepExtractor(Extractor):
         artifacts[PREP_INFO_NAME] = info_path
 
         return ExtractorResult(
-            rows=self._rows(recording, start, end, len(tracks)),
-            specs=self._specs(),
+            rows=self._rows(recording, start, end, len(tracks), cuts),
+            specs=self._specs(bool(cuts)),
             artifacts=artifacts,
             warnings=warnings,
         )
@@ -602,10 +619,16 @@ class MediaPrepExtractor(Extractor):
                 )
 
     def summarise(self, recording: Recording, start_s: float, end_s: float) -> pd.DataFrame | None:
-        # its rows describe the files, which are the same in every segment
-        return empty_frame(LONG_TABLE_SCHEMA)
+        # its rows describe the files, which are the same in every segment, but for the time cut out of each
+        cuts = cuts_of(self.config, recording.recording_id)
+        if not cuts:
+            return empty_frame(LONG_TABLE_SCHEMA)
+        return build_long_rows(
+            values=pd.DataFrame({"t_start": [start_s], "t_end": [end_s], CUT_OUT: [cut_seconds(cuts, start_s, end_s)]}),
+            recording_id=recording.recording_id, source=self.name, scale=Scale.RECORDING, entities=recording.entities(),
+        )
 
-    def _rows(self, recording: Recording, start: float, end: float, n_tracks: int):
+    def _rows(self, recording: Recording, start: float, end: float, n_tracks: int, cuts=()):
         entities = recording.entities()
         common = dict(
             recording_id=recording.recording_id,
@@ -623,6 +646,7 @@ class MediaPrepExtractor(Extractor):
                         "media_duration_s": [end - start],
                         "n_media": [float(len(recording.media))],
                         "n_audio_tracks": [float(n_tracks)],
+                        **({CUT_OUT: [cut_seconds(cuts, start, end)]} if cuts else {}),
                     }
                 ),
                 **common,
@@ -649,7 +673,7 @@ class MediaPrepExtractor(Extractor):
             )
         return concat_long_tables(frames)
 
-    def _specs(self) -> list[FeatureSpec]:
+    def _specs(self, cut: bool = False) -> list[FeatureSpec]:
         return [
             FeatureSpec(
                 name=name,
@@ -663,6 +687,7 @@ class MediaPrepExtractor(Extractor):
                 validation="none",
             )
             for name, (description, unit) in _SPECS.items()
+            if cut or name != CUT_OUT
         ]
 
 

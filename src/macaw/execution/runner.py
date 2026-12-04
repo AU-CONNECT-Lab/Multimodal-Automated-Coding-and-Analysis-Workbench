@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from macaw.config.hashing import hash_extractor_config, hash_value
@@ -24,8 +24,11 @@ from macaw.execution.lock import run_lock
 from macaw.execution.output_checker import completed_tasks, load_rules
 from macaw.extractors import get_extractor
 from macaw.extractors.base import Phase, QCWarning, distribution_version
+from macaw.extractors.prep import cuts_of
+from macaw.project.cuts import in_cuts
 from macaw.project.layout import layout_for, new_execution_id
 from macaw.project.manifest import FeatureManifest, merge_manifests, write_manifest
+from macaw.project.marks import cut_spans
 from macaw.project.recording import build_recording, detect_recordings, parse_recordings_input, recording_entities
 from macaw.project.segments import SUMMARY_STEP
 from macaw.project.segments import check_recordings as check_segment_recordings
@@ -35,7 +38,7 @@ from macaw.store import body_model as body_model_store
 from macaw.store import cache as cache_store
 from macaw.store import keypoints as keypoints_store
 from macaw.store import longtable as longtable_store
-from macaw.store.schema import LONG_TABLE_SCHEMA
+from macaw.store.schema import LONG_TABLE_SCHEMA, Scale
 
 
 @dataclass
@@ -314,15 +317,18 @@ def _make_key(config, cls, extractor, recording, config_hash):
     extra = extractor.extra_key(recording)
     used, files = _backends_used(extractor, recording)
     script = code_file_of(cls)
+    spans = cut_spans(config, recording.recording_id)[0] if config is not None else []
     return cache_store.make_key(
         extractor=cls.name,
         extractor_version=cls.version,
         inputs=[*extractor.inputs_for(recording), *([script] if script else []), *files],
         # the rows carry the recording's id, so two recordings with the same files must not share an entry;
         # who takes part decides what many steps look for (how many voices, whose rows) without being a section of theirs;
-        # a new column in the long table makes every step write its rows again
+        # a new column in the long table makes every step write its rows again;
+        # moving a stretch cut out runs the whole recording again, and a recording without one keeps its key
         config_hash=hash_value(
             [config_hash, recording.recording_id, [subject.subject_id for subject in recording.subjects], extra, used, list(LONG_TABLE_SCHEMA)]
+            + ([[[round(a, 3), round(b, 3)] for a, b in spans]] if spans else [])
         ),
     )
 
@@ -625,7 +631,7 @@ def run_task(
         with tempfile.TemporaryDirectory(
             prefix=f"macaw_{_slug(task_id)}_", dir=config.project.scratch_dir or None
         ) as workspace:
-            result = extractor.run(recording, Path(workspace))
+            result = _without_cut_frames(extractor.run(recording, Path(workspace)), config, recording_id)
             payload = Path(workspace) / "_payload"
             _write_result(layout, recording_id, extractor_name, result, execution_id, config_hash)
             if caching:
@@ -679,6 +685,16 @@ def _clear_own(layout, recording_id: str, extractor: str) -> None:
     for _, path in _own_files(layout, recording_id, extractor):
         path.unlink(missing_ok=True)
     shutil.rmtree(layout.artifacts_dir(recording_id, extractor), ignore_errors=True)
+
+
+def _without_cut_frames(result, config, recording_id: str):
+    """A frame in a stretch cut out was not analysed, so no step's series holds it, a custom step's included."""
+    cuts = cuts_of(config, recording_id)
+    rows = result.rows
+    if not cuts or rows is None or rows.empty:
+        return result
+    dropped = (rows["scale"].astype(str) == Scale.FRAME.value).to_numpy() & in_cuts(rows["t_start"].to_numpy(dtype=float), cuts)
+    return replace(result, rows=rows[~dropped].reset_index(drop=True)) if dropped.any() else result
 
 
 def _write_result(layout, recording_id, extractor, result, execution_id, config_hash) -> None:

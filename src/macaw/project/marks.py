@@ -49,6 +49,18 @@ def read_marks(config) -> dict[str, list[Mark]]:
     path = marks_path(config)
     if not path.is_file():
         return {}
+    # every task's key looks here, so a table is parsed again only once its bytes change
+    key = (str(path.resolve()), path.read_bytes())
+    if key not in _READ:
+        _READ.clear()
+        _READ[key] = _parse(path)
+    return {recording: list(marks) for recording, marks in _READ[key].items()}
+
+
+_READ: dict[tuple, dict[str, list[Mark]]] = {}
+
+
+def _parse(path: Path) -> dict[str, list[Mark]]:
     found: dict[str, list[Mark]] = {}
     for index, row in _read_frame(path).iterrows():
         line = index + 2   # the header is line 1
