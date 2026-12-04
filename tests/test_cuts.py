@@ -83,6 +83,25 @@ def test_only_a_recording_with_stretches_cut_out_has_them_in_every_step_s_key(pr
     assert all(a != b for a, b in zip(before, cut)) and all(a != b for a, b in zip(cut, moved))
 
 
+def test_naming_the_marks_to_cut_leaves_a_recording_without_them_as_it_was(project):
+    from macaw.config.hashing import hash_extractor_config
+    from macaw.execution.runner import task_key
+
+    # steps whose settings include the segment section
+    steps = ("prep.media", "text.diarize", "prosody.frame", "motion.mea", "face.au", "gaze.target")
+
+    def keys(names):
+        data = yaml.safe_load(project.config.read_text(encoding="utf-8"))
+        data["segment"] = {"cut_marks": names}
+        project.config.write_text(yaml.safe_dump(data), encoding="utf-8")
+        config = project.resolved()
+        return [task_key(config, "prep.media", build_recording("003", config))] + [hash_extractor_config(config, step) for step in steps]
+
+    # another recording has a stretch cut out; this one has none
+    project.mark("004,cut,1,2,", "003,talk,2,4,")
+    assert keys([]) == keys(["cut"]) == keys(["cut", "skip"])
+
+
 def test_cutting_out_everything_is_refused(project, monkeypatch, tmp_path):
     from macaw.exceptions import UnreadableMediaError
 

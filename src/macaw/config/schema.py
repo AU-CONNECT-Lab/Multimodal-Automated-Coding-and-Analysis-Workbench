@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
-from macaw.config.fields import added
+from macaw.config.fields import added, unhashed
 
 
 class _Section(BaseModel):
@@ -284,8 +284,8 @@ class SegmentSection(_Section):
     task_start_s: float | None = None
     task_end_s: float | None = None
     keep_last_s: float | None = Field(default=None, gt=0)
-    # marks with these names are stretches cut out of the analysis
-    cut_marks: list[str] = added(default_factory=list)
+    # marks with these names are stretches cut out of the analysis; a recording's own stretches are in its keys
+    cut_marks: list[str] = unhashed(default_factory=list)
 
     @model_validator(mode="after")
     def _one_start(self) -> "SegmentSection":

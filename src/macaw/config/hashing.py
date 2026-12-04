@@ -8,7 +8,7 @@ from typing import Any, Sequence
 
 from pydantic import BaseModel
 
-from macaw.config.fields import HASHED_WHEN_SET
+from macaw.config.fields import HASHED_WHEN_SET, NEVER_HASHED
 from macaw.config.schema import CONTENT_HASHED_PATHS, MacawConfig
 
 HASH_LENGTH = 12
@@ -77,12 +77,12 @@ def _prepared_and_left_out(config: MacawConfig) -> tuple[dict[str, Any], set[str
 
 
 def _leave_out_unset(value: Any, data: Any, path: str, left_out: set[str]) -> None:
-    """Drops each key added later that still holds its default, so adding it changed no cache key."""
+    """Drops each key added later that still holds its default, so adding it changed no cache key, and each key never hashed."""
     if isinstance(value, BaseModel):
         for name, field in type(value).model_fields.items():
             inner, dotted = getattr(value, name), f"{path}{name}"
-            marked = isinstance(field.json_schema_extra, dict) and field.json_schema_extra.get(HASHED_WHEN_SET)
-            if marked and inner == field.get_default(call_default_factory=True):
+            extra = field.json_schema_extra if isinstance(field.json_schema_extra, dict) else {}
+            if extra.get(NEVER_HASHED) or (extra.get(HASHED_WHEN_SET) and inner == field.get_default(call_default_factory=True)):
                 data.pop(name, None)
                 left_out.add(dotted)
             else:

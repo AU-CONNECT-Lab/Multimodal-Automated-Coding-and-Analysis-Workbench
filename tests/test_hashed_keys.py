@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from macaw.config.fields import added
+from macaw.config.fields import added, unhashed
 from macaw.config.hashing import hash_full, hash_section, hash_sections
 
 
@@ -64,11 +64,22 @@ def test_once_set_it_changes_the_keys_that_read_it():
     assert hash_sections(plain, names) != hash_sections(after(gpu_workers=2), names)
 
 
+class WindowCut(WindowLater):
+    cut_marks: list[str] = unhashed(default_factory=list)
+
+
+def test_a_key_never_hashed_changes_no_key_whatever_it_holds():
+    plain = WindowCut()
+    for value in ([], ["cut"], ["cut", "skip"]):
+        assert hash_full(WindowCut(cut_marks=value)) == hash_full(plain)
+        assert hash_sections(WindowCut(cut_marks=value), ["start_s", "cut_marks"]) == hash_sections(plain, ["start_s"])
+
+
 def settings_keys() -> dict[str, bool]:
-    """Section.key of every settings key -> whether it is declared with added()."""
+    """Section.key of every settings key -> whether it is declared with added() or unhashed()."""
     import typing
 
-    from macaw.config.fields import HASHED_WHEN_SET
+    from macaw.config.fields import HASHED_WHEN_SET, NEVER_HASHED
     from macaw.config.schema import MacawConfig
 
     found: dict[str, bool] = {}
@@ -79,7 +90,8 @@ def settings_keys() -> dict[str, bool]:
             return
         seen.add(model)
         for name, field in model.model_fields.items():
-            found[f"{model.__name__}.{name}"] = isinstance(field.json_schema_extra, dict) and bool(field.json_schema_extra.get(HASHED_WHEN_SET))
+            extra = field.json_schema_extra if isinstance(field.json_schema_extra, dict) else {}
+            found[f"{model.__name__}.{name}"] = bool(extra.get(HASHED_WHEN_SET) or extra.get(NEVER_HASHED))
             kinds = [field.annotation]
             while kinds:
                 kind = kinds.pop()
