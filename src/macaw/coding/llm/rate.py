@@ -130,7 +130,7 @@ class RatingExtractor(Extractor):
     """Never registered itself: each version under coding.ratings is a step of its own."""
 
     name = "coding.rate"
-    version = "0.5.2"
+    version = "0.5.3"
     scale = Scale.RECORDING
     group = "coding"
     requires = (ASRExtractor.name, MediaPrepExtractor.name)
