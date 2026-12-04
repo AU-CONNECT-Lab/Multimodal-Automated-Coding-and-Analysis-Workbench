@@ -12,7 +12,7 @@ from macaw.exceptions import BackendNotAvailableError, ConfigError, ExternalTool
 from macaw.extractors import register_extractor
 from macaw.extractors.base import Extractor, ExtractorResult, QCWarning
 from macaw.extractors.prep import MediaPrepExtractor, VideoPrepExtractor, apply_prep_timing
-from macaw.project.cuts import in_cuts
+from macaw.project.cuts import in_cuts, piece_of
 from macaw.project.layout import layout_for
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
@@ -125,6 +125,7 @@ class MEAExtractor(Extractor):
             energy, size = frame_difference_energy(item.frames_path, rois, threshold=cfg.threshold, frames=(first, stop))
             energy["t"] = energy["frame"] / fps + item.offset_s
             energy = energy[(energy["t"] >= start) & (energy["t"] <= end)].copy()
+            hidden = np.zeros(len(energy), dtype=bool)
             if prep.cuts:
                 # a frame cut out, or the first after one, differs from a black picture, not from what was filmed
                 times = energy["t"].to_numpy(dtype=float)
@@ -153,7 +154,7 @@ class MEAExtractor(Extractor):
                 )
             first_frame = energy["whole_picture"].isna()
             for subject_id in rois:
-                series = smooth(energy[subject_id], round(cfg.smoothing_s * fps))
+                series = smooth(energy[subject_id], round(cfg.smoothing_s * fps), piece_of(energy["t"], prep.cuts)).mask(hidden)
                 if not (series > 0).any():
                     warnings.append(
                         self._warning(recording, subject_id, "warn", f"{item.name}: nothing moved in this person's region")
@@ -290,8 +291,10 @@ def _clip(roi: tuple[int, int, int, int], width: int, height: int) -> tuple[int,
     return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
 
 
-def smooth(series: pd.Series, n_frames: int) -> pd.Series:
-    """Centred moving average over n_frames; under two frames leaves the series as it is."""
+def smooth(series: pd.Series, n_frames: int, pieces=None) -> pd.Series:
+    """Centred moving average over n_frames within each part kept (pieces, by row); under two frames leaves the series as it is."""
     if n_frames < 2:
         return series
-    return series.rolling(n_frames, center=True, min_periods=1).mean()
+    if pieces is None:
+        return series.rolling(n_frames, center=True, min_periods=1).mean()
+    return series.groupby(np.asarray(pieces), sort=False).transform(lambda part: part.rolling(n_frames, center=True, min_periods=1).mean())

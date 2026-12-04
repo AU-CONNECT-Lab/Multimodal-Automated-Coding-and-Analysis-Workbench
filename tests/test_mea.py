@@ -93,6 +93,11 @@ class TestSmooth:
     def test_a_centred_mean(self):
         assert smooth(pd.Series([0.0, 3.0, 0.0, 0.0]), 3).tolist() == pytest.approx([1.5, 1.0, 1.0, 0.0])
 
+    def test_each_part_kept_is_smoothed_on_its_own(self):
+        series = pd.Series([0.0, 3.0, 0.0, 6.0, 0.0])
+        # a cut between the third and fourth frames
+        assert smooth(series, 3, [0, 0, 0, 1, 1]).tolist() == pytest.approx([1.5, 1.0, 1.5, 3.0, 3.0])
+
 
 def media(path, subject_id=None, offset_s=0.0):
     return video_file(path, (subject_id,) if subject_id else ("parent", "child"), fps=FPS, offset_s=offset_s)
@@ -236,3 +241,25 @@ def test_a_stretch_cut_out_is_neither_movement_nor_a_jump_nor_a_stall(monkeypatc
     # the frames cut out and the first after them differ from black, not from what the person did
     assert all(np.isnan(by_frame[frame]) for frame in range(8, 13)) and by_frame[13] > 0 and by_frame[7] > 0
     assert not any("whole picture changed" in w.message or "same picture" in w.message for w in result.warnings)
+
+
+def test_smoothing_stays_within_each_part_kept(monkeypatch, tmp_path):
+    def black_from_8_to_11(frame, image):
+        if not 8 <= frame < 12:
+            image[:] = 120
+            blinking_left(frame, image)
+
+    video = write_video(tmp_path / "room.avi", black_from_8_to_11)
+    monkeypatch.setattr(mea_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[[0.8, 1.2]], t_origin_s=0.0, duration_s=1.9))
+    extractor = MEAExtractor(SimpleNamespace(motion=MotionSection(threshold=10, smoothing_s=1.4)))
+    rows = extractor.run(recording([media(video)], {"parent": (0, 0, 160, 240), "child": (160, 0, 160, 240)}), tmp_path).rows
+    parent = rows[rows.subject_id == "parent"]
+
+    def by_frame(feature):
+        own = parent[parent.feature == feature]
+        return dict(zip((own.t_start * FPS).round().astype(int), own.value))
+
+    raw, smoothed = by_frame("motion_energy_raw"), by_frame("motion_energy")
+    # 14 frames about frame 7 reach frame 13, after the cut; only those before it count
+    assert smoothed[7] == pytest.approx(np.nanmean([raw[frame] for frame in range(0, 8)]))
+    assert all(np.isnan(smoothed[frame]) for frame in range(8, 13))
