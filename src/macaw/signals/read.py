@@ -59,6 +59,8 @@ class SignalReadExtractor(Extractor):
     scale = Scale.RECORDING
     group = "signals"
     phase = Phase.PREP
+    # pyxdf settles an XDF file's times, smoothing them and mending clock resets
+    packages = ("pyxdf", "h5py")
 
     @classmethod
     def wanted_by_default(cls, config) -> bool:

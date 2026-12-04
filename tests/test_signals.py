@@ -196,3 +196,9 @@ def test_a_snirf_holding_two_measurements_is_refused_not_read_as_its_first(tmp_p
         handle.copy(handle[copy], parent, name=group)
     with pytest.raises(UnreadableSignalError, match=f"holds 2 .*{group}"):
         read_snirf(path)
+
+
+def test_the_readers_versions_decide_the_read():
+    from macaw.signals.read import SignalReadExtractor
+
+    assert {"pyxdf", "h5py"} <= set(SignalReadExtractor.packages)
