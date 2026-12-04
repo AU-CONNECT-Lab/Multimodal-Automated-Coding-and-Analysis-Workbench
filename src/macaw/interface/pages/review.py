@@ -654,8 +654,10 @@ def _objects(config, layout, recording):
                 status = ui.pill(f"kept by {kept.split(' ')[0]}" if kept else "clear", "ok")
             share = f"{entry['found'] / entry['frames']:.0%}" if entry.get("frames") else ""
             gap = f"{entry['longest_gap_s']:g}" if entry.get("frames") else ""
+            # where it was looked for again by name beside a stretch cut out, each a time of its own
+            starts_at = [seek(entry["t"]), *[part for again in entry.get("again", []) for part in (" ", seek(again["t"]))]] if "t" in entry else ""
             rows.append([
-                camera, name, seek(entry["t"]) if "t" in entry else "", entry["from"], share, gap, status,
+                camera, name, html.Span(starts_at) if starts_at else "", entry["from"], share, gap, status,
                 _button("Forget", "object-clear", f"{camera}|{name}", small=True) if spoken else "",
             ])
     key = {"key": rid}

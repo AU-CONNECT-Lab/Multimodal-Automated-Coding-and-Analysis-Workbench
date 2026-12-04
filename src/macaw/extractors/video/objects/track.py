@@ -21,6 +21,7 @@ from macaw.extractors.hub import check_hub_model
 from macaw.extractors.prep import MediaPrepExtractor, VideoPrepExtractor, apply_prep_timing
 from macaw.extractors.video.objects.decisions import ABSENT, STARTS, read_decisions, tracking_key
 from macaw.extractors.video.objects.outline import mask_outline, outlined
+from macaw.project.cuts import in_cuts, kept_spans
 from macaw.project.layout import layout_for
 from macaw.project.recording import MediaFile, Recording
 from macaw.store.schema import Scale
@@ -575,13 +576,17 @@ def outline_rows(video: str, frame: int, seen: dict[str, tuple[np.ndarray, float
     return rows
 
 
-def followed(frames_found: np.ndarray, first: int, stop: int, fps: float) -> dict:
-    """How much of the stretch from first to stop a thing was in view, and its longest time out of view."""
+def followed(frames_found: np.ndarray, first: int, stop: int, fps: float, hidden: np.ndarray | None = None) -> dict:
+    """How much of the stretch from first to stop a thing was in view, and its longest time out of view; frames hidden, those
+    of first to stop in a stretch cut out, count for neither and break a time out of view."""
     span = max(stop - first, 1)
     marks = np.zeros(span, dtype=bool)
     marks[np.clip(np.asarray(frames_found, dtype=int) - first, 0, span - 1)] = True
-    gaps = np.diff(np.flatnonzero(np.r_[True, marks, True])) - 1
-    return {"frames": int(span), "found": int(marks.sum()), "longest_gap_s": round(float(gaps.max(initial=0)) / fps, 2)}
+    hidden = np.asarray(hidden if hidden is not None else [], dtype=bool)[-span:]
+    hidden = hidden if hidden.size == span else np.zeros(span, dtype=bool)
+    # a hidden frame counts as seen for the gaps, so none runs across it, and is then left out of the counts
+    gaps = np.diff(np.flatnonzero(np.r_[True, marks | hidden, True])) - 1
+    return {"frames": int((~hidden).sum()), "found": int((marks & ~hidden).sum()), "longest_gap_s": round(float(gaps.max(initial=0)) / fps, 2)}
 
 
 def doubts(entry: dict) -> list[str]:
@@ -593,6 +598,10 @@ def doubts(entry: dict) -> list[str]:
         said.append(f"{entry['candidates']} things in the start frame could be it")
     if entry.get("frames") and entry["share_after_start"] < _FOUND_SHARE:
         said.append(f"in view in {entry['share_after_start']:.0%} of the frames after its start")
+    said += [
+        f"{again['candidates']} things could be it where it was looked for again at {again['t']:g} s, beside a stretch cut out"
+        for again in entry.get("again", []) if again["candidates"] > 1
+    ]
     return said
 
 
@@ -698,18 +707,21 @@ class ObjectTrackExtractor(Extractor):
                     entries[name] = {"from": FINDER, **found[name]}
                 else:
                     entries[name] = {"from": NOT_FOUND}
+            if prep.cuts:
+                warnings += self._again(recording, finder, models.finder_model, item, prep, step, starts, entries)
             mine: list[dict] = []
             for frame, seen in tracker.track(item.frames_path, frames=(first, stop), starts=starts, device=cfg.device, model=models.tracker_model):
                 mine += outline_rows(item.name, frame, seen)
             shown = pd.DataFrame(mine, columns=list(OBJECT_COLUMNS))
             frames_by_name = shown[shown["in_view"].astype(bool)].groupby("label")["frame"]
+            hidden = in_cuts(np.arange(first, stop) / fps + item.offset_s, prep.cuts)
             for name, entry in entries.items():
                 if "frame" in entry:
                     entry["t"] = round(entry["frame"] / fps + item.offset_s, 3)
                     seen_at = frames_by_name.get_group(name).to_numpy() if name in frames_by_name.groups else np.array([], dtype=int)
-                    entry.update(followed(seen_at, first, stop, fps))
-                    after = followed(seen_at[seen_at >= entry["frame"]], entry["frame"], stop, fps)
-                    entry["share_after_start"] = round(after["found"] / after["frames"], 3)
+                    entry.update(followed(seen_at, first, stop, fps, hidden))
+                    after = followed(seen_at[seen_at >= entry["frame"]], entry["frame"], stop, fps, hidden)
+                    entry["share_after_start"] = round(after["found"] / after["frames"], 3) if after["frames"] else 0.0
                 entry["doubts"] = doubts(entry)
                 entry.update(finder=models.finder, tracker=models.tracker)
                 if entry["from"] == NOT_FOUND:
@@ -728,6 +740,37 @@ class ObjectTrackExtractor(Extractor):
         return ExtractorResult(
             rows=pd.DataFrame(), artifacts={OBJECTS_NAME: directory / OBJECTS_NAME, STARTS_NAME: directory / STARTS_NAME}, warnings=warnings,
         )
+
+    def _again(
+        self, recording: Recording, finder: ObjectFinder, model: str | None, item: MediaFile, prep, step: int, starts: list[TrackStart], entries: dict,
+    ) -> list[QCWarning]:
+        """Each thing followed is looked for by name again in each kept piece it has no start in, as the stretch cut out before
+        it is black and loses it; one found there gets a further start, kept in its entry as again."""
+        fps, warnings = float(item.fps), []
+        end = prep.t_origin_s + prep.duration_s
+        for low, high in kept_spans(prep.cuts, prep.t_origin_s, end):
+            first, stop = frame_span(item, low, high)
+            if high < end:
+                # the frame at a cut's start is in the cut
+                stop = min(stop, math.ceil((high - item.offset_s) * fps - 1e-9))
+            if stop <= first:
+                continue
+            wanted = [
+                name for name, entry in entries.items()
+                if entry["from"] in (PERSON, FINDER) and not any(start.name == name and first <= start.frame < stop for start in starts)
+            ]
+            found = self._find(finder, model, item, (first, stop), step, wanted) if wanted else {}
+            for name in wanted:
+                if name not in found:
+                    warnings.append(self._warning(
+                        recording, "info",
+                        f"{name} was not found by name on {item.name} in the part kept from {low:g} to {high:g} s, so it is not followed "
+                        "there: the stretch cut out beside it is black, which loses it",
+                    ))
+                    continue
+                starts.append(TrackStart(name, found[name]["frame"], box=tuple(found[name]["box"])))
+                entries[name].setdefault("again", []).append({**found[name], "t": round(found[name]["frame"] / fps + item.offset_s, 3)})
+        return warnings
 
     def _find(self, finder: ObjectFinder, model: str | None, item: MediaFile, span: tuple[int, int], step: int, names: list[str]) -> dict[str, dict]:
         """Looks a stretch at a time from the start, until each name is found or the video ends."""

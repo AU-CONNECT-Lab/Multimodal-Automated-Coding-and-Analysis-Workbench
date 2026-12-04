@@ -166,7 +166,7 @@ class FakeTracker:
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
-    def build(names, boxes, said=None, cameras=("front.mp4",), sam3_missing=""):
+    def build(names, boxes, said=None, cameras=("front.mp4",), sam3_missing="", cuts=()):
         finder, tracker = FakeFinder(boxes), FakeTracker()
         monkeypatch.setattr(track_module, "_CHOSEN", {})
         monkeypatch.setattr(track_module, "_sam3_missing", lambda model: sam3_missing)
@@ -175,7 +175,7 @@ def run(tmp_path, monkeypatch):
             write_decisions(decisions, said)
         monkeypatch.setattr(track_module, "resolve_finder", lambda name: finder.named(name))
         monkeypatch.setattr(track_module, "resolve_tracker", lambda name: tracker.named(name))
-        monkeypatch.setattr(track_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=[], t_origin_s=0.0, duration_s=4.0))
+        monkeypatch.setattr(track_module, "apply_prep_timing", lambda config, rec: SimpleNamespace(cuts=list(cuts), t_origin_s=0.0, duration_s=4.0))
         monkeypatch.setattr(track_module, "layout_for", lambda config, create=False: SimpleNamespace(objects_path=lambda rid: decisions))
         files = [video_file(name, fps=FPS, offset_s=0.0) for name in cameras]
         recording = recording_of(files, recording_id="r1")
@@ -208,6 +208,19 @@ class TestExtractor:
         assert any("cup was not found by name on front.mp4" in warning.message for warning in result.warnings)
         # looked for a stretch at a time until the end, as the cup never turned up
         assert [frames for frames, _ in finder.calls] == [(0, 41)]
+
+    def test_a_thing_is_looked_for_again_by_name_after_a_stretch_cut_out(self, run):
+        boxes = [(6, "ball", (30, 30, 40, 40), 0.9), (22, "ball", (50, 50, 60, 60), 0.8), (22, "ball", (0, 0, 5, 5), 0.5), (30, "cup", (1, 1, 9, 9), 0.9)]
+        finder, tracker, result = run(["ball", "cup"], boxes, cuts=[[1.0, 2.0]])
+        # the ball has its start in the first piece, so it is looked for again only after the cut; the cup's start lies there
+        assert finder.calls == [((0, 41), ("ball", "cup")), ((0, 10), ("cup",)), ((20, 41), ("ball",))]
+        assert sorted((start.name, start.frame) for start in tracker.starts) == [("ball", 6), ("ball", 22), ("cup", 30)]
+        ball = json.loads(result.artifacts["starts.json"].read_text(encoding="utf-8"))["front.mp4"]["ball"]
+        assert ball["again"] == [{"frame": 22, "box": [50.0, 50.0, 60.0, 60.0], "score": 0.8, "candidates": 2, "t": 2.2}]
+        assert "2 things could be it where it was looked for again at 2.2 s, beside a stretch cut out" in ball["doubts"]
+        assert any("cup was not found by name on front.mp4 in the part kept from 0 to 1 s" in warning.message for warning in result.warnings)
+        # the ten frames cut out count for neither in view nor out of view
+        assert ball["frames"] == 31 and ball["found"] == 26 and ball["longest_gap_s"] == 0.5
 
     def test_a_person_start_wins_over_the_name_and_a_thing_said_not_on_a_camera_is_not_looked_for(self, run):
         said = {STARTS: {}, ABSENT: {}, KEPT: {}}
