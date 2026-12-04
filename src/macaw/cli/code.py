@@ -135,9 +135,11 @@ def agreement(
         within, missing = segment_spans(resolved, annotations, segment)
         if missing:
             typer.echo(f"left out, no segment {segment}: {', '.join(missing)}\n")
+    from macaw.extractors.prep import cuts_of
+
     report = agreement_report(
         annotations, tier=tier, layer=layer, grid_s=grid_s, units_of=units, within=within, segment=segment,
-        reviewers=reviewers(resolved, chosen),
+        reviewers=reviewers(resolved, chosen), cuts={rid: cuts_of(resolved, rid) for rid in chosen},
     )
     typer.echo(format_report(report))
     if out is not None:

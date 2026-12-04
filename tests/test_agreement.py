@@ -538,3 +538,19 @@ def test_a_models_abstention_is_missing_however_the_units_are_drawn(mode):
     anna = coded("anna", "C", [(1.0, 2.0, "ask", False), (3.0, 4.0, "tell", False), (5.0, 6.0, "tell", False)])
     report = agreement_report(pd.concat([model, anna], ignore_index=True), tier="acts", **mode)
     assert report["pairwise_kappa"][["n_units", "observed_agreement"]].to_dict("records") == [{"n_units": 2, "observed_agreement": 1.0}]
+
+
+def test_a_stretch_cut_out_is_no_disagreement_and_the_report_says_how_much_was_left_out():
+    # the person coded the whole recording; the model has no line in the stretch cut out from 4 to 8 s
+    frame = annotations([("person", 0.0, 10.0, "x"), ("model", 0.0, 4.0, "x"), ("model", 8.0, 10.0, "x"), ("person", 5.0, 5.0, "y")])
+    # without the cut the model's silence from 4 to 8 s is counted as no code against the person's x
+    every = build_units(frame, grid_s=1.0)
+    assert every["unit_id"].nunique() == 10 and (every["label"] == NO_CODE).sum() == 4
+    report = agreement_report(frame, grid_s=1.0, cuts={"r1": [[4.0, 8.0]], "r2": [[1.0, 2.0]]})
+    # 1 s cells: 0 to 4 and 8 to 10 s, each coded x by both
+    assert report["n_units"] == report["n_pairable"] == 6 and report["coverage"] == 1.0
+    assert report["cut_out"] == {"recordings": 1, "seconds": 4.0}
+    assert "left out: 4.0 s cut out of 1 recording(s)" in format_report(report)
+    # a moment in the cut is left out, one outside it stays
+    kept = build_units(annotations([("person", 5.0, 5.0, "y"), ("person", 9.0, 9.0, "y")]), cuts={"r1": [[4.0, 8.0]]})
+    assert len(kept) == 1

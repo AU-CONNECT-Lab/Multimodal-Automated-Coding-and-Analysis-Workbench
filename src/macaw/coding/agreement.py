@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from macaw.exceptions import InputNotFoundError, MacawError
+from macaw.project.cuts import in_cuts, kept_spans
 from macaw.project.layout import layout_for
 from macaw.project.segments import clip_intervals, read_segments
 from macaw.store.annotations import read_annotations
@@ -32,12 +33,13 @@ def _empty_units() -> pd.DataFrame:
 
 def build_units(
     annotations: pd.DataFrame, *, grid_s: float | None = None, units_of: str | None = None,
-    within: dict[str, tuple[float, float]] | None = None,
+    within: dict[str, tuple[float, float]] | None = None, cuts: dict[str, list] | None = None,
 ) -> pd.DataFrame:
     """One row per (unit, annotator). Without grid_s the interval itself is the unit, which
     holds whenever the coders worked from a shared list of candidates; with it the timeline is
     cut into fixed cells so freely drawn boundaries can still be compared; with units_of each of
-    that coder's intervals is a unit, and the others give it the code covering most of it."""
+    that coder's intervals is a unit, and the others give it the code covering most of it. cuts gives each
+    recording's stretches cut out of the analysis, which no unit reaches into."""
     if grid_s is not None and units_of is not None:
         raise ValueError("compare on a grid or on one coder's units, not both")
     if annotations is None or annotations.empty:
@@ -54,10 +56,14 @@ def build_units(
         return _empty_units()
 
     coded = None
-    if within is not None:
+    if within is not None or any((cuts or {}).values()):
         # cut at each recording's span, but who coded a person is judged on the whole recording
         coded = _coders(frame)
+    if within is not None:
         frame, unknown = _within(frame, within), _within(unknown, within)
+    if any((cuts or {}).values()):
+        # what was cut out is missing on both sides, not a code one side gave and the other did not
+        frame, unknown = _without_cuts(frame, cuts), _without_cuts(unknown, cuts)
     if units_of is not None:
         units = _coder_units(frame, units_of, coded, _unknown_spans(unknown))
     else:
@@ -71,6 +77,23 @@ def build_units(
 
 def _within(frame: pd.DataFrame, within: dict[str, tuple[float, float]]) -> pd.DataFrame:
     parts = [clip_intervals(rows, *within[rid]) for rid, rows in frame.groupby(frame["recording_id"].astype(str), sort=False) if rid in within]
+    return pd.concat(parts, ignore_index=True) if parts else frame.iloc[0:0]
+
+
+def _without_cuts(frame: pd.DataFrame, cuts: dict[str, list]) -> pd.DataFrame:
+    """Each recording's intervals cut at its stretches cut out, a moment in one left out."""
+    parts = []
+    for rid, rows in frame.groupby(frame["recording_id"].astype(str), sort=False):
+        spans = cuts.get(rid) or []
+        if not spans:
+            parts.append(rows)
+            continue
+        moment = rows["t_end"].to_numpy(dtype=float) <= rows["t_start"].to_numpy(dtype=float)
+        parts.append(rows[moment & ~in_cuts(rows["t_start"], spans)])
+        lasting = rows[~moment]
+        if not lasting.empty:
+            low, high = float(lasting["t_start"].min()), float(lasting["t_end"].max())
+            parts += [clip_intervals(lasting, a, b) for a, b in kept_spans(spans, low, high)]
     return pd.concat(parts, ignore_index=True) if parts else frame.iloc[0:0]
 
 
@@ -418,6 +441,7 @@ def agreement_report(
     within: dict[str, tuple[float, float]] | None = None,
     segment: str | None = None,
     reviewers: Collection[str] = (),
+    cuts: dict[str, list] | None = None,
 ) -> dict:
     """Everything a methods section needs about one tier. n_units is reported rather than turned
     into a pass/fail: how much agreement is enough is the analyst's call."""
@@ -430,7 +454,9 @@ def agreement_report(
         coders = ", ".join(sorted(frame["annotator"].dropna().astype(str).unique())) or "none"
         raise MacawError(f"no coder named {units_of} here; the coders are: {coders}")
 
-    units = build_units(frame, grid_s=grid_s, units_of=units_of, within=within)
+    units = build_units(frame, grid_s=grid_s, units_of=units_of, within=within, cuts=cuts)
+    present = set(frame["recording_id"].astype(str)) if not frame.empty else set()
+    cut_out = {rid: spans for rid, spans in (cuts or {}).items() if spans and rid in present}
     names = sorted(units["annotator"].astype(str).unique().tolist()) if not units.empty else []
     n_units = int(units["unit_id"].nunique()) if not units.empty else 0
     sizes = units.groupby("unit_id", sort=False).size() if not units.empty else pd.Series(dtype=int)
@@ -458,6 +484,7 @@ def agreement_report(
         "coverage": (complete / n_units) if n_units else float("nan"),
         "warnings": [],
         "units": unit_table(units),
+        "cut_out": {"recordings": len(cut_out), "seconds": float(sum(b - a for spans in cut_out.values() for a, b in spans))},
     }
     report["warnings"] = _report_warnings(report, units)
     return report
@@ -522,6 +549,9 @@ def format_report(report: dict) -> str:
         f"n_annotators={report['n_annotators']}  coverage={report['coverage']:.2f}",
         f"krippendorff_alpha={report['alpha']:.3f}",
     ]
+    if report.get("cut_out", {}).get("recordings"):
+        cut = report["cut_out"]
+        lines.append(f"left out: {cut['seconds']:.1f} s cut out of {cut['recordings']} recording(s) (segment.cut_marks)")
     if not report["pairwise_kappa"].empty:
         lines.append("")
         lines.append(report["pairwise_kappa"].to_string(index=False))
