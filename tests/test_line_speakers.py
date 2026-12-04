@@ -519,6 +519,11 @@ class TestShown:
         check_recording_steps(config, build_dag(config, ["pose.keypoints"]), ["003"], ["pose.keypoints"])
         assert marks_of(own, "003") == [Mark("cut", 10.0, 30.001, "a further voice"), Mark("cut", 46.0, 48.0, "a further voice")]
         assert unheard_further_voice(own, "003") == {}
+        # the quality report's decisions say so, with nobody having heard nobody else
+        from macaw.qc.report import _voice_checks
+
+        row = _voice_checks(own, project.layout, "003")[0]
+        assert "marked to be cut out" in row["decided"] and row["by"] == "a person"
         shown = self.shown(project)
         assert "where it speaks is cut out from the next run" in shown and "Nobody else speaks" not in shown and "/segments?recording=003" in shown
         # pressed again, it adds nothing

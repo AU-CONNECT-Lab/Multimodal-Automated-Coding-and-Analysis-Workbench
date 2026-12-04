@@ -355,13 +355,19 @@ def _dropped(results: RecordingResults) -> list[dict]:
 def _voice_checks(config: MacawConfig, layout, recording_id: str) -> list[dict]:
     """The further voice found and the lines given to another speaker, each with who decided."""
     from macaw.extractors.audio.content.diarization import (
-        describe_further_voice, read_further_voice, read_line_speakers, unheard_further_voice, voices_mixed,
+        describe_further_voice, further_voice_cut, read_further_voice, read_line_speakers, unheard_further_voice, voices_mixed,
     )
     from macaw.extractors.audio.content.line_speakers import SUGGESTED, describe_kept
 
     rows = []
     found = read_further_voice(config, recording_id)
-    if found and not config.text.extra_voices:
+    if found and not config.text.extra_voices and further_voice_cut(config, recording_id, found):
+        rows.append({
+            "what": "A further voice",
+            "decided": f"{describe_further_voice(found)}; where it speaks is marked to be cut out, from the next run on",
+            "by": "a person", "href": "#Voices",
+        })
+    elif found and not config.text.extra_voices:
         heard = layout.further_voice_path(recording_id)
         waiting = bool(unheard_further_voice(config, recording_id))
         rows.append({
