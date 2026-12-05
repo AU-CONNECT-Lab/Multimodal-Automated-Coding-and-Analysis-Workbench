@@ -547,6 +547,48 @@ class TestReview:
         (item,) = waiting(project.resolved(), "003")
         assert "the frame kept at 0.6 s is no longer followed, and the run kept had it elsewhere on the new start's frame (0% of its box)" in item.why
 
+    def copy(self, project, fps, cuts=()):
+        """prep.video's record of the room camera's copy, and prep.media's of the stretches cut out."""
+        from macaw.project.layout import layout_for
+
+        layout = layout_for(project.resolved())
+        video = layout.artifacts_dir("003", "prep.video") / "video.json"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_text(json.dumps([{"name": "room", "file": "room.mp4", "fps": fps, "frames_start_s": 0.0}]), encoding="utf-8")
+        media = layout.artifacts_dir("003", "prep.media") / "prep.json"
+        media.parent.mkdir(parents=True, exist_ok=True)
+        media.write_text(json.dumps({"recording_id": "003", "t_origin_s": 0.0, "duration_s": 10.0, "sample_rate": 16000,
+                                     "cuts": [list(span) for span in cuts]}), encoding="utf-8")
+
+    def test_a_kept_start_is_compared_at_the_same_moment_in_a_copy_of_another_frame_rate(self, project):
+        from macaw.extractors.video.objects.review import waiting
+
+        project.configure(names=["ball"])
+        self.copy(project, 10.0)
+        project.starts({"ball": BALL})
+        self.followed(project, range(40), BALL["box"])
+        macaw(project, "--keep", "--by", "ann")
+        # the copy now at 20 frames a second: the frame kept, 0.6 s, is frame 12, where the ball is in the box kept
+        self.copy(project, 20.0)
+        project.starts({"ball": {**BALL, "frame": 12, "t": 0.6, "box": [31.0, 30.0, 41.0, 40.0]}})
+        self.followed(project, range(80), lambda frame: BALL["box"] if 10 <= frame <= 14 else [80.0, 80.0, 90.0, 90.0])
+        assert waiting(project.resolved(), "003") == []
+        assert "followed from the new start, it is in the box kept on the frame kept" in self.kept_notes(project)["objects_start_carried"]
+
+    def test_a_new_start_across_a_stretch_cut_out_from_the_frame_kept_waits_again(self, project):
+        from macaw.extractors.video.objects.review import waiting
+
+        project.configure(names=["ball"])
+        self.copy(project, 10.0, cuts=[(1.0, 2.0)])
+        project.starts({"ball": BALL})
+        self.followed(project, range(40), BALL["box"])
+        macaw(project, "--keep", "--by", "ann")
+        # found now at 3 s, past the cut, on another thing; the ball before the cut is followed from a start found there again
+        project.starts({"ball": {**BALL, "frame": 30, "t": 3.0, "box": [60.0, 60.0, 70.0, 70.0]}})
+        self.followed(project, range(40), lambda frame: BALL["box"] if frame < 10 else [60.0, 60.0, 70.0, 70.0])
+        (item,) = waiting(project.resolved(), "003")
+        assert "lie on two sides of a stretch cut out" in item.why
+
     def test_keeping_leaves_a_start_a_person_changed_before_the_next_run(self, project):
         from macaw.extractors.video.objects.decisions import KEPT
         from macaw.project.layout import layout_for

@@ -8,7 +8,7 @@ import typer
 from macaw.config.loader import resolve_config
 from macaw.exceptions import MacawError
 from macaw.extractors.video.objects.decisions import ABSENT, KEPT, STARTS, add_start, clear, keep, read_decisions, set_absent, write_decisions
-from macaw.extractors.video.objects.kept_start import keep_outline, start_of
+from macaw.extractors.video.objects.kept_start import copy_of, keep_outline, start_of
 from macaw.extractors.video.objects.review import waiting
 from macaw.extractors.video.objects.track import FINDER, load_starts, object_cameras
 from macaw.project.layout import layout_for
@@ -96,7 +96,8 @@ def objects(
             if entry.get("from") != FINDER or spoken or (camera and item.camera != camera):
                 continue
             # where the thing was followed lets the start stand when the name finds it elsewhere on a later run
-            keep(said, item.camera, item.name, start_of(entry), who, t=entry.get("t"), **keep_outline(resolved, recording, item.camera, item.name))
+            keep(said, item.camera, item.name, start_of(entry), who, t=entry.get("t"), **keep_outline(resolved, recording, item.camera, item.name),
+                 **copy_of(resolved, recording, item.camera))
             kept.append(f"{item.name} on {item.camera}")
         if not kept:
             typer.echo(f"{recording}: no start found by name waits to be kept" + (f" on {camera}" if camera else ""))

@@ -9,8 +9,10 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from macaw.extractors.prep import cuts_of, load_video_prep
 from macaw.extractors.video.objects.decisions import KEPT, read_decisions
 from macaw.extractors.video.objects.track import FINDER, load_objects, load_starts
+from macaw.project.cuts import piece_of
 from macaw.project.layout import layout_for
 
 # a box overlapping the one kept this much is the thing kept
@@ -48,12 +50,18 @@ def keep_outline(config, recording_id: str, camera: str, name: str) -> dict:
     return {"boxes": path.name}
 
 
+def copy_of(config, recording_id: str, camera: str) -> dict:
+    """What a frame number of the camera's copy means: its frame rate and where its first frame lies in the file."""
+    video = load_video_prep(config, recording_id).get(camera)
+    return {"copy": {"fps": float(video["fps"]), "frames_start_s": float(video["frames_start_s"])}} if video else {}
+
+
 def judged_starts(config, recording_id: str) -> dict[tuple[str, str], KeptStart]:
     """(camera, name) -> each start found by name that a person kept, and whether it still stands: the same frame and
     box, or, found elsewhere now, followed from the new start the thing is in the box kept on the frame kept, or, where
     that frame is no longer followed, the run kept had it in the new start's box on the new start's frame."""
     said = read_decisions(layout_for(config, create=False).objects_path(recording_id))
-    judged, followed = {}, None
+    judged, followed, cuts = {}, None, cuts_of(config, recording_id)
     for camera, entries in load_starts(config, recording_id).items():
         for name, entry in entries.items():
             kept = said[KEPT].get(camera, {}).get(name)
@@ -67,19 +75,34 @@ def judged_starts(config, recording_id: str) -> dict[tuple[str, str], KeptStart]
             stored = layout_for(config, create=False).decided_outline_path(recording_id, "x").with_name(kept["boxes"]) if kept.get("boxes") else None
             before = pd.read_parquet(stored) if stored is not None and stored.is_file() else (f"{stored.name} is gone" if stored else None)
             mine = followed[(followed["video"].astype(str) == camera) & (followed["label"] == name)]
-            judged[camera, name] = judge(entry, kept, mine, before)
+            judged[camera, name] = judge(entry, kept, mine, before, copy=copy_of(config, recording_id, camera).get("copy"), cuts=cuts)
     return judged
 
 
-def judge(entry: dict, kept: dict, mine: pd.DataFrame, before: pd.DataFrame | str | None) -> KeptStart:
+def judge(entry: dict, kept: dict, mine: pd.DataFrame, before: pd.DataFrame | str | None, *, copy: dict | None = None,
+          cuts=()) -> KeptStart:
     """A start kept and the one found now, against the thing as followed now (mine, every frame followed) and as the run
-    kept followed it in view (before; or why it cannot be read, or nothing where no outline was kept with it)."""
-    start, by = kept["start"], kept["by"]
+    kept followed it in view (before; or why it cannot be read, or nothing where no outline was kept with it); copy is
+    what today's frame numbers mean, cuts the stretches cut out now."""
+    start, by, then = kept["start"], kept["by"], kept.get("copy")
+    # a frame number names another moment once the copy's frame rate or first frame changed
+    if then and copy and then != copy:
+        now_of, then_of = (lambda frame: _same_moment(frame, then, copy)), (lambda frame: _same_moment(frame, copy, then))
+    else:
+        now_of = then_of = int
+    frame_kept = now_of(start["frame"])
     when = f" at {kept['t']:g} s" if kept.get("t") is not None else ""
     lapsed = lambda why: KeptStart(by, lapsed=(
         f"kept as found by name by {by.split(' ')[0]}, but objects.track ran again and found it on another frame or box "
         f"(at {entry.get('t', 0):g} s): {why}"))
-    there = mine[mine["frame"] == start["frame"]]
+    if cuts and copy:
+        # each part kept is followed from its own starts, so across a cut the frame kept says nothing of the new start
+        offset = float(entry["t"]) - entry["frame"] / copy["fps"]
+        pieces = piece_of([float(entry["t"]), frame_kept / copy["fps"] + offset], cuts)
+        if pieces[0] != pieces[1]:
+            return lapsed(f"the new start and the frame kept{when} lie on two sides of a stretch cut out, so what is followed on "
+                          "the frame kept is not followed from the new start")
+    there = mine[mine["frame"] == frame_kept]
     if len(there):
         row = there.iloc[0]
         if not bool(row["in_view"]):
@@ -93,13 +116,18 @@ def judge(entry: dict, kept: dict, mine: pd.DataFrame, before: pd.DataFrame | st
         return lapsed(f"the frame kept{when} is no longer followed, and no outline was kept with it to compare")
     if isinstance(before, str):
         return lapsed(f"the frame kept{when} is no longer followed, and {before}")
-    at = before[before["frame"] == entry["frame"]]
+    at = before[before["frame"] == then_of(entry["frame"])]
     if at.empty:
         return lapsed(f"the frame kept{when} is no longer followed, and the run kept did not have it in view on the new start's frame")
     overlap = _overlap(at.iloc[0][_BOX].tolist(), entry["box"])
     if overlap < SAME_BOX:
         return lapsed(f"the frame kept{when} is no longer followed, and the run kept had it elsewhere on the new start's frame ({overlap:.0%} of its box)")
     return KeptStart(by, how="the frame kept is no longer followed, and the run kept had it in the new start's box", overlap=overlap)
+
+
+def _same_moment(frame: int, one: dict, other: dict) -> int:
+    """The frame of copy other showing the moment of the file frame shows in copy one."""
+    return int(round((frame / one["fps"] + one["frames_start_s"] - other["frames_start_s"]) * other["fps"]))
 
 
 def _overlap(one: list[float], other: list[float]) -> float:
