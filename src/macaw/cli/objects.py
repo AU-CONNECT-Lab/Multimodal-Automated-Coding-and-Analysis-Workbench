@@ -7,8 +7,8 @@ import typer
 
 from macaw.config.loader import resolve_config
 from macaw.exceptions import MacawError
-from macaw.extractors.video.objects.decisions import ABSENT, KEPT, STARTS, add_start, clear, keep, read_decisions, set_absent, write_decisions
-from macaw.extractors.video.objects.kept_start import copy_of, keep_outline, start_of
+from macaw.extractors.video.objects.decisions import ABSENT, STARTS, add_start, clear, keep, read_decisions, set_absent, write_decisions
+from macaw.extractors.video.objects.kept_start import copy_of, judged_starts, keep_outline, start_of
 from macaw.extractors.video.objects.review import waiting
 from macaw.extractors.video.objects.track import FINDER, load_starts, object_cameras
 from macaw.project.layout import layout_for
@@ -109,8 +109,10 @@ def objects(
         typer.echo(f"{recording}: no thing followed yet; `macaw run` finds them")
         return
     open_items = {(item.camera, item.name): item.why for item in waiting(resolved, recording)}
+    judged = judged_starts(resolved, recording)
     for name_of_camera, entries in starts.items():
         for name, entry in entries.items():
-            kept_by = said[KEPT].get(name_of_camera, {}).get(name, {}).get("by")
-            state = f"waits: {open_items[name_of_camera, name]}" if (name_of_camera, name) in open_items else f"kept by {kept_by}" if kept_by else "clear"
+            kept = judged.get((name_of_camera, name))
+            state = (f"waits: {open_items[name_of_camera, name]}" if (name_of_camera, name) in open_items
+                     else f"clear; {kept.lapsed}" if kept and kept.lapsed else f"kept by {kept.by}" if kept else "clear")
             typer.echo(f"{recording} {name_of_camera} {name}: {describe_start(entry)} [{state}]")

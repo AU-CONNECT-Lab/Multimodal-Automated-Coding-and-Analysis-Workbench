@@ -674,6 +674,7 @@ def gaze_frame(config_path: Path, rid: str, video: str, at_s: float):
 
 def _objects(config, layout, recording):
     from macaw.extractors.video.objects.decisions import ABSENT, KEPT, STARTS, read_decisions
+    from macaw.extractors.video.objects.kept_start import judged_starts
     from macaw.extractors.video.objects.review import waiting
     from macaw.extractors.video.objects.track import FINDER, load_starts
 
@@ -684,16 +685,20 @@ def _objects(config, layout, recording):
     starts = load_starts(config, rid)
     said = read_decisions(layout.objects_path(rid))
     open_items = {(item.camera, item.name): item.why for item in waiting(config, rid)}
+    judged = judged_starts(config, rid)
     rows, found_by_name = [], False
     for camera, entries in starts.items():
         for name, entry in entries.items():
-            kept = said[KEPT].get(camera, {}).get(name, {}).get("by")
-            spoken = bool(kept) or name in said[STARTS].get(camera, {}) or name in said[ABSENT].get(camera, {})
+            spoken = name in said[KEPT].get(camera, {}) or name in said[STARTS].get(camera, {}) or name in said[ABSENT].get(camera, {})
+            kept = judged.get((camera, name))
             if (camera, name) in open_items:
                 status = ui.pill(open_items[camera, name], "warn")
                 found_by_name |= entry["from"] == FINDER
+            elif kept and kept.lapsed:
+                # with review flagged a new start not in doubt is used without a look, though the one kept lapsed
+                status = html.Span([ui.pill("clear", "ok"), html.Br(), html.Small(kept.lapsed)])
             else:
-                status = ui.pill(f"kept by {kept.split(' ')[0]}" if kept else "clear", "ok")
+                status = ui.pill(f"kept by {kept.by.split(' ')[0]}" if kept else "clear", "ok")
             share = f"{entry['found'] / entry['frames']:.0%}" if entry.get("frames") else ""
             gap = f"{entry['longest_gap_s']:g}" if entry.get("frames") else ""
             # where it was looked for again by name beside a stretch cut out, each a time of its own
