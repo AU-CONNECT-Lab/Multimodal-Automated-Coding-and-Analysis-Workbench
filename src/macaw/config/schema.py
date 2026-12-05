@@ -704,6 +704,8 @@ class RatingFrames(_Section):
     margin: float = Field(default=0.1, ge=0)
     # recording, from_recording: a listed recording is shown the other's frames, as a control for what the frames show
     from_: Path | None = added(default=None, alias="from")
+    # people: everything but the outlines of the people named on the camera is painted mid-grey
+    keep: Literal["people"] | None = added(default=None)
 
     @field_validator("crop")
     @classmethod

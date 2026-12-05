@@ -1111,6 +1111,15 @@ def _rating(config, spec, names) -> str:
             "right by the median horizontal centre of each person's body over the part rated, unless two of them were never "
             "seen together or were the other way round in more than 5% of the frames both were in."
         )
+        if frames.get("keep") == "people":
+            text += (
+                " In each frame everything but the people named on the camera was painted mid-grey, and the instructions said so. "
+                f"Each person's outline was found in that frame by {frames.get('keep_model')}, given the box round the joints the pose "
+                f"model placed on them, widened by {frames.get('keep_widen', 0) * 100:g}% on each side, and those joints as points on "
+                "the person, and grown by 1% of the person's height; where the outline left out half of the joints or more, the "
+                "widened box was kept instead. A person without joints in the frame was outlined from the nearest frame within 1 s "
+                "that had them, and otherwise kept by the box round their body over the part rated, as the crop takes it."
+            )
         if frames.get("from"):
             text += (
                 f" As a control for what the frames showed, each recording listed in \"{frames['from']}\" was shown instead the frames "

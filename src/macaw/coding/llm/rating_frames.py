@@ -26,7 +26,7 @@ PEOPLE, WHOLE_PICTURE, GIVEN, NO_POSE = "people", "whole", "given", "no pose"
 _OUTLIER = 2.0
 # share of the frames two people are both in that may show them the other way round, for a stray detection or a lean
 _SWAPPED = 0.05
-_PREVIEW_SIDE = 960
+PREVIEW_SIDE = 960
 _TIME_EPSILON = 1e-6
 # number: as the prompt gave it where it asks for evidence; from_t: when the frame was taken on from_recording's clock
 FRAME_COLUMNS = ["segment", "scale", "number", "frame", "t", "from_recording", "from_t", "wrapped", "video", "video_t", "shown"]
@@ -232,7 +232,7 @@ def write_preview(camera: MediaFile, moment: float, crop: Crop, dest: Path, leng
     from PIL import Image, ImageDraw, UnidentifiedImageError
 
     at = min(max(camera.own_time(moment), 0.0), max(length_s, 0.0))
-    picture = extract_frame(camera.frames_path, at, dest.with_name(f"whole_{dest.name}"), long_side=_PREVIEW_SIDE)
+    picture = extract_frame(camera.frames_path, at, dest.with_name(f"whole_{dest.name}"), long_side=PREVIEW_SIDE)
     try:
         with Image.open(picture) as opened:
             image = opened.convert("RGB")

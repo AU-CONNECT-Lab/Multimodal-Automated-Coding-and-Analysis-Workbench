@@ -26,6 +26,7 @@ from macaw.coding.llm.rating_frames import (
     CROP_NAME, FRAME_COLUMNS, FRAMES_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME, body_boxes, borrowed_moment, crop_for,
     frame_camera, frame_times, nearest_frame_cut, on_kept_frames, picture_size, read_borrowed, sides_of, take_frames, write_preview,
 )
+from macaw.coding.llm.rating_masks import KEPT_NAME, MASK_VERSION, WIDEN, PeopleKept, kept_told
 from macaw.coding.scales import RatingScale, ScaleExample, ScaleSet, read_examples, read_scales, validate_scales
 from macaw.config.hashing import canonical
 from macaw.config.schema import NO_TRANSCRIPT, RUN_ONLY_KEYS, LLMSection, MacawConfig, RatingFrames, RatingVersion
@@ -39,7 +40,7 @@ from macaw.extractors.audio.content.asr import (
 )
 from macaw.extractors.audio.content.diarization import OTHER, SHARED_MODE
 from macaw.extractors.audio.prosody.frame import FrameProsodyExtractor
-from macaw.extractors.base import Backend, Extractor, ExtractorResult, QCWarning
+from macaw.extractors.base import Backend, Extractor, ExtractorResult, QCWarning, distribution_version
 from macaw.extractors.prep import (
     PREP_INFO_NAME, VIDEO_INFO_NAME, MediaPrepExtractor, VideoPrepExtractor, apply_prep_timing, cuts_of, load_prep, load_video_prep,
 )
@@ -54,6 +55,7 @@ from macaw.turns.talk import clip_talk, talk_inputs, talk_spans, voice_gaps, voi
 from macaw import people_tables
 
 RATE_STEP = "coding.rate."
+POSE_REVIEW = "pose.review"
 RATINGS_NAME = "ratings.parquet"
 ANSWERS_NAME = "answers.parquet"
 PROMPTS_NAME = "prompts.parquet"
@@ -122,6 +124,9 @@ class Shot(NamedTuple):
     blacked: frozenset = frozenset()
     # each part's people left to right in its frames, empty where that is not said
     sides: dict[str, list[str]] | None = None
+    # with people kept: a row per moment and person on how they were kept, and the people kept
+    kept: pd.DataFrame | None = None
+    kept_people: tuple[str, ...] = ()
 
     def asked_only(self, asked: set[tuple[str, str]]) -> int:
         """Leaves shown and numbered only the frames of the (segment, scale) a prompt went out for; how many moments those are."""
@@ -185,7 +190,9 @@ class RatingExtractor(Extractor):
         # shown the frames alone, it waits for no transcript and no voice to be named
         heard = cls.requires if own.transcript != NO_TRANSCRIPT else (MediaPrepExtractor.name,)
         framed = (VideoPrepExtractor.name,) if own.frames is not None else ()
-        return heard + ((FrameProsodyExtractor.name,) if {"pitch", "loudness"} & set(cfg.show) else ()) + framed
+        # the people kept are those named on the camera, so it waits for a person to have named them
+        named = (POSE_REVIEW,) if own.frames is not None and own.frames.keep else ()
+        return heard + ((FrameProsodyExtractor.name,) if {"pitch", "loudness"} & set(cfg.show) else ()) + framed + named
 
     @classmethod
     def ordered_after(cls, config: MacawConfig) -> tuple[str, ...]:
@@ -220,6 +227,24 @@ class RatingExtractor(Extractor):
         backend.check_available()
         if own.frames is not None and backend.reads_pictures() is False:
             raise BackendNotAvailableError(f"{self.name} shows frames of the video, but {cfg.model} on {backend.name} does not read pictures")
+        if own.frames is not None and own.frames.keep:
+            from macaw.extractors.hub import check_hub_model
+
+            tracker, model = self.outliner()
+            check_hub_model(model or tracker.default_model, "objects.tracker_model")
+
+    def outliner(self):
+        """The tracker whose image model outlines the people kept, as objects.tracker sets it, and its model."""
+        from macaw.extractors.video.objects.track import object_models, resolve_tracker
+
+        models = object_models(self.config.objects)
+        return resolve_tracker(models.tracker), models.tracker_model
+
+    def prefetch(self) -> None:
+        own, _ = self.settings(self.config)
+        if own.frames is not None and own.frames.keep:
+            tracker, model = self.outliner()
+            tracker.prefetch(model=model)
 
     def examples(self) -> dict[str, list[ScaleExample]]:
         """The examples people rated, by scale; none without an examples file."""
@@ -337,6 +362,14 @@ class RatingExtractor(Extractor):
         if own.frames is not None and lender is None and any(item.kind == "video" for item in recording.media):
             # the setup's choice of camera decides the frames
             key["camera"] = frame_camera(recording).name
+        if own.frames is not None and own.frames.keep:
+            from macaw.extractors.video.objects.track import object_models
+
+            models = object_models(self.config.objects)
+            # the model outlining the people decides the frames, the open one standing in for SAM 3 included
+            key["keep"] = {
+                "people": MASK_VERSION, "tracker": models.tracker, "model": models.tracker_model, "transformers": distribution_version("transformers"),
+            }
         if lender is not None:
             # only this recording's row of the table, and where the other recording's parts lie and how they are cut
             spans = {segment.name: [segment.start_s, segment.end_s] for segment in segments_of(self.config, lender)}
@@ -439,7 +472,7 @@ class RatingExtractor(Extractor):
                         start=start, end=end, frames=frames, every_s=own.frames.every_s if own.frames else None,
                         cropped={PEOPLE: "people", GIVEN: "box"}.get(shot.crop["source"]) if shot else None,
                         spans=marked.get(scale.scale, []) if marked is not None else None, transcript=heard,
-                        sides=shot.sides.get(segment, []) if shot else (),
+                        sides=shot.sides.get(segment, []) if shot else (), kept=shot.kept_people if shot else (),
                     )
                     pictures = tuple(shot.pictures[name] for name in PICTURE_MARK.findall(user)) if shot else ()
                     prompts.append(Prompt(segment, start, end, scale, system, user, asked, pictures, numbered))
@@ -465,6 +498,8 @@ class RatingExtractor(Extractor):
                 note("rating_frames", "info", f"{shown} {shot.told}")
             for check, severity, message in shot.moments_told(asked):
                 note(check, severity, message)
+            for part in shot.crop.get("kept", {}).get("parts", []):
+                note("rating_frames_kept", "info", f"{part['segment'] or 'the analysed window'}: {part['said']}")
         kept = layout_for(self.config, create=False).answers_path(rid, self.name)
         counted = partial(picture_cost, backend, prompts, note) if any(prompt.pictures for prompt in prompts) else None
         answers = ask(prompts, backend, cfg, kept, room=_EVIDENCE_ROOM if own.evidence else 0, picture_tokens=counted)
@@ -489,6 +524,9 @@ class RatingExtractor(Extractor):
             paths[CROP_NAME].write_text(json.dumps(shot.crop, indent=2), encoding="utf-8")
             if (workspace / PREVIEW_NAME).is_file():
                 paths[PREVIEW_NAME] = workspace / PREVIEW_NAME
+            if shot.kept is not None:
+                paths[KEPT_NAME] = workspace / KEPT_NAME
+                shot.kept.to_parquet(paths[KEPT_NAME], index=False)
         ratings.to_parquet(paths[RATINGS_NAME], index=False)
         answers[ANSWER_COLUMNS].to_parquet(paths[ANSWERS_NAME], index=False)
         prompt_table(prompts, self.rating, rid).to_parquet(paths[PROMPTS_NAME], index=False)
@@ -534,10 +572,14 @@ class RatingExtractor(Extractor):
         blacked = frozenset(key for key, (taken_at, _) in at.items() if nearest_frame_cut(camera, taken_at, lent_cuts))
         moments = sorted({taken_at for key, (taken_at, _) in at.items() if key not in blacked})
         length = video_length(camera.frames_path)
-        taken = take_frames(camera, moments, crop, settings.long_side, workspace / "frames", length)
+        kept = kept_said = None
+        if settings.keep:
+            taken, kept, kept_said = self._keep_people(source, camera, crop, cut.margin, moments, at, where, workspace, length)
+        else:
+            taken = take_frames(camera, moments, crop, settings.long_side, workspace / "frames", length)
+            write_preview(camera, (low + high) / 2.0, crop, workspace / PREVIEW_NAME, length)
         names = {key: taken[taken_at].name for key, (taken_at, _) in at.items() if taken.get(taken_at) is not None}
         pictures = {path.name: path.read_bytes() for path in taken.values() if path is not None}
-        write_preview(camera, (low + high) / 2.0, crop, workspace / PREVIEW_NAME, length)
         rows = [
             (segment, scale if marked is not None else "", pd.NA, names.get((segment, moment)), moment, source.recording_id,
              at[(segment, moment)][0], at[(segment, moment)][1], camera.name, camera.own_time(at[(segment, moment)][0]), (segment, moment) in names)
@@ -566,10 +608,43 @@ class RatingExtractor(Extractor):
         placed = {segment: sides_of(body_boxes(self.config, source, camera, *where[segment]), crop.box) for segment, _, _ in parts}
         crop_said = crop.as_dict(camera.name) | ({"from_recording": source.recording_id} if lent else {}) | {
             "sides": [{"segment": segment, "order": order, "not_said": why} for segment, (order, why) in placed.items()],
-        }
+        } | ({"kept": kept_said} if kept_said else {})
         taken_from = {key: (source.recording_id, taken_at) for key, (taken_at, _) in at.items()}
         sides = {segment: order for segment, (order, _) in placed.items()}
-        return Shot(wanted, names, pictures, table, crop_said, taken_from, told if crop.source != NO_POSE else "", borrowed, blacked, sides)
+        if kept is not None and crop.source != NO_POSE:
+            told += f", everything but {', '.join(kept_said['people'])} painted grey"
+        people = tuple(kept_said["people"]) if kept_said else ()
+        return Shot(
+            wanted, names, pictures, table, crop_said, taken_from, told if crop.source != NO_POSE else "", borrowed, blacked, sides, kept, people,
+        )
+
+    def _keep_people(self, source: Recording, camera, crop, margin: float, moments: list[float], at, where, workspace: Path, length: float):
+        """The frames painted grey but for the people named on the camera, a row per moment and person on how each was
+        kept, and what the quality report says of it."""
+        from macaw.coding.llm.rating_frames import PREVIEW_SIDE
+
+        tracker, model = self.outliner()
+        # each moment shows the people and ranges of the first part it falls in
+        parts, segments = {}, {}
+        for (segment, moment), (taken_at, _) in sorted(at.items()):
+            parts.setdefault(taken_at, where[segment])
+            segments.setdefault(taken_at, segment)
+        keeper = PeopleKept(
+            self.config, source, camera, partial(tracker.outline_picture, device=self.config.objects.device, model=model),
+            WIDEN.get(tracker.name, min(WIDEN.values())), margin,
+        )
+        low, high = min(span[0] for span in where.values()), max(span[1] for span in where.values())
+        try:
+            taken, kept = keeper.take(crop, moments, parts, self.settings(self.config)[0].frames.long_side, workspace / "frames", length)
+            keeper.preview((low + high) / 2.0, (low, high), crop, workspace / PREVIEW_NAME, length, PREVIEW_SIDE)
+        finally:
+            tracker.let_go()
+        label = f"{tracker.name} ({model or tracker.default_model})"
+        said = {
+            "model": label, "people": sorted(kept["subject_id"].unique()) if not kept.empty else [],
+            "parts": [{"segment": segment, "said": text} for segment, text in kept_told(kept, segments, label)],
+        }
+        return taken, kept, said
 
     def _source(self, recording: Recording, parts) -> tuple[Recording, dict[str, tuple[float, float]], RatingFrames]:
         """The recording the frames are taken from, where each part rated lies on its clock, and how they are cut."""
@@ -650,7 +725,7 @@ class RatingExtractor(Extractor):
             "seed": cfg.seed, "show": list(cfg.show), "notes": cfg.notes.strip(), **notes_params(cfg, recording),
             "reasons": cfg.reasons, "think": cfg.think, "transcript": own.transcript, "segments": list(own.segments), "evidence": own.evidence,
             **_example_params(own, self.examples()), **({"excerpts": Path(own.excerpts).name} if own.excerpts is not None else {}),
-            **({"frames": _frame_params(own.frames)} if own.frames is not None else {}),
+            **({"frames": _frame_params(own.frames, self.config)} if own.frames is not None else {}),
             **concurrency_params(cfg),
         }
         return [
@@ -752,9 +827,17 @@ def read_excerpts(path: Path, scales: ScaleSet) -> pd.DataFrame:
     return table.assign(start_s=times["start_s"].astype(float), end_s=times["end_s"].astype(float)).loc[:, list(EXCERPT_COLUMNS)]
 
 
-def _frame_params(frames: RatingFrames) -> dict:
-    """The frame settings as the Methods read them, the frames.from table by its name only."""
-    params = frames.model_dump(mode="json", exclude={"from_"})
+def _frame_params(frames: RatingFrames, config: MacawConfig) -> dict:
+    """The frame settings as the Methods read them, the frames.from table by its name only, and with people kept the
+    model that outlined them and how far it widened their boxes."""
+    params = frames.model_dump(mode="json", exclude={"from_", "keep"})
+    if frames.keep:
+        from macaw.extractors.video.objects.track import TRACKERS, object_models
+        from macaw.extractors import get_backend
+
+        models = object_models(config.objects)
+        default = get_backend(TRACKERS, models.tracker).default_model
+        params |= {"keep": frames.keep, "keep_model": f"{models.tracker} ({models.tracker_model or default})", "keep_widen": WIDEN.get(models.tracker, min(WIDEN.values()))}
     return params | ({"from": Path(frames.from_).name} if frames.from_ is not None else {})
 
 

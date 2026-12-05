@@ -416,6 +416,7 @@ def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]
     prompts say is where in them."""
     from macaw.coding.llm.rate import RATE_STEP
     from macaw.coding.llm.rating_frames import CROP_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME
+    from macaw.coding.llm.rating_masks import KEPT_NAME
     from macaw.config.schema import NO_TRANSCRIPT
 
     said = {PEOPLE: "cut to the bodies of {people}", GIVEN: "cut to the box set for it", NO_POSE: "the whole picture, as no one was named on the camera"}
@@ -447,6 +448,16 @@ def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]
                 "what": f"Who is where in the frames of rating {version}",
                 "decided": "; ".join(parts) + ", by the median centre of each named body over the part rated"
                            + (f"; see {folder / PREVIEW_NAME}" if (folder / PREVIEW_NAME).is_file() else ""),
+                "by": "software", "href": None,
+            })
+        kept = crop.get("kept")
+        if kept:
+            parts = [(f"{part['segment']}: " if part["segment"] else "") + part["said"] for part in kept["parts"]]
+            rows.append({
+                "what": f"People kept in the frames of rating {version}, the rest painted grey",
+                "decided": f"{', '.join(kept['people'])}, outlined by {kept['model']}; " + "; ".join(parts)
+                           + f"; each moment and person in {folder / KEPT_NAME}"
+                           + (f", the look in {folder / PREVIEW_NAME}" if (folder / PREVIEW_NAME).is_file() else ""),
                 "by": "software", "href": None,
             })
     return rows

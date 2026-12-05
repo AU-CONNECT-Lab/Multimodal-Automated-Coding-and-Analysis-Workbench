@@ -298,6 +298,20 @@ A version can borrow its frames as a control for what the frames show: with `fra
 
 The rated recording's transcript, frame times and number of frames stay as they are: each frame is taken as far from the start of the same part of the other recording (its analysed part, or its segment of the same name) and labelled with the rated recording's time. Where the other recording's part is shorter, the frames past its end are taken again from its start, so that the number of frames still matches; the quality report says how many. The other recording's frames are taken and cut as its own settings would take and cut its own frames for the version: on the camera its own setup reads the bodies on, round its own people with `crop: people`, to the box its own settings give where they give one, and otherwise as the project's settings say. A box that only the rated recording's own settings give belongs to that recording's camera and is not carried over. The other recording's video has to be prepared first (`prep.video`). Recordings the table does not list are shown their own frames. The quality report's Decisions table, `frames.parquet` (columns `from_recording` and `from_t`) and the Methods say which frames were borrowed and from where.
 
+(rating-frames-people)=
+With `keep: people` the frames show the people named on the camera and nothing else: after the frame is cropped as above, everything outside their outlines is painted mid-grey, so that a version can be set beside one shown the same frames with the room in them:
+
+```yaml
+coding:
+  ratings:
+    frames_text: {scales: scales.yaml, frames: {every_s: 3.0, crop: people}}
+    frames_people: {scales: scales.yaml, frames: {every_s: 3.0, crop: people, keep: people}}
+```
+
+Each person's outline is found in that frame alone, by the model `objects.tracker` names ({ref}`objects`; SAM 3 by default, SAM 2.1 where SAM 3 cannot be had), from the box round the joints the pose model placed on the person in that frame, widened on each side (by 30% for SAM 3 and EdgeTAM, by 10% for SAM 2.1), together with those joints as points on the person. The outline is grown by 1% of the person's height, so that hair and the edges of clothes stay, and small pieces apart from it are dropped. Where the outline leaves out half of the person's joints or more, the widened box is kept instead. A person without joints in that frame is outlined from the nearest frame within 1 s that has them; where no frame within 1 s has them, the box round their body over the part rated is kept, as the crop takes it with `margin`, so that a person who is in the picture but was not detected or named there is not painted over. A person not seen at all in the part rated is not kept. The people kept are those named on the camera, so the version waits for a person to have named them (`pose.review`), and a recording where no one is named on the camera is not rated. The instructions say that everything but those people is painted over in plain grey and that the grey is not part of what was filmed.
+
+The quality report's Decisions table gives, for each part rated, how many people in its frames were kept by their outline, by the widened box, by a box borrowed from a nearby frame and by their range over the part, and `frames_crop.jpg` shows the frame in the middle of the parts rated painted as the frames are. `frames_kept.parquet` beside the ratings has one row per moment taken and person, with how they were kept (`kept`), the frame their box came from (`box_frame`) and the box in the video's pixels. On the same computer the outlines come out the same each time, so the frames do too and kept answers are reused. Versions without `keep` are cut and asked exactly as before.
+
 ### Rating parts of a recording
 
 Without further settings, a version rates the analysed part of each recording as a whole. `segments: [first_half, second_half]` rates the named segments of the segments table one by one instead (see {ref}`segments`); recordings without such a segment are left out of that version and the quality report says so.

@@ -1,0 +1,239 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+from test_rating_frames import TestRun as FramedRun, sent_pictures, tiny_video
+from test_ratings import project, rate, server, transcribed  # noqa: F401
+
+from macaw.coding.llm import rate as module
+from macaw.coding.llm import rating_frames, rating_masks
+from macaw.coding.llm.prompts import build_rating_prompt
+from macaw.coding.llm.rating_masks import BOX, NOT_SEEN, OUTLINE, OUTSIDE, RANGE, Body, bodies_at, kept_area, widened
+from macaw.coding.scales import RatingScale
+from macaw.config.hashing import hash_extractor_config, prepare
+from macaw.config.loader import resolve_config
+from macaw.project.recording import MediaFile
+
+
+def joints(frames, box):
+    x0, y0, x1, y1 = box
+    rows = [(frame, x, y) for frame in frames for x, y in ((x0, y0), (x1, y1), ((x0 + x1) / 2, (y0 + y1) / 2))]
+    return pd.DataFrame(rows, columns=["frame", "x", "y"])
+
+
+def box_outliner(picture, prompts):
+    """An outline exactly round the joints given, as a model that finds the person would draw it."""
+    masks = []
+    for box, points in prompts:
+        mask = np.zeros(SIZE[::-1], dtype=bool)
+        x0, y0 = np.floor(points.min(axis=0)).astype(int)
+        x1, y1 = np.ceil(points.max(axis=0)).astype(int)
+        mask[y0:y1 + 1, x0:x1 + 1] = True
+        masks.append(mask)
+    return masks
+
+
+SIZE = (200, 120)
+
+
+class TestBodies:
+    def test_a_frame_without_a_person_borrows_the_nearest_box_within_reach_then_the_range(self):
+        found = {"parent": joints([10, 14, 20], (10, 10, 50, 90)), "child": joints([10], (100, 30, 140, 90))}
+        ranges = {"parent": (5.0, 5.0, 60.0, 100.0), "child": (90.0, 20.0, 150.0, 100.0), "aunt": None}
+        here = {body.subject: body for body in bodies_at(found, 10, 5, ranges)}
+        assert here["parent"].box_frame == 10 and here["parent"].box == (10, 10, 50, 90) and len(here["parent"].joints) == 3
+        assert here["aunt"].box is None and here["aunt"].box_frame is None
+        # 14 and 20 are both 3 away from 17: the earlier one lends its box
+        later = {body.subject: body for body in bodies_at(found, 17, 5, ranges)}
+        assert later["parent"].box_frame == 14
+        # the child's only frame is 7 away, past the reach, so the range over the part stands in
+        assert later["child"].box_frame is None and later["child"].box == ranges["child"] and later["child"].joints is None
+
+    def test_a_box_is_widened_moved_to_the_crop_and_cut_to_it(self):
+        assert widened((10, 10, 30, 50), 0.5, (0, 0), SIZE).tolist() == [0.0, 0.0, 40.0, 70.0]
+        assert widened((110, 20, 130, 40), 0.0, (100, 10), (50, 50)).tolist() == [10.0, 10.0, 30.0, 30.0]
+        assert widened((300, 10, 320, 30), 0.1, (0, 0), SIZE) is None
+
+
+class TestKeptArea:
+    picture = np.zeros((SIZE[1], SIZE[0], 3), dtype=np.uint8)
+
+    def test_an_outline_holding_the_joints_is_kept_grown_by_a_little_and_the_rest_is_not(self):
+        bodies = [Body("parent", 3, (20, 10, 60, 110), joints([3], (20, 10, 60, 110))[["x", "y"]].to_numpy())]
+        kept, how = kept_area(self.picture, (0, 0), bodies, box_outliner, 0.3)
+        assert how == [OUTLINE]
+        # grown by 1% of 100 px, so one pixel past the joints; never as far as the widened box
+        assert kept[60, 61] and not kept[60, 63] and not kept[60, 10]
+
+    def test_an_outline_missing_most_joints_keeps_the_widened_box_and_a_range_its_own_box(self):
+        def missing(picture, prompts):
+            return [np.zeros(SIZE[::-1], dtype=bool) for _ in prompts]
+
+        bodies = [
+            Body("parent", 3, (20, 20, 60, 100), joints([3], (20, 20, 60, 100))[["x", "y"]].to_numpy()),
+            Body("child", None, (120.0, 30.0, 160.0, 90.0)), Body("aunt", None, None), Body("guest", 3, (500, 10, 520, 30), np.array([[510.0, 20.0]])),
+        ]
+        kept, how = kept_area(self.picture, (0, 0), bodies, missing, 0.25)
+        assert how == [BOX, RANGE, NOT_SEEN, OUTSIDE]
+        # the box widened by a quarter of its sides each way, and the range as it is
+        assert kept[10, 10] and kept[110, 70] and not kept[5, 5]
+        assert kept[30, 120] and kept[90, 160] and not kept[29, 120] and not kept[60, 161]
+
+    def test_specks_apart_from_the_outline_are_dropped(self):
+        def specked(picture, prompts):
+            [mask] = box_outliner(picture, prompts)
+            mask[2, 190] = True
+            return [mask]
+
+        bodies = [Body("parent", 3, (20, 10, 60, 110), joints([3], (20, 10, 60, 110))[["x", "y"]].to_numpy())]
+        kept, _ = kept_area(self.picture, (0, 0), bodies, specked, 0.3)
+        assert not kept[2, 190]
+
+
+class TestPrompt:
+    def test_the_instructions_say_what_the_grey_is_only_where_people_were_kept(self):
+        scale = RatingScale(scale="warmth", person="parent", low=1, high=5, definition="Warm.")
+        lines = pd.DataFrame({"speaker": ["parent"], "t_start": [0.0], "t_end": [1.0], "gap_before": [None], "text": ["Hi"]})
+        frames = [(0.0, "f00001.jpg")]
+        system, _ = build_rating_prompt(scale, lines, people=["parent", "child"], minutes=1.0, show=[], frames=frames, every_s=3.0, kept=("child", "parent"))
+        assert "everything but the child and the parent is painted over in plain grey" in system
+        plain, _ = build_rating_prompt(scale, lines, people=["parent", "child"], minutes=1.0, show=[], frames=frames, every_s=3.0)
+        assert "grey" not in plain
+        alone, _ = build_rating_prompt(scale, lines, people=["parent", "child"], minutes=1.0, show=[], frames=frames, every_s=3.0, transcript=False, kept=("child",))
+        assert "everything but the child is painted over in plain grey" in alone
+
+
+class FakeTracker:
+    name, default_model = "sam3", "facebook/sam3"
+
+    def __init__(self):
+        self.asked, self.released = [], 0
+
+    def outline_picture(self, picture, prompts, *, device, model):
+        self.asked.append(len(prompts))
+        masks = []
+        for _, points in prompts:
+            mask = np.zeros(picture.shape[:2], dtype=bool)
+            x0, y0 = np.floor(points.min(axis=0)).astype(int)
+            x1, y1 = np.ceil(points.max(axis=0)).astype(int)
+            mask[max(y0, 0):y1 + 1, max(x0, 0):x1 + 1] = True
+            masks.append(mask)
+        return masks
+
+    def let_go(self):
+        self.released += 1
+
+
+# on the 320 x 240 test video at 10 frames a second: the parent missing from frames 45 to 60, the child after 8 s
+PARENT, CHILD = (20, 40, 100, 200), (200, 60, 280, 200)
+
+
+def named(config, recording, camera, start, end):
+    parent = joints([frame for frame in range(300) if not 45 <= frame <= 60], PARENT)
+    child = joints(range(80), CHILD)
+    return {"child": child, "parent": parent}
+
+
+def boxes(config, recording, camera, start, end):
+    rows = [("parent", frame, *PARENT) for frame in range(300)] + [("child", frame, *CHILD) for frame in range(80)]
+    return pd.DataFrame(rows, columns=["subject_id", "frame", "x0", "y0", "x1", "y1"])
+
+
+class TestRun:
+    def kept(self, monkeypatch, tmp_path, server, **frames):
+        config = FramedRun().framed(tmp_path, server, frames={"every_s": 5.0, "keep": "people", **frames})
+        camera = MediaFile(tiny_video(tmp_path / "room.mp4", "color=c=white"), "video", device="room", fps=10.0)
+        tracker = FakeTracker()
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: camera)
+        monkeypatch.setattr(module, "body_boxes", boxes)
+        monkeypatch.setattr(rating_frames, "body_boxes", boxes)
+        monkeypatch.setattr(rating_masks, "named_joints", named)
+        monkeypatch.setattr(module.RatingExtractor, "outliner", lambda self: (tracker, None))
+        return config, tracker
+
+    def test_frames_keep_the_named_people_and_paint_the_rest_grey(self, monkeypatch, tmp_path, server):
+        config, tracker = self.kept(monkeypatch, tmp_path, server)
+        result = rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        assert tracker.released == 1 and tracker.asked == [2, 2, 1, 1, 1, 1]
+        table = pd.read_parquet(result.artifacts["frames_kept.parquet"]).set_index(["t", "subject_id"])
+        assert table.loc[(0.0, "parent"), "kept"] == OUTLINE and table.loc[(0.0, "parent"), "box_frame"] == 0
+        # at 5 s the parent's box comes from frame 44, 6 frames off
+        assert table.loc[(5.0, "parent"), "kept"] == OUTLINE and table.loc[(5.0, "parent"), "box_frame"] == 44
+        assert table.loc[(10.0, "child"), "kept"] == RANGE and pd.isna(table.loc[(10.0, "child"), "box_frame"])
+        [picture] = sent_pictures(server.requests[0])[:1]
+        crop = rating_frames.people_box(boxes(None, None, None, 0, 0), 0.1, 320, 240)
+        pixels = np.asarray(picture, dtype=int)
+
+        def at(x, y):
+            return pixels[y - crop[1], x - crop[0]]
+
+        # white inside each person at 0 s, grey between them and beside them
+        assert (at(60, 120) > 240).all() and (at(240, 120) > 240).all()
+        assert (abs(at(150, 120) - 128) < 8).all() and (abs(at(10, 120) - 128) < 8).all()
+        [told] = [warning.message for warning in result.warnings if warning.check == "rating_frames_kept"]
+        assert told.startswith("the analysed window: 5 frames, 10 people in them: 7 outlines by sam3 (facebook/sam3)")
+        assert "1 with a body box borrowed from a frame within 1 s" in told
+        assert "3 kept by the person's range over the part as no frame within 1 s had them" in told
+        assert "everything but the child and the parent is painted over in plain grey" in server.requests[0]["messages"][0]["content"]
+        crop_said = __import__("json").loads(result.artifacts["frames_crop.json"].read_text(encoding="utf-8"))
+        assert crop_said["kept"]["people"] == ["child", "parent"] and result.artifacts["frames_crop.jpg"].is_file()
+
+    def test_keeping_people_waits_for_them_to_be_named_and_alone_changes_the_key(self, monkeypatch, tmp_path, server):
+        config, _ = self.kept(monkeypatch, tmp_path, server)
+        plain = resolve_config(project(tmp_path / "plain", {"seen": {"scales": "names.yaml", "frames": {"every_s": 5.0}}}))
+        step = module._VERSIONS["seen"]
+        assert "pose.review" in step.dependencies(config) and "pose.review" not in step.dependencies(plain)
+        frames = prepare(plain)[0]["coding"]["ratings"]["seen"]["frames"]
+        # a version that does not keep people hashes as it did before the setting was added
+        assert "keep" not in frames
+        assert hash_extractor_config(config, "coding.rate.seen") != hash_extractor_config(
+            config.model_copy(update={"coding": config.coding.model_copy(update={"ratings": {
+                "seen": config.coding.ratings["seen"].model_copy(update={"frames": config.coding.ratings["seen"].frames.model_copy(update={"keep": None})})
+            }})}), "coding.rate.seen",
+        )
+
+    def test_no_one_named_on_the_camera_stops_the_frames_from_being_all_grey(self, monkeypatch, tmp_path, server):
+        from macaw.exceptions import InputNotFoundError
+
+        config, _ = self.kept(monkeypatch, tmp_path, server, crop="whole")
+        empty = pd.DataFrame(columns=["subject_id", "frame", "x0", "y0", "x1", "y1"])
+        monkeypatch.setattr(module, "body_boxes", lambda *args: empty)
+        monkeypatch.setattr(rating_frames, "body_boxes", lambda *args: empty)
+        with pytest.raises(InputNotFoundError, match="no one is named there"):
+            rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+
+
+class TestReports:
+    def test_the_methods_say_how_the_people_were_kept_and_a_version_without_keep_says_nothing_of_it(self):
+        from types import SimpleNamespace
+
+        from macaw.qc.boilerplate import _rating
+
+        params = {
+            "rating": "seen", "scales": "talk", "n_scales": 3, "provider": "ollama", "model": "m", "show": ["timing"], "n_samples": 1,
+            "temperature": 0.0, "frames": {"every_s": 3.0, "crop": "people", "margin": 0.1},
+        }
+        assert "grey" not in _rating(None, SimpleNamespace(params=params, backend_version="m"), {})
+        params["frames"] |= {"keep": "people", "keep_model": "sam3 (facebook/sam3)", "keep_widen": 0.3}
+        text = _rating(None, SimpleNamespace(params=params, backend_version="m"), {})
+        assert "everything but the people named on the camera was painted mid-grey" in text
+        assert "by sam3 (facebook/sam3)" in text and "widened by 30% on each side" in text and "within 1 s" in text
+
+    def test_the_quality_report_gives_how_the_people_of_each_part_were_kept(self, monkeypatch, tmp_path, server):
+        from macaw.project.layout import layout_for
+        from macaw.qc.report import _rating_frames
+
+        import shutil
+
+        config, _ = TestRun().kept(monkeypatch, tmp_path, server)
+        result = rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        # where the runner puts them once the task has finished
+        folder = layout_for(config).artifacts_dir("r1", "coding.rate.seen")
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("frames_crop.json", "frames_crop.jpg", "frames_kept.parquet"):
+            shutil.copy(result.artifacts[name], folder / name)
+        [row] = [row for row in _rating_frames(config, layout_for(config), "r1") if row["what"].startswith("People kept")]
+        assert row["decided"].startswith("child, parent, outlined by sam3 (facebook/sam3); 5 frames, 10 people in them")
+        assert "frames_kept.parquet" in row["decided"] and "frames_crop.jpg" in row["decided"]

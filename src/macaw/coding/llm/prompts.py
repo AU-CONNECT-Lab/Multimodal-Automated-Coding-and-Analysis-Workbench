@@ -162,6 +162,7 @@ def build_rating_prompt(
     spans: Sequence[tuple[float, float]] | None = None,
     transcript: bool = True,
     sides: Sequence[str] = (),
+    kept: Sequence[str] = (),
 ) -> tuple[str, str]:
     """Returns (system, user). lines carry speaker (a role), t_start and t_end on the recording's clock, gap_before, text
     and the voice items of show, with evidence the line number each is shown with, and with excerpts opens, true on the
@@ -169,13 +170,14 @@ def build_rating_prompt(
     cropped says, each put before the lines that start
     between it and the next, a mark in the text standing for its picture; with excerpts, spans group them with their lines.
     Without transcript the frames are all it shows, and lines and show are not read. sides names the people left to right
-    in the frames.
+    in the frames, kept those the frames show with everything else painted grey.
     Only the end of the user part names the scale, so every scale asked about one conversation starts the same and a
     server can reuse what it read; examples follow the scale."""
     if not transcript:
         return _frames_only_prompt(
             scale, people=people, minutes=minutes, notes=notes, reasons=reasons, evidence=evidence, examples=examples,
             excerpts=excerpts, start=start, end=end, frames=frames, every_s=every_s, cropped=cropped, spans=spans, sides=sides,
+            kept=kept,
         )
     system = [
         "You rate a recorded conversation on one rating scale, as a trained observer would. The transcript gives what was "
@@ -204,6 +206,7 @@ def build_rating_prompt(
             f"Frames of the video come between the lines, one every {every_s:g} s{crop}. Each follows a line giving {label} "
             "on the recording's clock, and the lines after it started before the next frame."
         )
+        system += _painted(kept)
     if notes.strip():
         system.append(f"Notes from the researchers: {notes.strip()}")
     reason = ', "reason": "<what it rests on>"' if reasons else ""
@@ -265,6 +268,7 @@ def _frames_only_prompt(
     scale: RatingScale, *, people: Sequence[str], minutes: float, notes: str, reasons: bool, evidence: bool,
     examples: Sequence[ScaleExample], excerpts: bool, start: float, end: float | None, frames: Sequence[tuple[float, str]],
     every_s: float | None, cropped: str | None, spans: Sequence[tuple[float, float]] | None, sides: Sequence[str],
+    kept: Sequence[str] = (),
 ) -> tuple[str, str]:
     """A version shown the frames alone: no line, no time of one, nothing heard."""
     label = "its number and its time" if evidence else "its time"
@@ -275,6 +279,7 @@ def _frames_only_prompt(
         *_left_to_right(sides),
         f"The frames come one every {every_s:g} s{_CROPPED.get(cropped or '', '')}. Each follows a line giving {label} on the "
         "recording's clock.",
+        *_painted(kept),
     ]
     if notes.strip():
         system.append(f"Notes from the researchers: {notes.strip()}")
@@ -302,6 +307,15 @@ def _frames_only_prompt(
     user += _with_frames(_NO_LINES, [], frames, spans if excerpts else None, numbered=evidence)
     user += _scale_part(scale, people, examples, f"Cite frames showing the {scale.person}." if evidence and scale.person != ALL else "")
     return "\n".join(system), "\n".join(user)
+
+
+def _painted(kept: Sequence[str]) -> list[str]:
+    """That the frames show only the people kept, as a line of the instructions; none where nothing was painted."""
+    if not kept:
+        return []
+    named = [f"the {person}" for person in kept]
+    who = named[0] if len(named) == 1 else f"{', '.join(named[:-1])} and {named[-1]}"
+    return [f"In the frames everything but {who} is painted over in plain grey; the grey hides the room and is not part of what was filmed."]
 
 
 def _left_to_right(sides: Sequence[str]) -> list[str]:
