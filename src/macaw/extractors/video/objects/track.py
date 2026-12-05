@@ -74,6 +74,17 @@ class ObjectTracker(Backend):
         a frame at most once per thing; a later start of a thing puts it back where it says."""
         raise NotImplementedError
 
+    def outline_picture(
+        self, picture: np.ndarray, prompts: list[tuple[np.ndarray, np.ndarray]], *, device: str, model: str | None,
+    ) -> list[np.ndarray]:
+        """A boolean mask the picture's size for each (box x0, y0, x1, y1, points on the thing as (n, 2) x, y) in one RGB
+        picture, in the order given."""
+        raise BackendNotAvailableError(f"objects.tracker {self.name} cannot outline things in a single picture")
+
+    def let_go(self) -> None:
+        """Frees the memory the models for single pictures hold."""
+        return None
+
     def prefetch(self, *, model: str | None) -> None:
         return None
 
@@ -266,6 +277,9 @@ class _SamTracker(ObjectTracker):
 
     model_class: str
     processor_class: str
+    # the same weights read as a model of one picture at a time
+    picture_class: str
+    picture_processor_class: str
     setting_hint: str = ""
 
     @property
@@ -276,26 +290,55 @@ class _SamTracker(ObjectTracker):
         _torch_and_transformers("objects.tracker", self.name)
         import transformers
 
-        if not hasattr(transformers, self.model_class):
-            raise BackendNotAvailableError(
-                f"objects.tracker {self.name} needs a transformers with {self.model_class}: pip install -U transformers"
-            )
+        for needed in (self.model_class, self.picture_class):
+            if not hasattr(transformers, needed):
+                raise BackendNotAvailableError(
+                    f"objects.tracker {self.name} needs a transformers with {needed}: pip install -U transformers"
+                )
 
     def prefetch(self, *, model: str | None) -> None:
         self.network(model, "cpu")
 
-    def network(self, model: str | None, device: str):
+    def network(self, model: str | None, device: str, *, picture: bool = False):
         import torch
         import transformers
 
         name = model or self.default_model
+        classes = (self.picture_processor_class, self.picture_class) if picture else (self.processor_class, self.model_class)
         loaded = self.__dict__.setdefault("_networks", {})
-        if (name, device) not in loaded:
+        if (name, device, picture) not in loaded:
             dtype = torch.bfloat16 if device.startswith("cuda") else torch.float32
-            processor = getattr(transformers, self.processor_class).from_pretrained(name)
-            net = getattr(transformers, self.model_class).from_pretrained(name).to(device, dtype=dtype).eval()
-            loaded[name, device] = (processor, net, dtype)
-        return loaded[name, device]
+            processor = getattr(transformers, classes[0]).from_pretrained(name)
+            net = getattr(transformers, classes[1]).from_pretrained(name).to(device, dtype=dtype).eval()
+            loaded[name, device, picture] = (processor, net, dtype)
+        return loaded[name, device, picture]
+
+    def outline_picture(self, picture, prompts, *, device, model):
+        import torch
+        from PIL import Image
+
+        if not prompts:
+            return []
+        processor, net, dtype = self.network(model, _device(device), picture=True)
+        inputs = processor(
+            images=Image.fromarray(picture), return_tensors="pt", input_boxes=[[[float(value) for value in box] for box, _ in prompts]],
+            input_points=[[[[float(x), float(y)] for x, y in points] for _, points in prompts]],
+            input_labels=[[[1] * len(points) for _, points in prompts]],
+        )
+        given = {name: inputs[name].to(net.device) for name in ("pixel_values", "input_boxes", "input_points", "input_labels")}
+        for name in ("pixel_values", "input_boxes", "input_points"):
+            given[name] = given[name].to(dtype)
+        with torch.inference_mode():
+            output = net(multimask_output=False, **given)
+        masks = processor.post_process_masks(output.pred_masks.float().cpu(), inputs["original_sizes"], binarize=True)[0]
+        return [masks[index, 0].numpy().astype(bool) for index in range(len(prompts))]
+
+    def let_go(self) -> None:
+        import torch
+
+        self.__dict__.pop("_networks", None)
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     def track(self, video_path, *, frames, starts, device, model):
         if not starts:
@@ -426,6 +469,7 @@ class Sam2Tracker(_SamTracker):
     name = "sam2"
     default_model = "facebook/sam2.1-hiera-base-plus"
     model_class, processor_class = "Sam2VideoModel", "Sam2VideoProcessor"
+    picture_class, picture_processor_class = "Sam2Model", "Sam2Processor"
 
 
 @register_backend(TRACKERS)
@@ -435,6 +479,7 @@ class Sam3Tracker(_SamTracker):
     name = "sam3"
     default_model = "facebook/sam3"
     model_class, processor_class = "Sam3TrackerVideoModel", "Sam3TrackerVideoProcessor"
+    picture_class, picture_processor_class = "Sam3TrackerModel", "Sam3TrackerProcessor"
 
 
 @register_backend(TRACKERS)
@@ -444,6 +489,7 @@ class EdgeTamTracker(_SamTracker):
     name = "edgetam"
     default_model = "yonigozlan/EdgeTAM-hf"
     model_class, processor_class = "EdgeTamVideoModel", "Sam2VideoProcessor"
+    picture_class, picture_processor_class = "EdgeTamModel", "Sam2Processor"
 
 
 # the open models SAM 3 gives way to where this machine cannot have it

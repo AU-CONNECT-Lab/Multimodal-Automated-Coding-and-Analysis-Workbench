@@ -42,6 +42,15 @@ def outlined(mask: np.ndarray) -> np.ndarray:
     return filled.astype(bool)
 
 
+def without_specks(mask: np.ndarray) -> np.ndarray:
+    """The mask with its specks left out and its holes kept."""
+    import cv2
+
+    whole = np.zeros(mask.shape, dtype=np.uint8)
+    cv2.drawContours(whole, _parts(mask), -1, 1, thickness=cv2.FILLED)
+    return mask & whole.astype(bool)
+
+
 def polygons(outline) -> list[np.ndarray]:
     """The stored outline as (n, 2) arrays of x and y."""
     if outline is None:
