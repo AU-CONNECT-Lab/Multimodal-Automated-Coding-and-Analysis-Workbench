@@ -15,6 +15,7 @@ from macaw.exceptions import MacawError
 from macaw.execution.runner import recording_configs, resolve_recordings
 from macaw.extractors.audio.content.diarization import NO_ONE, further_voice_id, keep_decided_on, read_further_voice, read_voices, voices_mixed
 from macaw.extractors.audio.content.speaker_id import offered_suggestion, suggestion_record
+from macaw.extractors.video.pose.kept_naming import doubt_kinds, keep_boxes
 from macaw.extractors.video.pose.keypoints import PoseExtractor, read_owner_file, waiting_cameras
 from macaw.logging_setup import get_logger
 from macaw.project.layout import layout_for
@@ -384,8 +385,11 @@ def accept_owner(
             continue
         path = layout.camera_owners_accepted_path(recording_id)
         entries = read_owner_file(path)
+        points = layout.keypoints_path(recording_id) / f"{PoseExtractor.name}.parquet"
         for name, owner in chosen.items():
-            entries[name] = {"people": owner["people"], "by": stamp}
+            # the boxes it was kept on let it stand when pose runs again and numbers the tracks anew
+            entries[name] = {"people": owner["people"], "by": stamp, "doubts": doubt_kinds(owner["doubt"]),
+                             **keep_boxes(own, recording_id, name, points)}
         _write_json(path, entries)
         kept = "; ".join(
             f"{name} as " + (", ".join(f"{who} tracks {_shortened(ids)}" for who, ids in owner["people"].items()) or "nobody named")
@@ -485,8 +489,6 @@ def line_speakers(
     by: str = typer.Option(None, "--by", help="Who decided. Default: the login name."),
 ) -> None:
     """On a shared microphone whose voices are mixed: list who speaks each line, or change it."""
-    import pandas as pd
-
     from macaw.extractors.audio.content.line_speakers import (
         BY_HAND, SUGGESTED, keep_suggested, split_at, suggested_lines, with_picks, write_line_speakers,
     )

@@ -276,7 +276,7 @@ def _people_on_camera(config, layout, results, recording, camera: str | None):
         return None
     roles = list(config.project.roles)
     blocks = []
-    for found in _cameras(layout, results, rid):
+    for found in _cameras(config, layout, results, rid):
         status = (
             ui.pill("kept by " + found["accepted"].split(" ")[0], "ok") if found["accepted"]
             else ui.pill("in doubt", "warn") if found["doubt"] else ui.pill("named", "ok")

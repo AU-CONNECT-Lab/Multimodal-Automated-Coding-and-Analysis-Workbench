@@ -372,6 +372,8 @@ class PoseSection(_Section):
     track_repair_max_gap_s: float = 1.0
     # someone back in view after longer than this unseen, taken as the same person by place, waits for a person
     rejoin_review_s: float = added(10.0)
+    # a naming kept as it stood holds on a rerun where each person's box is where it was in this share of frames
+    names_overlap: float = unhashed(default=0.95, gt=0, le=1)
     # on a camera nobody clicked, suggest who is who: most in view for one person; head motion, own mics or qc.look for several
     suggest_names: bool = False
 

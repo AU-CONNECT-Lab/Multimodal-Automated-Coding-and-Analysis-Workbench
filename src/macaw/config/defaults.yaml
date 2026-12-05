@@ -101,6 +101,7 @@ pose:
   track_repair: true                 # fix body_id swapping mid-recording
   track_repair_max_gap_s: 1.0        # s; longer disappearances start a new track instead
   rejoin_review_s: 10.0              # s; someone back after longer unseen is taken as the same person by place, a doubt for pose.review
+  names_overlap: 0.95                # a kept naming holds on a rerun where boxes agree in this share of frames, or all but 1 s
   suggest_names: false               # true: suggest who is who where nobody clicked; doubtful ones wait
 
 kinematics:

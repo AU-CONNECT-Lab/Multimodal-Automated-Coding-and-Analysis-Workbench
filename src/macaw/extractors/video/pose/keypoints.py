@@ -13,6 +13,7 @@ from macaw.extractors import get_backend, register_extractor
 from macaw.extractors.base import PERSON, SOFTWARE, Backend, Extractor, ExtractorResult, Gate, QCWarning
 from macaw.extractors.prep import MediaPrepExtractor, SourceVideo, VideoPrepExtractor, apply_prep_timing, cuts_of, load_prep, load_video_prep
 from macaw.extractors.video.pose.backends import BACKEND_GROUP, BACKEND_KEYPOINT_SCHEMA, named_backend, resolve_backend
+from macaw.extractors.video.pose.kept_naming import SLACK_S, Kept, kept_namings
 from macaw.extractors.video.pose.look_names import answer_key, named_by_look
 from macaw.extractors.video.pose.track_repair import (
     Click,
@@ -907,16 +908,19 @@ class PoseExtractor(Extractor):
         ] * boxed
 
 
-def waiting_cameras(config, recording_id: str, *, every: bool) -> list[str]:
-    """Cameras whose people no person has kept yet: those in doubt, or all of them with every."""
+def kept_cameras(config, recording_id: str) -> dict[str, Kept]:
+    """The cameras whose naming a person kept as it stood and that still holds after any rerun."""
     layout = layout_for(config, create=False)
     owners = read_owner_file(layout.artifacts_dir(recording_id, PoseExtractor.name) / "owners")
     accepted = read_owner_file(layout.camera_owners_accepted_path(recording_id))
-    return [
-        file_name
-        for file_name, owner in owners.items()
-        if (every or owner["doubt"]) and accepted.get(file_name, {}).get("people") != owner["people"]
-    ]
+    return kept_namings(config, recording_id, owners, accepted, layout.keypoints_path(recording_id) / f"{PoseExtractor.name}.parquet")
+
+
+def waiting_cameras(config, recording_id: str, *, every: bool) -> list[str]:
+    """Cameras whose people no person has kept yet: those in doubt, or all of them with every."""
+    owners = read_owner_file(layout_for(config, create=False).artifacts_dir(recording_id, PoseExtractor.name) / "owners")
+    kept = kept_cameras(config, recording_id) if owners else {}
+    return [file_name for file_name, owner in owners.items() if (every or owner["doubt"]) and file_name not in kept]
 
 
 @register_extractor
@@ -960,14 +964,26 @@ class PoseReviewGate(Gate):
         )
 
     def notes(self, recording: Recording) -> list[QCWarning]:
-        if self.config.pose.review != "skip" or not self._in_doubt(recording):
-            return []
-        return [
+        least = self.config.pose.names_overlap
+        notes = [
             QCWarning(
+                check="camera_owner_carried", recording_id=recording.recording_id, subject_id=None, severity="info",
+                message=(
+                    f"{camera}: who is who, kept as it stood by {kept.by.split(' ')[0]}, carried to pose run again with its tracks "
+                    f"numbered anew: the same people named with no new kind of doubt, and each person's box where it was in "
+                    f"{kept.alike:.1%} of the frames or more ({kept.differ_s:.1f} s differ at most), {kept.given:.1%} at most given to "
+                    f"someone else (pose.names_overlap {least:g}, or all but {SLACK_S:g} s)"
+                ),
+                details={"camera": camera, "alike": round(kept.alike, 4), "differ_s": round(kept.differ_s, 2), "given": round(kept.given, 4)},
+            )
+            for camera, kept in kept_cameras(self.config, recording.recording_id).items() if kept.alike is not None
+        ]
+        if self.config.pose.review == "skip" and self._in_doubt(recording):
+            notes.append(QCWarning(
                 check="camera_owner_unreviewed",
                 recording_id=recording.recording_id,
                 subject_id=None,
                 severity="warn",
                 message="pose.review is skip: who is on camera was used as it stood, doubts and all, without a person looking",
-            )
-        ]
+            ))
+        return notes

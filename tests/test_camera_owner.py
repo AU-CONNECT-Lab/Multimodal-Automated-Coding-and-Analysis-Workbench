@@ -470,3 +470,91 @@ class TestCloseAndIgnored:
         assert set(keypoints.loc[whole, "frame"]) == set(range(100)) and set(keypoints.loc[whole, "track_id"]) == {1}
         single = in_areas(keypoints, area, whole_tracks=False)
         assert set(keypoints.loc[single, "frame"]) == set(range(60)) and set(keypoints.loc[single, "track_id"]) == {1}
+
+
+def points(subject, track, frames, cx):
+    """Two corners of a body box 100 px wide around cx, as pose.keypoints writes its points."""
+    return [{"video": "room", "subject_id": subject, "track_id": track, "frame": frame, "t": frame / FPS, "joint": joint,
+             "x": cx + side * 50.0, "y": 200.0 + side * 100.0}
+            for frame in frames for joint, side in (("left_ankle", -1), ("right_eye", 1))]
+
+
+class TestKeptAfterRerun:
+    """A naming kept as it stood carries to pose run again where each person's box is where it was."""
+
+    DOUBT = "child clicked at 3 s falls on two people; click where they do not overlap"
+
+    @pytest.fixture
+    def rerun(self, project):
+        def write(rows, people, doubt=self.DOUBT, cuts=()):
+            resolved = project.resolved()
+            layout = layout_for(resolved)
+            path = layout.keypoints_path("003") / f"{PoseExtractor.name}.parquet"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame(rows).to_parquet(path, index=False)
+            info = layout.artifacts_dir("003", "prep.media") / "prep.json"
+            info.parent.mkdir(parents=True, exist_ok=True)
+            info.write_text(json.dumps({"cuts": [list(span) for span in cuts]}), encoding="utf-8")
+            project.owners({"room": owner(people, doubt)})
+
+        return write
+
+    def keep(self, project):
+        outcome = invoke("accept-owner", "-c", str(project.config), "-r", "003", "--by", "ann")
+        assert outcome.exit_code == 0, outcome.output
+
+    def carried(self, project):
+        resolved = project.resolved()
+        return [note for note in PoseReviewGate(resolved).notes(build_recording("003", resolved)) if note.check == "camera_owner_carried"]
+
+    def test_tracks_numbered_anew_on_the_same_people_keep_it(self, project, rerun):
+        rerun(points("parent", 1, range(100), 100) + points("child", 2, range(100), 400), {"parent": [1], "child": [2]})
+        assert project.pending() is not None
+        self.keep(project)
+        assert project.pending() is None and not self.carried(project)
+        rerun(points("parent", 7, range(100), 102) + points("child", 9, range(100), 398), {"parent": [7], "child": [9]})
+        assert project.pending() is None
+        (note,) = self.carried(project)
+        assert "room: who is who, kept as it stood by ann" in note.message and note.details["alike"] == 1.0
+
+    def test_two_people_exchanged_wait_again(self, project, rerun):
+        rerun(points("parent", 1, range(100), 100) + points("child", 2, range(100), 400), {"parent": [1], "child": [2]})
+        self.keep(project)
+        rerun(points("child", 7, range(100), 100) + points("parent", 9, range(100), 400), {"parent": [9], "child": [7]})
+        assert "room" in project.pending()
+
+    def test_someone_seen_briefly_found_for_a_moment_longer_keeps_it_but_not_a_moment_given_away(self, project, rerun):
+        parent = points("parent", 1, range(100), 100)
+        rerun(parent + points("child", 2, range(40), 400), {"parent": [1], "child": [2]})
+        self.keep(project)
+        # 0.8 s more of a child seen for 4 s, boxes no one was named in before: a fifth of their frames, under a second
+        rerun(points("parent", 7, range(100), 100) + points("child", 9, range(48), 400), {"parent": [7], "child": [9]})
+        assert project.pending() is None and self.carried(project)[0].details["differ_s"] == 0.8
+        # the two exchanged for 0.8 s of the child's: under a second, but a fifth of the child's boxes went to someone else
+        swapped = [frame for frame in range(100) if not 32 <= frame <= 39]
+        moved = points("parent", 7, swapped, 100) + points("parent", 8, range(32, 40), 400)
+        rerun(moved + points("child", 9, range(32), 400) + points("child", 10, range(32, 40), 100), {"parent": [7, 8], "child": [9, 10]})
+        assert "room" in project.pending()
+
+    def test_a_new_kind_of_doubt_or_other_people_named_wait_again(self, project, rerun):
+        rows = points("parent", 1, range(100), 100) + points("child", 2, range(100), 400)
+        rerun(rows, {"parent": [1], "child": [2]})
+        self.keep(project)
+        # the same kind of doubt with other numbers holds
+        rerun(rows, {"parent": [1, 5], "child": [2]}, doubt=self.DOUBT.replace("3 s", "4 s"))
+        assert project.pending() is None
+        rerun(rows, {"parent": [1, 5], "child": [2]}, doubt=self.DOUBT + "; parent is taken to be back by place after 30 s unseen")
+        assert "room" in project.pending()
+        rerun(points("parent", 1, range(100), 100), {"parent": [1]}, doubt=self.DOUBT)
+        assert "room" in project.pending()
+
+    def test_frames_cut_out_when_it_was_kept_are_not_held_against_it(self, project, rerun):
+        kept = [frame for frame in range(100) if not 50 <= frame <= 69]
+        rerun(points("parent", 1, kept, 100) + points("child", 2, kept, 400), {"parent": [1], "child": [2]}, cuts=[(5.0, 7.0)])
+        self.keep(project)
+        entry = json.loads(layout_for(project.resolved()).camera_owners_accepted_path("003").read_text(encoding="utf-8"))["room"]
+        assert entry["cuts"] == [[5.0, 7.0]] and entry["doubts"] == ["child clicked at # s falls on two people", "click where they do not overlap"]
+        assert (layout_for(project.resolved()).decided_boxes_path("003", "x").parent / entry["boxes"]).is_file()
+        # with the cut taken back the frames in it are new to both, so they count for neither
+        rerun(points("parent", 7, range(100), 100) + points("child", 9, range(100), 400), {"parent": [7], "child": [9]})
+        assert project.pending() is None and self.carried(project)[0].details["differ_s"] == 0.0
