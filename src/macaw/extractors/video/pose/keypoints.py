@@ -908,12 +908,17 @@ class PoseExtractor(Extractor):
         ] * boxed
 
 
-def kept_cameras(config, recording_id: str) -> dict[str, Kept]:
-    """The cameras whose naming a person kept as it stood and that still holds after any rerun."""
+def judged_cameras(config, recording_id: str) -> dict[str, Kept]:
+    """Every camera whose naming a person kept as it stood, and whether it still stands after any rerun."""
     layout = layout_for(config, create=False)
     owners = read_owner_file(layout.artifacts_dir(recording_id, PoseExtractor.name) / "owners")
     accepted = read_owner_file(layout.camera_owners_accepted_path(recording_id))
     return kept_namings(config, recording_id, owners, accepted, layout.keypoints_path(recording_id) / f"{PoseExtractor.name}.parquet")
+
+
+def kept_cameras(config, recording_id: str) -> dict[str, Kept]:
+    """The cameras whose naming a person kept as it stood and that still holds after any rerun."""
+    return {camera: kept for camera, kept in judged_cameras(config, recording_id).items() if kept.lapsed is None}
 
 
 def waiting_cameras(config, recording_id: str, *, every: bool) -> list[str]:
@@ -957,26 +962,34 @@ class PoseReviewGate(Gate):
             return None
         rid = recording.recording_id
         why = "(pose.review is always)" if self.config.pose.review == "always" else "(the warnings say why)"
+        judged = judged_cameras(self.config, rid)
+        lapsed = "".join(f"; on {camera} it was {judged[camera].lapsed}" for camera in waiting if camera in judged and judged[camera].lapsed)
         return (
-            f"who is on {', '.join(waiting)} waits for a person {why}: click the people on a frame of each camera on the "
+            f"who is on {', '.join(waiting)} waits for a person {why}{lapsed}: click the people on a frame of each camera on the "
             f"Review page (`macaw name-people -r {rid}`), look at `macaw qc -r {rid} --render`, and "
             f"`macaw accept-owner -r {rid}` keeps the naming as it stands"
         )
 
     def notes(self, recording: Recording) -> list[QCWarning]:
         least = self.config.pose.names_overlap
+        judged = judged_cameras(self.config, recording.recording_id)
         notes = [
             QCWarning(
                 check="camera_owner_carried", recording_id=recording.recording_id, subject_id=None, severity="info",
                 message=(
                     f"{camera}: who is who, kept as it stood by {kept.by.split(' ')[0]}, carried to pose run again with its tracks "
-                    f"numbered anew: the same people named with no new kind of doubt, and each person's box where it was in "
-                    f"{kept.alike:.1%} of the frames or more ({kept.differ_s:.1f} s differ at most), {kept.given:.1%} at most given to "
-                    f"someone else (pose.names_overlap {least:g}, or all but {SLACK_S:g} s)"
+                    f"numbered anew: the same people named with no new kind of doubt, and on the frames analysed now each person's box "
+                    f"where it was in {kept.alike:.1%} of the frames or more ({kept.differ_s:.1f} s differ at most), {kept.given:.1%} at "
+                    f"most given to someone else (pose.names_overlap {least:g}, or all but {SLACK_S:g} s)"
                 ),
                 details={"camera": camera, "alike": round(kept.alike, 4), "differ_s": round(kept.differ_s, 2), "given": round(kept.given, 4)},
             )
-            for camera, kept in kept_cameras(self.config, recording.recording_id).items() if kept.alike is not None
+            for camera, kept in judged.items() if kept.lapsed is None and kept.alike is not None
+        ]
+        notes += [
+            QCWarning(check="camera_owner_lapsed", recording_id=recording.recording_id, subject_id=None, severity="warn",
+                      message=f"{camera}: who is who was {kept.lapsed}", details={"camera": camera})
+            for camera, kept in judged.items() if kept.lapsed is not None
         ]
         if self.config.pose.review == "skip" and self._in_doubt(recording):
             notes.append(QCWarning(

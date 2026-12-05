@@ -12,7 +12,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from macaw.extractors.prep import cuts_of
+from macaw.exceptions import UnreadableMediaError
+from macaw.extractors.prep import load_prep
 from macaw.project.cuts import in_cuts
 from macaw.project.layout import layout_for
 
@@ -20,11 +21,14 @@ from macaw.project.layout import layout_for
 SAME_BOX = 0.5
 # a person in view only briefly may differ by this long, whatever share of their frames it is
 SLACK_S = 1.0
-_NUMBERS = re.compile(r"\[[^\]]*\]|\d+(\.\d+)?")
-# how many times, and what to do about it, which the last of several doubts carries for all
-_ASIDE = re.compile(r" \(# times\)|: .*$")
+_NUMBERS = re.compile(r"\[[^\]]*\]|-?\d+(\.\d+)?")
+# what is said in brackets about each person or how many times, and what to do about it after a colon
+_BRACKETS = re.compile(r"\s*\([^()]*\)")
+_TO_DO = re.compile(r": .*$")
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
 _BOX = ["x0", "x1", "y0", "y1"]
+# a frame time this near the analysed part's ends is inside it
+_EDGE_S = 1e-6
 
 
 @dataclass(frozen=True)
@@ -34,11 +38,21 @@ class Kept:
     alike: float | None = None
     differ_s: float = 0.0
     given: float = 0.0
+    # why the naming kept no longer stands; empty while it does
+    lapsed: str | None = None
 
 
 def doubt_kinds(doubt: str | None) -> list[str]:
-    """Each kind of doubt said, its numbers, lists of tracks, counts and what to do aside."""
-    return sorted({_ASIDE.sub("", _NUMBERS.sub("#", part.strip())) for part in (doubt or "").split("; ") if part.strip()})
+    """Each kind of doubt said, its numbers, lists of tracks, what is said in brackets and what to do aside."""
+    return sorted({_kind(part) for part in _parts(doubt)})
+
+
+def _parts(doubt: str | None) -> list[str]:
+    return [part.strip() for part in _BRACKETS.sub("", doubt or "").split("; ") if part.strip()]
+
+
+def _kind(part: str) -> str:
+    return _TO_DO.sub("", _NUMBERS.sub("#", part))
 
 
 def camera_boxes(keypoints: pd.DataFrame, camera: str) -> pd.DataFrame:
@@ -52,7 +66,7 @@ def camera_boxes(keypoints: pd.DataFrame, camera: str) -> pd.DataFrame:
 
 def keep_boxes(config, recording_id: str, camera: str, keypoints_file: Path) -> dict:
     """What a kept naming is compared by on a later run: the boxes it was kept on, beside the recording's other
-    decisions, and the stretches cut out then; nothing before pose has written points."""
+    decisions; nothing before pose has written points."""
     if not keypoints_file.is_file():
         return {}
     boxes = camera_boxes(pd.read_parquet(keypoints_file, columns=["video", "subject_id", "frame", "t", "x", "y"]), camera)
@@ -62,13 +76,14 @@ def keep_boxes(config, recording_id: str, camera: str, keypoints_file: Path) -> 
     path = layout_for(config, create=False).decided_boxes_path(recording_id, f"{_UNSAFE.sub('-', camera)}_{fingerprint}")
     path.parent.mkdir(parents=True, exist_ok=True)
     boxes.to_parquet(path, index=False)
-    return {"boxes": path.name, "cuts": [list(map(float, span)) for span in cuts_of(config, recording_id)]}
+    return {"boxes": path.name}
 
 
 def kept_namings(config, recording_id: str, owners: dict, accepted: dict, keypoints_file: Path) -> dict[str, Kept]:
-    """The cameras whose naming a person kept and that still holds: the same tracks, or, with the tracks numbered anew,
-    the same people named, no new kind of doubt, and each person's box where it was in all but 1 - pose.names_overlap
-    of the frames either run has them in, or all but SLACK_S, with no more than that share given to someone else."""
+    """Each camera whose naming a person kept, and whether it still stands: the same tracks, or, with the tracks
+    numbered anew, the same people named, no new kind of doubt, and on the frames analysed now each person's box where
+    it was in all but 1 - pose.names_overlap of the frames either run has them in, or all but SLACK_S, with no more than
+    that share given to someone else; a frame the kept run did not analyse differs."""
     found = {}
     for camera, owner in owners.items():
         entry = accepted.get(camera)
@@ -77,52 +92,80 @@ def kept_namings(config, recording_id: str, owners: dict, accepted: dict, keypoi
         if entry.get("people") == owner["people"]:
             found[camera] = Kept(entry["by"])
             continue
-        if (not entry.get("boxes") or set(entry["people"]) != set(owner["people"])
-                or set(doubt_kinds(owner.get("doubt"))) - set(entry.get("doubts", [])) or not keypoints_file.is_file()):
-            continue
-        stored = layout_for(config, create=False).decided_boxes_path(recording_id, "x").with_name(entry["boxes"])
-        if not stored.is_file():
-            continue
-        status = keypoints_file.stat()
-        cuts = tuple(tuple(map(float, span)) for span in [*entry.get("cuts", []), *cuts_of(config, recording_id)])
-        alike, differ_s, given, holds = _compared(str(stored), str(keypoints_file), (status.st_mtime_ns, status.st_size), camera, cuts,
-                                                  float(config.pose.names_overlap))
-        if holds:
-            found[camera] = Kept(entry["by"], alike, differ_s, given)
+        found[camera] = _judged(config, recording_id, entry, owner, camera, keypoints_file)
     return found
 
 
-@functools.lru_cache(maxsize=32)
-def _compared(stored: str, keypoints: str, stamp: tuple[int, int], camera: str, cuts: tuple, least: float) -> tuple[float, float, float, bool]:
-    before = pd.read_parquet(stored)
-    after = camera_boxes(pd.read_parquet(keypoints, columns=["video", "subject_id", "frame", "t", "x", "y"]), camera)
-    # a frame cut out then or now is compared by neither
-    before, after = (boxes[~in_cuts(boxes["t"].to_numpy(dtype=float), cuts)] for boxes in (before, after))
-    fps = _rate(pd.concat([before, after]))
-    alike, differ_s, given, holds = 1.0, 0.0, 0.0, True
-    for person in sorted(set(before["subject_id"]) | set(after["subject_id"])):
-        either, agree, elsewhere = _tally(before, after, person)
-        if not either:
-            continue
+def _judged(config, recording_id: str, entry: dict, owner: dict, camera: str, keypoints_file: Path) -> Kept:
+    lapsed = lambda why: Kept(entry["by"], lapsed=f"kept as it stood by {entry['by'].split(' ')[0]}, but pose ran again and numbered the tracks anew: {why}")
+    if not entry.get("boxes"):
+        return lapsed("no boxes were kept with it to compare the new tracks to")
+    if set(entry["people"]) != set(owner["people"]):
+        return lapsed(f"{', '.join(sorted(owner['people'])) or 'nobody'} named now, {', '.join(sorted(entry['people'])) or 'nobody'} then")
+    new = [part for part in _parts(owner.get("doubt")) if _kind(part) not in entry["doubts"]]
+    if new:
+        return lapsed(f"a new kind of doubt ({'; '.join(_TO_DO.sub('', part) for part in new)})")
+    stored = layout_for(config, create=False).decided_boxes_path(recording_id, "x").with_name(entry["boxes"])
+    if not stored.is_file() or not keypoints_file.is_file():
+        return lapsed(f"{stored.name if not stored.is_file() else keypoints_file.name} is gone")
+    try:
+        prep = load_prep(config, recording_id)
+    except UnreadableMediaError:
+        return lapsed("prep.media has not run, so the part analysed is not known")
+    status = keypoints_file.stat()
+    people = _compared(str(stored), str(keypoints_file), (status.st_mtime_ns, status.st_size), camera,
+                       tuple(map(float, prep.window)), tuple(tuple(map(float, span)) for span in prep.cuts))
+    least = float(config.pose.names_overlap)
+    alike, differ_s, given, why = 1.0, 0.0, 0.0, None
+    for person, either, agree, elsewhere, fps in people:
         differ = either - agree
         alike, differ_s, given = min(alike, agree / either), max(differ_s, differ / fps), max(given, elsewhere / either)
-        holds = holds and differ <= max((1 - least) * either, SLACK_S * fps) and elsewhere <= (1 - least) * either
-    return alike, differ_s, given, holds
+        if why is None and differ > max((1 - least) * either, SLACK_S * fps):
+            why = f"{person}'s box is where it was in {agree / either:.1%} of the frames, {differ / fps:.1f} s differ"
+        elif why is None and elsewhere > (1 - least) * either:
+            why = f"{elsewhere / either:.1%} of {person}'s frames are given to someone else"
+    if why is not None:
+        return lapsed(f"{why} (pose.names_overlap {least:g}, or all but {SLACK_S:g} s)")
+    return Kept(entry["by"], alike, differ_s, given)
+
+
+@functools.lru_cache(maxsize=32)
+def _compared(stored: str, keypoints: str, stamp: tuple[int, int], camera: str, window: tuple, cuts: tuple) -> tuple:
+    """For each person in either run, on the frames analysed now: frames either has them in, frames boxed alike, frames
+    whose box the other run gives someone else, and frames per second."""
+    before = pd.read_parquet(stored)
+    after = camera_boxes(pd.read_parquet(keypoints, columns=["video", "subject_id", "frame", "t", "x", "y"]), camera)
+    before, after = (_analysed(boxes, window, cuts) for boxes in (before, after))
+    fps = _rate(pd.concat([before, after]))
+    people = []
+    for person in sorted(set(before["subject_id"]) | set(after["subject_id"])):
+        either, agree, elsewhere = _tally(before, after, person)
+        if either:
+            people.append((person, either, agree, elsewhere, fps))
+    return tuple(people)
+
+
+def _analysed(boxes: pd.DataFrame, window: tuple[float, float], cuts: tuple) -> pd.DataFrame:
+    """The frames in the analysed part, its start included and its end not, and outside every stretch cut out."""
+    t = boxes["t"].to_numpy(dtype=float)
+    return boxes[(t >= window[0] - _EDGE_S) & (t < window[1] - _EDGE_S) & ~in_cuts(t, cuts)]
 
 
 def _tally(before: pd.DataFrame, after: pd.DataFrame, person: str) -> tuple[int, int, int]:
-    """Frames either run has the person in, frames it boxes them alike, and frames whose box the other run gives someone else."""
+    """Frames either run has the person in, frames it boxes them alike, and frames not boxed alike where the box one
+    run has for them the other gives someone else."""
     one = before[before["subject_id"] == person].set_index("frame")
     other = after[after["subject_id"] == person].set_index("frame")
     both = one.index.intersection(other.index)
-    agree = int((_overlap(one.loc[both, _BOX], other.loc[both, _BOX]) >= SAME_BOX).sum()) if len(both) else 0
+    alike = both[_overlap(one.loc[both, _BOX], other.loc[both, _BOX]) >= SAME_BOX] if len(both) else both
     given: set[int] = set()
     for mine, theirs in ((one.reset_index(), after[after["subject_id"] != person]), (other.reset_index(), before[before["subject_id"] != person])):
-        pairs = mine.merge(theirs, on="frame", suffixes=("", "_o"))
+        # boxes of two people overlap where one sits on the other's lap, which a frame boxed alike in both runs is not
+        pairs = mine[~mine["frame"].isin(alike)].merge(theirs, on="frame", suffixes=("", "_o"))
         if len(pairs):
             hit = _overlap(pairs[_BOX], pairs[[f"{side}_o" for side in _BOX]].set_axis(_BOX, axis=1)) >= SAME_BOX
             given |= set(pairs.loc[hit, "frame"].tolist())
-    return len(one.index.union(other.index)), agree, len(given)
+    return len(one.index.union(other.index)), len(alike), len(given)
 
 
 def _overlap(one: pd.DataFrame, other: pd.DataFrame) -> np.ndarray:

@@ -185,14 +185,14 @@ def signal_decision(signals: list[dict]) -> dict:
     }
 
 
-def _cameras(config, layout, results: RecordingResults, recording_id: str) -> list[dict]:
-    from macaw.extractors.video.pose.keypoints import PoseExtractor, kept_cameras, read_owner_file
+def _cameras(config, results: RecordingResults, recording_id: str) -> list[dict]:
+    from macaw.extractors.video.pose.keypoints import PoseExtractor, judged_cameras, read_owner_file
 
     owners_path = results.artifact(PoseExtractor.name, "owners")
     if owners_path is None:
         return []
     owners = read_owner_file(owners_path)
-    kept = kept_cameras(config, recording_id)
+    judged = judged_cameras(config, recording_id)
     cameras = []
     for file_name, owner in sorted(owners.items()):
         cameras.append(
@@ -210,7 +210,8 @@ def _cameras(config, layout, results: RecordingResults, recording_id: str) -> li
                     for subject, tracks in owner["people"].items()
                 ],
                 "doubt": owner["doubt"],
-                "accepted": kept[file_name].by if file_name in kept else None,
+                "accepted": judged[file_name].by if file_name in judged and judged[file_name].lapsed is None else None,
+                "lapsed": judged[file_name].lapsed if file_name in judged else None,
             }
         )
     return cameras
@@ -921,7 +922,7 @@ def write_recording_report(config: MacawConfig, recording_id: str) -> tuple[Path
     notes, versions = _feature_notes(layout, recording_id)
     alignment, alignment_figures = _alignment(config, layout, recording_id, page)
     signals, signal_figures = _signals(config, recording_id, page)
-    cameras = _cameras(config, layout, results, recording_id)
+    cameras = _cameras(config, results, recording_id)
     tracks = _tracks(config, layout, results, recording, page)
     voices = _voices(config, layout, recording, page)
     dropped = _dropped(results)

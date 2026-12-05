@@ -116,7 +116,7 @@
   {%- for camera in cameras %}
   {%- for person in camera.people %}
   <tr><td>{% if loop.first %}{{ camera.file }}{% endif %}</td><td>{{ person.subject }}</td><td title="{{ person.all_tracks }}">{{ person.tracks }}</td><td>{{ person.chosen_by }}</td>
-    <td>{% if loop.first %}{% if camera.doubt %}<span class="warn">in doubt</span> {{ camera.doubt }}{% if camera.accepted %} <span class="hint">kept by {{ camera.accepted }}</span>{% endif %}{% else %}<span class="ok">ok</span>{% endif %}{% endif %}</td></tr>
+    <td>{% if loop.first %}{% if camera.doubt %}<span class="warn">in doubt</span> {{ camera.doubt }}{% if camera.accepted %} <span class="hint">kept by {{ camera.accepted }}</span>{% endif %}{% if camera.lapsed %} <span class="hint">who is who was {{ camera.lapsed }}</span>{% endif %}{% else %}<span class="ok">ok</span>{% endif %}{% endif %}</td></tr>
   {%- endfor %}
   {%- endfor %}
   </tbody>

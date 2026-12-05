@@ -486,7 +486,7 @@ class TestKeptAfterRerun:
 
     @pytest.fixture
     def rerun(self, project):
-        def write(rows, people, doubt=self.DOUBT, cuts=()):
+        def write(rows, people, doubt=self.DOUBT, cuts=(), duration_s=10.0):
             resolved = project.resolved()
             layout = layout_for(resolved)
             path = layout.keypoints_path("003") / f"{PoseExtractor.name}.parquet"
@@ -494,7 +494,8 @@ class TestKeptAfterRerun:
             pd.DataFrame(rows).to_parquet(path, index=False)
             info = layout.artifacts_dir("003", "prep.media") / "prep.json"
             info.parent.mkdir(parents=True, exist_ok=True)
-            info.write_text(json.dumps({"cuts": [list(span) for span in cuts]}), encoding="utf-8")
+            info.write_text(json.dumps({"recording_id": "003", "t_origin_s": 0.0, "duration_s": duration_s, "sample_rate": 16000,
+                                        "cuts": [list(span) for span in cuts]}), encoding="utf-8")
             project.owners({"room": owner(people, doubt)})
 
         return write
@@ -543,21 +544,51 @@ class TestKeptAfterRerun:
         # the same kind of doubt with other numbers holds
         rerun(rows, {"parent": [1, 5], "child": [2]}, doubt=self.DOUBT.replace("3 s", "4 s"))
         assert project.pending() is None
-        rerun(rows, {"parent": [1, 5], "child": [2]}, doubt=self.DOUBT + "; parent is taken to be back by place after 30 s unseen")
-        assert "room" in project.pending()
+        rerun(rows, {"parent": [1, 5], "child": [2]}, doubt=self.DOUBT + "; parent is taken to be back by place after 30 s unseen: check it is still them")
+        assert "a new kind of doubt (parent is taken to be back by place after 30 s unseen)" in project.pending()
         rerun(points("parent", 1, range(100), 100), {"parent": [1]}, doubt=self.DOUBT)
         assert "room" in project.pending()
 
-    def test_frames_cut_out_when_it_was_kept_are_not_held_against_it(self, project, rerun):
+    def lapsed(self, project):
+        resolved = project.resolved()
+        return [note.message for note in PoseReviewGate(resolved).notes(build_recording("003", resolved)) if note.check == "camera_owner_lapsed"]
+
+    def test_frames_analysed_now_but_not_when_it_was_kept_count_against_it(self, project, rerun):
         kept = [frame for frame in range(100) if not 50 <= frame <= 69]
         rerun(points("parent", 1, kept, 100) + points("child", 2, kept, 400), {"parent": [1], "child": [2]}, cuts=[(5.0, 7.0)])
         self.keep(project)
         entry = json.loads(layout_for(project.resolved()).camera_owners_accepted_path("003").read_text(encoding="utf-8"))["room"]
-        assert entry["cuts"] == [[5.0, 7.0]] and entry["doubts"] == ["child clicked at # s falls on two people", "click where they do not overlap"]
+        assert "cuts" not in entry and entry["doubts"] == ["child clicked at # s falls on two people", "click where they do not overlap"]
         assert (layout_for(project.resolved()).decided_boxes_path("003", "x").parent / entry["boxes"]).is_file()
-        # with the cut taken back the frames in it are new to both, so they count for neither
+        # the cut moved half a second later: half a second nobody looked at, within a second
+        moved = [frame for frame in range(100) if not 55 <= frame <= 69]
+        rerun(points("parent", 7, moved, 100) + points("child", 9, moved, 400), {"parent": [7], "child": [9]}, cuts=[(5.5, 7.0)])
+        assert project.pending() is None and self.carried(project)[0].details["differ_s"] == 0.5
+        # the cut taken back: two seconds nobody looked at when it was kept
         rerun(points("parent", 7, range(100), 100) + points("child", 9, range(100), 400), {"parent": [7], "child": [9]})
+        assert "2.0 s differ" in project.pending()
+        (said,) = self.lapsed(project)
+        assert said.startswith("room: who is who was kept as it stood by ann, but pose ran again") and "child's box is where it was in 80.0%" in said
+
+    def test_frames_no_longer_analysed_are_not_held_against_it(self, project, rerun):
+        rerun(points("parent", 1, range(100), 100) + points("child", 2, range(100), 400), {"parent": [1], "child": [2]})
+        self.keep(project)
+        # a shorter analysed part, and a stretch cut out of it
+        now = [frame for frame in range(80) if not 20 <= frame <= 29]
+        rerun(points("parent", 7, now, 100) + points("child", 9, now, 400), {"parent": [7], "child": [9]}, cuts=[(2.0, 3.0)], duration_s=8.0)
         assert project.pending() is None and self.carried(project)[0].details["differ_s"] == 0.0
+
+    def test_one_on_the_others_lap_in_both_runs_is_not_given_away(self, project, rerun):
+        lap = points("parent", 1, range(100), 100) + points("child", 2, range(10), 110) + points("child", 2, range(10, 100), 400)
+        rerun(lap, {"parent": [1], "child": [2]})
+        self.keep(project)
+        renumbered = [{**row, "track_id": row["track_id"] + 6} for row in lap]
+        rerun(renumbered, {"parent": [7], "child": [8]})
+        assert project.pending() is None and self.carried(project)[0].details["given"] == 0.0
+        # exchanged on the lap and off it: the boxes of each go to the other
+        swapped = points("child", 7, range(100), 100) + points("parent", 8, range(10), 110) + points("parent", 8, range(10, 100), 400)
+        rerun(swapped, {"parent": [8], "child": [7]})
+        assert "room" in project.pending() and self.lapsed(project)
 
 
 def test_a_doubt_is_the_same_kind_whatever_its_numbers_how_many_times_and_which_of_several_says_what_to_do():
@@ -568,3 +599,15 @@ def test_a_doubt_is_the_same_kind_whatever_its_numbers_how_many_times_and_which_
     assert doubt_kinds(before) == doubt_kinds(after) == [
         "child clicked at # s falls on two people", "child is taken to be back by place after # s unseen",
         "parent is taken to be back by place after # s unseen"]
+
+
+def test_what_a_suggestion_says_of_each_person_is_not_a_kind_of_doubt():
+    from macaw.extractors.video.pose.kept_naming import doubt_kinds
+
+    before = ("suggested by head motion where they are already named (parent at x 300, z 2.1 against -0.5; child at x 900, z 1.5 "
+              "against 0.3, weak); not yet checked by a person")
+    after = ("suggested by head motion where they are already named (child at x 280, z 1.1 against 0.4, weak; parent at x 910, "
+             "z 2.6 against -1.2); not yet checked by a person")
+    assert doubt_kinds(before) == doubt_kinds(after) == ["not yet checked by a person", "suggested by head motion where they are already named"]
+    unplaced = after.replace("); not yet", "), child not placed; not yet")
+    assert "suggested by head motion where they are already named, child not placed" in doubt_kinds(unplaced)

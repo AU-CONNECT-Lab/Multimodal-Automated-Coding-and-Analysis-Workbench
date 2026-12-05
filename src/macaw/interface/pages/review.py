@@ -276,7 +276,7 @@ def _people_on_camera(config, layout, results, recording, camera: str | None):
         return None
     roles = list(config.project.roles)
     blocks = []
-    for found in _cameras(config, layout, results, rid):
+    for found in _cameras(config, results, rid):
         status = (
             ui.pill("kept by " + found["accepted"].split(" ")[0], "ok") if found["accepted"]
             else ui.pill("in doubt", "warn") if found["doubt"] else ui.pill("named", "ok")
@@ -284,7 +284,7 @@ def _people_on_camera(config, layout, results, recording, camera: str | None):
         blocks.append(
             html.Div(
                 [
-                    html.P([html.B(found["file"]), " ", status, " ", found["doubt"] or ""]),
+                    html.P([html.B(found["file"]), " ", status, " ", found["doubt"] or "", *([html.Br(), html.Small(f"Who is who was {found['lapsed']}.")] if found["lapsed"] else [])]),
                     html.P([html.Span([naming.swatch(person["subject"], roles), f": tracks {person['tracks']}"], className="tracks") for person in found["people"]]),
                     html.Div(_button("Keep as it stands", "accept-owner", found["file"], small=True), className="buttons"),
                 ],
