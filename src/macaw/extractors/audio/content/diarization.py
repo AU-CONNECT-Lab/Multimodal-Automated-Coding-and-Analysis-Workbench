@@ -1038,7 +1038,7 @@ def merged_spans(spans) -> np.ndarray:
 
 def span_agreement(one: np.ndarray, other: np.ndarray, *, edge_s: float = 0.0, unscored: np.ndarray | None = None) -> float:
     """The time both sets of merged spans hold, over the time either does, leaving out the unscored spans and the time
-    within edge_s of an edge of either set; 1 where nothing is left."""
+    within edge_s of an edge of either set; where the edges leave nothing, compared whole; 1 where nothing is left."""
     hidden = [] if unscored is None else [np.asarray(unscored, dtype=float).reshape(-1, 2)]
     if edge_s > 0:
         edges = np.concatenate([one.ravel(), other.ravel()])
@@ -1047,7 +1047,10 @@ def span_agreement(one: np.ndarray, other: np.ndarray, *, edge_s: float = 0.0, u
     both, either = _span_overlap(one, other), merged_spans(np.concatenate([one, other]))
     shared = _span_length(both) - _span_length(_span_overlap(both, hidden))
     union = _span_length(either) - _span_length(_span_overlap(either, hidden))
-    return shared / union if union > 0 else 1.0
+    if union > 0:
+        return shared / union
+    # stretches all shorter than both their edges: compared whole, so a voice heard elsewhere is not taken as the same
+    return span_agreement(one, other, unscored=unscored) if edge_s > 0 else 1.0
 
 
 def _span_length(spans: np.ndarray) -> float:

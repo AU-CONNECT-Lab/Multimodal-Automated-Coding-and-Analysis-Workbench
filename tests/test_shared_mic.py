@@ -350,6 +350,20 @@ class TestReview:
         self.diarized(project, *self.SHORT[:-1], ("SPEAKER_00", 50.0, 51.5))
         assert "has run again since" in self.pending(project)
 
+    def test_a_voice_of_stretches_shorter_than_their_edges_is_compared_whole(self, project, monkeypatch):
+        from macaw.extractors.audio.content import speaker_id
+
+        monkeypatch.setattr(speaker_id, "offered_suggestion", lambda config, recording: None)
+        self.voices(project, "SPEAKER_00", "SPEAKER_01")
+        brief = lambda *starts: tuple(("SPEAKER_01", start, start + 0.4) for start in starts)
+        self.diarized(project, ("SPEAKER_00", 0.0, 40.0), *brief(41.0, 44.0, 47.0))
+        assert self.accept(project, "--rename", "SPEAKER_00=parent,SPEAKER_01=none").exit_code == 0
+        self.diarized(project, ("SPEAKER_00", 0.0, 40.0), *brief(41.0, 44.0, 47.0))
+        assert self.pending(project) is None
+        # the same few short stretches heard somewhere else entirely are another voice
+        self.diarized(project, ("SPEAKER_00", 0.0, 40.0), *brief(51.0, 54.0, 57.0))
+        assert "has run again since" in self.pending(project)
+
     def test_names_stand_where_a_stretch_cut_out_went_silent(self, project, monkeypatch):
         from macaw.project.marks import Mark, set_mark
 
