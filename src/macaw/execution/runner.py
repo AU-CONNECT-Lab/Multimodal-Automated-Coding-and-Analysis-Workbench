@@ -473,7 +473,7 @@ def _run(
                 archive_resolved(config, layout.output_dir)
             database = JobDB(layout.job_db_path)
             database.initialise()
-            fetched = _fetch_models(config_path, layout, order, gates, recording_ids, already, execution_id)
+            fetched = _fetch_models(config, config_path, layout, order, gates, recording_ids, already, execution_id)
         record_gate_notes(layout, notes, waiting)
         if not specs:
             break
@@ -538,7 +538,7 @@ def finish(config: MacawConfig, recording_ids: list[str], extractors: list[str],
     )
 
 
-def _fetch_models(config_path, layout, order, gates, recording_ids, already, execution_id) -> set[str]:
+def _fetch_models(config, config_path, layout, order, gates, recording_ids, already, execution_id) -> set[str]:
     """Steps with work left whose weights are now on disk, so they run offline. Weights already on disk are
     used as they are, never swapped for a newer upload; only what is missing is downloaded. A failed fetch
     stops the run before anything runs; with HF_HUB_OFFLINE already set, as in a cluster job, nothing is fetched.
@@ -546,7 +546,7 @@ def _fetch_models(config_path, layout, order, gates, recording_ids, already, exe
     if models.offline():
         return set()
     left = [name for name in order if name not in gates and any(task_id_for(r, name) not in already for r in recording_ids)]
-    names = models.fetching_steps(left)
+    names = models.fetching_steps(left, config)
     if not names:
         return set()
     log_path = layout.logs_dir / execution_id / "fetch-models.log"

@@ -11,7 +11,7 @@ from pathlib import Path
 from macaw.config.hashing import hash_extractor_config, hash_value
 from macaw.config.loader import resolve_config
 from macaw.extractors import get_extractor
-from macaw.extractors.base import Extractor, Phase
+from macaw.extractors.base import Phase
 from macaw.project.layout import layout_for
 
 # what the Hugging Face libraries read; the steps get it once their weights are on disk
@@ -55,10 +55,10 @@ def forget(work_dir: Path, names) -> None:
         _write_ready(work_dir, {key: value for key, value in ready.items() if key not in keys})
 
 
-def fetching_steps(names) -> list[str]:
-    """Those of these steps that fetch model weights."""
+def fetching_steps(names, config) -> list[str]:
+    """Those of these steps that fetch model weights under these settings."""
     steps = [get_extractor(name) for name in names]
-    return [cls.name for cls in steps if cls.phase != Phase.INTERACTIVE and cls.prefetch is not Extractor.prefetch]
+    return [cls.name for cls in steps if cls.phase != Phase.INTERACTIVE and cls.fetches(config)]
 
 
 def fetch_models(
@@ -72,7 +72,7 @@ def fetch_models(
     configs += [resolve_config(config_path, recording_id=rid, cli_overrides=_ON_CPU) for rid in recording_ids]
     work_dir = layout_for(configs[0], create=False).work_dir
     ready = _read_ready(work_dir)
-    for name in fetching_steps(names):
+    for name in fetching_steps(names, configs[0]):
         cls = get_extractor(name)
         seen = set()
         for config in configs:

@@ -192,6 +192,11 @@ def _echo_reporting(config, dag, recording_ids: list[str]) -> None:
                 "on the server before asking, and on Ollama stops when the longest request would not fit its context; with the "
                 "model loaded, the plan gives that count"
             ))
+        if own.frames is not None and own.frames.keep:
+            from macaw.extractors.video.objects.track import object_models
+
+            models_used = object_models(config.objects)
+            notices.append(f"{name}: {models_used.outline_note()}" if models_used.why else None)
         notices.append(concurrency_notice(name, backend, llm, config.execution.n_workers))
         notices.append(said_by_entity(name))
     if "pose.listening" in dag.nodes:
@@ -218,7 +223,7 @@ def _echo_reporting(config, dag, recording_ids: list[str]) -> None:
 
     on_card = [name for name in dag.topological_order() if runner.uses_gpu(get_extractor(name), config)]
     notices.append(gpu_notice(on_card, config.execution.n_workers, config.execution.gpu_workers, visible_cards() if on_card else []))
-    fetching = models.fetching_steps(dag.topological_order())
+    fetching = models.fetching_steps(dag.topological_order(), config)
     if fetching and not models.offline():
         notices.append(f"model weights for {', '.join(fetching)} are fetched or checked before anything runs; the steps then run offline")
     for notice in notices:

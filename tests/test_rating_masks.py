@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from test_rating_frames import TestRun as FramedRun, sent_pictures, tiny_video
-from test_ratings import project, rate, server, transcribed  # noqa: F401
+from test_ratings import project, rate, server  # noqa: F401
 
 from macaw.coding.llm import rate as module
 from macaw.coding.llm import rating_frames, rating_masks
@@ -217,6 +217,25 @@ class TestRun:
                 "seen": config.coding.ratings["seen"].model_copy(update={"frames": config.coding.ratings["seen"].frames.model_copy(update={"keep": None})})
             }})}), "coding.rate.seen",
         )
+
+    def test_only_a_version_keeping_people_fetches_weights_and_sam2_standing_in_is_keyed_and_told(self, monkeypatch, tmp_path, server):
+        from macaw.execution.models import fetching_steps
+        from macaw.extractors.video.objects import track as track_module
+        from macaw.project.recording import build_recording
+
+        config, _ = self.kept(monkeypatch, tmp_path, server)
+        plain = resolve_config(project(tmp_path / "plain", {"seen": {"scales": "names.yaml", "frames": {"every_s": 5.0}}}))
+        assert fetching_steps(["coding.rate.seen"], config) == ["coding.rate.seen"] and fetching_steps(["coding.rate.seen"], plain) == []
+        step = module._VERSIONS["seen"](config)
+        recording = build_recording("r1", config)
+        monkeypatch.setattr(track_module, "_CHOSEN", {})
+        monkeypatch.setattr(track_module, "_sam3_missing", lambda model: "")
+        with_sam3 = step.extra_key(recording)
+        monkeypatch.setattr(track_module, "_CHOSEN", {})
+        monkeypatch.setattr(track_module, "_sam3_missing", lambda model: "No access.")
+        models = track_module.object_models(config.objects)
+        assert step.extra_key(recording) != with_sam3 and models.tracker == "sam2"
+        assert "the people its frames keep are outlined with sam2 instead. No access." in models.outline_note()
 
     def test_no_one_named_on_the_camera_stops_the_frames_from_being_all_grey(self, monkeypatch, tmp_path, server):
         from macaw.exceptions import InputNotFoundError

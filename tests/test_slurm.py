@@ -319,7 +319,7 @@ class TestFetchBeforeTheRun:
         config = project.resolved()
         order = build_dag(config, ["text.asr"]).topological_order()
         layout = runner_module.layout_for(config)
-        fetched = runner_module._fetch_models(project.config, layout, order, set(), ["003", "004"], set(already), "x1")
+        fetched = runner_module._fetch_models(config, project.config, layout, order, set(), ["003", "004"], set(already), "x1")
         return fetched, commands
 
     def test_weights_on_disk_are_used_as_they_are_without_going_online(self, project, monkeypatch):
@@ -346,7 +346,7 @@ class TestFetchBeforeTheRun:
     def test_each_step_s_weights_are_checked_in_a_process_of_its_own(self, project, monkeypatch):
         from macaw.execution import models
 
-        monkeypatch.setattr(models, "fetching_steps", lambda names: ["text.asr", "text.diarize"])
+        monkeypatch.setattr(models, "fetching_steps", lambda names, config: ["text.asr", "text.diarize"])
         fetched, commands = self.fetch(
             project, monkeypatch, ("fetched text.asr\n", 0), ("failed text.diarize: not in the cache\n", 1), ("fetched text.diarize\n", 0)
         )
@@ -362,7 +362,7 @@ class TestFetchBeforeTheRun:
         monkeypatch.setattr(runner_module.subprocess, "run", lambda *args, **kwargs: commands.append(args))
         monkeypatch.setenv("HF_HUB_OFFLINE", "1")
         config = project.resolved()
-        assert runner_module._fetch_models(project.config, runner_module.layout_for(config), ["text.asr"], set(), ["003"], set(), "x2") == set()
+        assert runner_module._fetch_models(config, project.config, runner_module.layout_for(config), ["text.asr"], set(), ["003"], set(), "x2") == set()
         assert commands == []
 
 

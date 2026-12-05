@@ -240,6 +240,11 @@ class RatingExtractor(Extractor):
         models = object_models(self.config.objects)
         return resolve_tracker(models.tracker), models.tracker_model
 
+    @classmethod
+    def fetches(cls, config: MacawConfig) -> bool:
+        """Only a version keeping the people fetches the model that outlines them."""
+        return cls.rating in config.coding.ratings and (frames := cls.settings(config)[0].frames) is not None and bool(frames.keep)
+
     def prefetch(self) -> None:
         own, _ = self.settings(self.config)
         if own.frames is not None and own.frames.keep:

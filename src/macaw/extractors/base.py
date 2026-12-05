@@ -98,6 +98,11 @@ class Extractor(ABC):
         """Download whatever model this step would otherwise fetch while it runs."""
         return None
 
+    @classmethod
+    def fetches(cls, config: MacawConfig) -> bool:
+        """Whether this step fetches model weights under these settings."""
+        return cls.prefetch is not Extractor.prefetch
+
     @abstractmethod
     def check_available(self) -> None:
         """Raise BackendNotAvailableError with install instructions if deps are missing."""

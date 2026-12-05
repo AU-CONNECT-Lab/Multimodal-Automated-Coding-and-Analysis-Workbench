@@ -512,6 +512,13 @@ class ObjectModels:
             f"objects.finder: {self.finder} and objects.tracker: {self.tracker}."
         )
 
+    def outline_note(self) -> str:
+        """The same, for the people a rating's frames keep."""
+        return (
+            f"SAM 3 cannot be used here, so the people its frames keep are outlined with {self.tracker} instead. {self.why} "
+            f"Once it can, the next run takes the frames again with SAM 3; to keep {self.tracker} instead, set objects.tracker: {self.tracker}."
+        )
+
 
 _CHOSEN: dict[tuple, ObjectModels] = {}
 _CHOSEN_AT: dict[tuple, float] = {}
