@@ -20,7 +20,7 @@ SHOULDERS = ("left_shoulder", "right_shoulder")
 # a head found late or lost for a moment stays hidden this long before, after and across the gap
 HOLD_S = 1.0
 # the circle reaches this far past the outermost head point, to take in chin, forehead and hair
-_PAST_HEAD_POINTS = 2.2
+_PAST_HEAD_POINTS = 2.6
 # and is never smaller than this share of the shoulder width, for a head seen from the side
 _OF_SHOULDERS = 0.5
 # a head with no points of its own sits this far above the shoulder line, in shoulder widths
