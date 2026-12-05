@@ -559,7 +559,8 @@ class TestAtOnce:
 
     def test_the_answers_are_the_same_table_in_the_same_order_whichever_comes_back_first(self):
         one = CountingBackend(score_by_prompt_and_seed)
-        four = CountingBackend(score_by_prompt_and_seed, gate=3, delay=lambda user, seed: 0.03 if seed == 7 else 0.0)
+        # on_task's first answer comes back late, so flow's, asked beside it, all come back before it
+        four = CountingBackend(score_by_prompt_and_seed, gate=3, delay=lambda user, seed: 0.05 if "on_task" in user and seed == 7 else 0.0)
         alone = module.ask(scale_prompts(), one, self.cfg(1))
         together = module.ask(scale_prompts(), four, self.cfg(4))
         pd.testing.assert_frame_equal(alone.drop(columns="seconds"), together.drop(columns="seconds"))
