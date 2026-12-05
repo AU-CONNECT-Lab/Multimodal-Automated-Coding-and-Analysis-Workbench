@@ -558,3 +558,13 @@ class TestKeptAfterRerun:
         # with the cut taken back the frames in it are new to both, so they count for neither
         rerun(points("parent", 7, range(100), 100) + points("child", 9, range(100), 400), {"parent": [7], "child": [9]})
         assert project.pending() is None and self.carried(project)[0].details["differ_s"] == 0.0
+
+
+def test_a_doubt_is_the_same_kind_whatever_its_numbers_how_many_times_and_which_of_several_says_what_to_do():
+    from macaw.extractors.video.pose.kept_naming import doubt_kinds
+
+    before = "child clicked at 3 s falls on two people; parent is taken to be back by place after 30 s unseen (2 times); child is taken to be back by place after 14 s unseen: check it is still them"
+    after = "child clicked at 4 s falls on two people; child is taken to be back by place after 20 s unseen (3 times); parent is taken to be back by place after 12 s unseen: check it is still them"
+    assert doubt_kinds(before) == doubt_kinds(after) == [
+        "child clicked at # s falls on two people", "child is taken to be back by place after # s unseen",
+        "parent is taken to be back by place after # s unseen"]

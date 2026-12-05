@@ -21,6 +21,8 @@ SAME_BOX = 0.5
 # a person in view only briefly may differ by this long, whatever share of their frames it is
 SLACK_S = 1.0
 _NUMBERS = re.compile(r"\[[^\]]*\]|\d+(\.\d+)?")
+# how many times, and what to do about it, which the last of several doubts carries for all
+_ASIDE = re.compile(r" \(# times\)|: .*$")
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
 _BOX = ["x0", "x1", "y0", "y1"]
 
@@ -35,8 +37,8 @@ class Kept:
 
 
 def doubt_kinds(doubt: str | None) -> list[str]:
-    """Each kind of doubt said, its numbers and lists of tracks aside."""
-    return sorted({_NUMBERS.sub("#", part.strip()) for part in (doubt or "").split("; ") if part.strip()})
+    """Each kind of doubt said, its numbers, lists of tracks, counts and what to do aside."""
+    return sorted({_ASIDE.sub("", _NUMBERS.sub("#", part.strip())) for part in (doubt or "").split("; ") if part.strip()})
 
 
 def camera_boxes(keypoints: pd.DataFrame, camera: str) -> pd.DataFrame:
