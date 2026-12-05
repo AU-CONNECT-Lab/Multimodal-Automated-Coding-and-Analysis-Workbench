@@ -53,8 +53,9 @@ def set_absent(decisions: dict, camera: str, name: str, by: str) -> dict:
     return decisions
 
 
-def keep(decisions: dict, camera: str, name: str, start: dict, by: str) -> dict:
-    decisions[KEPT].setdefault(camera, {})[name] = {"start": start, "by": stamp(by)}
+def keep(decisions: dict, camera: str, name: str, start: dict, by: str, **more) -> dict:
+    """A start found by name kept as it is, with what a later run compares it by."""
+    decisions[KEPT].setdefault(camera, {})[name] = {"start": start, "by": stamp(by), **more}
     return decisions
 
 

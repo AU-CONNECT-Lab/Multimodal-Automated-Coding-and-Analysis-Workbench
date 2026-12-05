@@ -9,6 +9,7 @@ from macaw.extractors import register_extractor
 from macaw.extractors.base import PERSON as BY_PERSON
 from macaw.extractors.base import SOFTWARE, Gate, QCWarning
 from macaw.extractors.video.objects.decisions import ABSENT, KEPT, STARTS, read_decisions
+from macaw.extractors.video.objects.kept_start import judged_starts
 from macaw.extractors.video.objects.track import FINDER, NOT_FOUND, NOT_HERE, PERSON, ObjectTrackExtractor, load_starts
 from macaw.project.layout import layout_for
 from macaw.project.recording import Recording
@@ -22,17 +23,13 @@ class Waiting:
     why: str
 
 
-def start_of(entry: dict) -> dict:
-    """What a person keeps when they keep a start found by name: where and on which frame."""
-    return {"frame": entry.get("frame"), "box": entry.get("box")}
-
-
 def waiting(config, recording_id: str, review: str | None = None) -> list[Waiting]:
     """The starts a person still has to look at; with review always every one found by name, with flagged those in doubt."""
     review = review or config.objects.review
     if review == "skip":
         return []
     said = read_decisions(layout_for(config, create=False).objects_path(recording_id))
+    judged = judged_starts(config, recording_id)
     found = []
     for camera, entries in load_starts(config, recording_id).items():
         for name, entry in entries.items():
@@ -42,22 +39,23 @@ def waiting(config, recording_id: str, review: str | None = None) -> list[Waitin
             elif entry["from"] == NOT_FOUND:
                 found.append(Waiting(camera, name, "not found by name: click it on a frame, or say it is not on this camera"))
             elif entry["from"] == FINDER:
-                kept = said[KEPT].get(camera, {}).get(name)
-                if kept and kept.get("start") == start_of(entry):
+                kept = judged.get((camera, name))
+                if kept and kept.lapsed is None:
                     continue
                 if review == "always" or entry.get("doubts"):
-                    found.append(Waiting(camera, name, "; ".join(entry.get("doubts") or ["found by name, not looked at yet"])))
+                    why = [kept.lapsed] if kept else []
+                    found.append(Waiting(camera, name, "; ".join(why + (entry.get("doubts") or ([] if why else ["found by name, not looked at yet"])))))
     return found
 
 
 def unlooked(config, recording_id: str) -> list[tuple[str, str, dict]]:
     """Starts found by name that stand without a person having looked: (camera, name, entry)."""
-    said = read_decisions(layout_for(config, create=False).objects_path(recording_id))
+    judged = judged_starts(config, recording_id)
     return [
         (camera, name, entry)
         for camera, entries in load_starts(config, recording_id).items()
         for name, entry in entries.items()
-        if entry["from"] in (FINDER, NOT_FOUND) and said[KEPT].get(camera, {}).get(name, {}).get("start") != start_of(entry)
+        if entry["from"] in (FINDER, NOT_FOUND) and not ((kept := judged.get((camera, name))) and kept.lapsed is None)
     ]
 
 
@@ -100,16 +98,29 @@ class ObjectReviewGate(Gate):
         return SOFTWARE
 
     def notes(self, recording: Recording) -> list[QCWarning]:
-        left = [(camera, name, entry) for camera, name, entry in unlooked(self.config, recording.recording_id) if entry.get("doubts")]
+        rid = recording.recording_id
+        notes = []
+        for (camera, name), kept in judged_starts(self.config, rid).items():
+            if kept.lapsed is not None:
+                notes.append(QCWarning(check="objects_start_lapsed", recording_id=rid, subject_id=None, severity="warn",
+                                       message=f"{name} on {camera}: its start was {kept.lapsed}", details={"camera": camera, "name": name}))
+            elif kept.how is not None:
+                notes.append(QCWarning(
+                    check="objects_start_carried", recording_id=rid, subject_id=None, severity="info",
+                    message=f"{name} on {camera}: the start {kept.by.split(' ')[0]} kept as found by name carried to objects.track run again, "
+                            f"which found it on another frame or box: {kept.how} ({kept.overlap:.0%} of the box)",
+                    details={"camera": camera, "name": name, "overlap": round(kept.overlap, 3)},
+                ))
+        left = [(camera, name, entry) for camera, name, entry in unlooked(self.config, rid) if entry.get("doubts")]
         if not left:
-            return []
+            return notes
         lost = [f"{name} on {camera}" for camera, name, entry in left if entry["from"] == NOT_FOUND]
         doubted = [f"{name} on {camera} ({', '.join(entry['doubts'])})" for camera, name, entry in left if entry["from"] == FINDER]
         said = ([f"things in doubt were followed from where their names found them, without a person looking: {'; '.join(doubted)}"] if doubted else [])
         said += [f"not found by name and so not followed: {', '.join(lost)}"] if lost else []
-        return [
+        return notes + [
             QCWarning(
-                check="objects_unreviewed", recording_id=recording.recording_id, subject_id=None, severity="warn",
+                check="objects_unreviewed", recording_id=rid, subject_id=None, severity="warn",
                 message=f"objects.review is {self.config.objects.review}; " + "; ".join(said),
             )
         ]

@@ -493,6 +493,60 @@ class TestReview:
         project.starts({"ball": {**BALL, "frame": 9, "box": [1.0, 1.0, 5.0, 5.0]}})
         assert [item.name for item in waiting(project.resolved(), "003")] == ["ball"]
 
+    def followed(self, project, frames, box):
+        """The ball as objects.track writes it: in view in box, or in box(frame), on each of frames."""
+        from macaw.project.layout import layout_for
+
+        where = box if callable(box) else (lambda frame: box)
+        rows = [{"video": "room", "frame": frame, "label": "ball", "score": 0.9, "in_view": True, **dict(zip(("x0", "y0", "x1", "y1"), where(frame))),
+                 "cx": 0.0, "cy": 0.0, "area": 1.0, "outline": [[0.0, 0.0]]} for frame in frames]
+        path = layout_for(project.resolved()).artifacts_dir("003", "objects.track") / "objects.parquet"
+        pd.DataFrame(rows).to_parquet(path, index=False)
+
+    def kept_notes(self, project):
+        gate, recording = self.gate(project)
+        return {note.check: note.message for note in gate.notes(recording) if note.check.startswith("objects_start_")}
+
+    def test_a_kept_start_found_on_another_frame_stands_where_the_thing_followed_is_in_the_box_kept(self, project):
+        from macaw.extractors.video.objects.decisions import KEPT
+        from macaw.extractors.video.objects.review import waiting
+        from macaw.project.layout import layout_for
+
+        project.configure(names=["ball"])
+        project.starts({"ball": BALL})
+        self.followed(project, range(40), BALL["box"])
+        macaw(project, "--keep", "--by", "ann")
+        kept = read_decisions(layout_for(project.resolved()).objects_path("003"))[KEPT]["room"]["ball"]
+        assert kept["t"] == 0.6 and (layout_for(project.resolved()).decided_outline_path("003", "x").parent / kept["boxes"]).is_file()
+        # found 0.3 s later in a box a pixel off, and followed back through the box kept on the frame kept
+        project.starts({"ball": {**BALL, "frame": 9, "t": 0.9, "box": [31.0, 30.0, 41.0, 40.0]}})
+        self.followed(project, range(40), [30.5, 30.0, 40.5, 40.0])
+        assert waiting(project.resolved(), "003") == []
+        assert "followed from the new start, it is in the box kept on the frame kept (90% of the box)" in self.kept_notes(project)["objects_start_carried"]
+        # followed elsewhere on the frame kept: another thing of the name
+        self.followed(project, range(40), [60.0, 60.0, 70.0, 70.0])
+        (item,) = waiting(project.resolved(), "003")
+        assert "found it on another frame or box (at 0.9 s): followed from there, it is elsewhere on the frame kept at 0.6 s (0% of the box kept)" in item.why
+        assert "objects_start_lapsed" in self.kept_notes(project)
+
+    def test_where_the_frame_kept_is_no_longer_followed_the_run_kept_is_asked(self, project):
+        from macaw.extractors.video.objects.review import waiting
+
+        project.configure(names=["ball"])
+        project.starts({"ball": BALL})
+        # kept while followed from frame 0, moving a pixel a frame
+        self.followed(project, range(40), lambda frame: [24.0 + frame, 30.0, 34.0 + frame, 40.0])
+        macaw(project, "--keep", "--by", "ann")
+        # the analysed part now starts at frame 20, past the frame kept: found on frame 30 where the run kept had it
+        project.starts({"ball": {**BALL, "frame": 30, "t": 3.0, "box": [54.0, 30.0, 64.0, 40.0]}})
+        self.followed(project, range(20, 40), [54.0, 30.0, 64.0, 40.0])
+        assert waiting(project.resolved(), "003") == []
+        assert "the frame kept is no longer followed, and the run kept had it in the new start's box (100% of the box)" in self.kept_notes(project)["objects_start_carried"]
+        # found on frame 30 somewhere the run kept did not have it
+        project.starts({"ball": {**BALL, "frame": 30, "t": 3.0, "box": [80.0, 80.0, 90.0, 90.0]}})
+        (item,) = waiting(project.resolved(), "003")
+        assert "the frame kept at 0.6 s is no longer followed, and the run kept had it elsewhere on the new start's frame (0% of its box)" in item.why
+
     def test_keeping_leaves_a_start_a_person_changed_before_the_next_run(self, project):
         from macaw.extractors.video.objects.decisions import KEPT
         from macaw.project.layout import layout_for

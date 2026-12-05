@@ -8,7 +8,8 @@ import typer
 from macaw.config.loader import resolve_config
 from macaw.exceptions import MacawError
 from macaw.extractors.video.objects.decisions import ABSENT, KEPT, STARTS, add_start, clear, keep, read_decisions, set_absent, write_decisions
-from macaw.extractors.video.objects.review import start_of, waiting
+from macaw.extractors.video.objects.kept_start import keep_outline, start_of
+from macaw.extractors.video.objects.review import waiting
 from macaw.extractors.video.objects.track import FINDER, load_starts, object_cameras
 from macaw.project.layout import layout_for
 from macaw.project.recording import build_recording
@@ -43,7 +44,7 @@ def _point(text: str) -> tuple[float, float]:
 def objects(
     config: Path = typer.Option(Path("project.yaml"), "--config", "-c", help="The project's settings file."),
     recording: str = typer.Option(..., "--recording", "-r", help="The recording's id."),
-    keep_found: bool = typer.Option(False, "--keep", help="Keep the starts found by name that wait for a person, as they are."),
+    keep_found: bool = typer.Option(False, "--keep", help="Keep the starts found by name that wait for a person, as they are, with where each thing was followed."),
     start: str = typer.Option(None, "--start", help="A thing from objects.names that a person starts at --point, --at, on --camera."),
     not_here: str = typer.Option(None, "--not-here", help="A thing from objects.names that is not on --camera."),
     forget: str = typer.Option(None, "--clear", help="Forget what people said about this thing on --camera."),
@@ -94,7 +95,8 @@ def objects(
             spoken = item.name in said[STARTS].get(item.camera, {}) or item.name in said[ABSENT].get(item.camera, {})
             if entry.get("from") != FINDER or spoken or (camera and item.camera != camera):
                 continue
-            keep(said, item.camera, item.name, start_of(entry), who)
+            # where the thing was followed lets the start stand when the name finds it elsewhere on a later run
+            keep(said, item.camera, item.name, start_of(entry), who, t=entry.get("t"), **keep_outline(resolved, recording, item.camera, item.name))
             kept.append(f"{item.name} on {item.camera}")
         if not kept:
             typer.echo(f"{recording}: no start found by name waits to be kept" + (f" on {camera}" if camera else ""))

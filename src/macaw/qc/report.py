@@ -387,15 +387,16 @@ def _voice_checks(config: MacawConfig, layout, recording_id: str) -> list[dict]:
 
 def _object_starts(config: MacawConfig, layout, recording_id: str) -> dict | None:
     """Where each followed thing starts, and how many starts found by name a person looked at."""
-    from macaw.extractors.video.objects.decisions import KEPT, read_decisions
-    from macaw.extractors.video.objects.review import start_of, waiting
+    from macaw.extractors.video.objects.kept_start import judged_starts
+    from macaw.extractors.video.objects.review import waiting
     from macaw.extractors.video.objects.track import FINDER, NOT_FOUND, NOT_HERE, PERSON, load_starts
 
     entries = [(camera, name, entry) for camera, found in load_starts(config, recording_id).items() for name, entry in found.items()]
     if not config.objects.names or not entries:
         return None
-    kept = read_decisions(layout.objects_path(recording_id))[KEPT]
-    looked = sum(1 for camera, name, entry in entries if entry["from"] == FINDER and kept.get(camera, {}).get(name, {}).get("start") == start_of(entry))
+    judged = judged_starts(config, recording_id)
+    looked = sum(1 for camera, name, entry in entries
+                 if entry["from"] == FINDER and (kept := judged.get((camera, name))) is not None and kept.lapsed is None)
     count = {kind: sum(1 for _, _, entry in entries if entry["from"] == kind) for kind in (FINDER, PERSON, NOT_HERE, NOT_FOUND)}
     parts = [f"{count[FINDER]} found by name ({looked} kept by a person)"] if count[FINDER] else []
     parts += [f"{count[PERSON]} started by a person"] if count[PERSON] else []

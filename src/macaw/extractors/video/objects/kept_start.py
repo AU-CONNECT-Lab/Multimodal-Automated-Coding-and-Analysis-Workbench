@@ -1,0 +1,111 @@
+"""Whether the start of a thing a person kept as found by name still stands once objects.track runs again and finds it on
+another frame or in another box: by where the thing is followed."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+
+import pandas as pd
+
+from macaw.extractors.video.objects.decisions import KEPT, read_decisions
+from macaw.extractors.video.objects.track import FINDER, load_objects, load_starts
+from macaw.project.layout import layout_for
+
+# a box overlapping the one kept this much is the thing kept
+SAME_BOX = 0.5
+_BOX = ["x0", "y0", "x1", "y1"]
+_UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
+
+
+@dataclass(frozen=True)
+class KeptStart:
+    by: str
+    # where the start found now is another: how it was found to be the thing kept, and how much the boxes overlap
+    how: str | None = None
+    overlap: float | None = None
+    # why the start kept no longer stands; empty while it does
+    lapsed: str | None = None
+
+
+def start_of(entry: dict) -> dict:
+    """What a person keeps when they keep a start found by name: where and on which frame."""
+    return {"frame": entry.get("frame"), "box": entry.get("box")}
+
+
+def keep_outline(config, recording_id: str, camera: str, name: str) -> dict:
+    """What a kept start is compared by on a later run: the thing's box on each frame it was followed in view, beside the
+    recording's other decisions; nothing before it was followed."""
+    shown = load_objects(config, recording_id)
+    mine = shown[(shown["video"].astype(str) == camera) & (shown["label"] == name)][["frame", *_BOX]].reset_index(drop=True)
+    if mine.empty:
+        return {}
+    fingerprint = hashlib.sha1(pd.util.hash_pandas_object(mine, index=False).to_numpy().tobytes()).hexdigest()[:12]
+    path = layout_for(config, create=False).decided_outline_path(recording_id, f"{_UNSAFE.sub('-', camera)}_{_UNSAFE.sub('-', name)}_{fingerprint}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mine.to_parquet(path, index=False)
+    return {"boxes": path.name}
+
+
+def judged_starts(config, recording_id: str) -> dict[tuple[str, str], KeptStart]:
+    """(camera, name) -> each start found by name that a person kept, and whether it still stands: the same frame and
+    box, or, found elsewhere now, followed from the new start the thing is in the box kept on the frame kept, or, where
+    that frame is no longer followed, the run kept had it in the new start's box on the new start's frame."""
+    said = read_decisions(layout_for(config, create=False).objects_path(recording_id))
+    judged, followed = {}, None
+    for camera, entries in load_starts(config, recording_id).items():
+        for name, entry in entries.items():
+            kept = said[KEPT].get(camera, {}).get(name)
+            if not kept or entry["from"] != FINDER:
+                continue
+            if kept["start"] == start_of(entry):
+                judged[camera, name] = KeptStart(kept["by"])
+                continue
+            if followed is None:
+                followed = load_objects(config, recording_id, everything=True)
+            stored = layout_for(config, create=False).decided_outline_path(recording_id, "x").with_name(kept["boxes"]) if kept.get("boxes") else None
+            before = pd.read_parquet(stored) if stored is not None and stored.is_file() else (f"{stored.name} is gone" if stored else None)
+            mine = followed[(followed["video"].astype(str) == camera) & (followed["label"] == name)]
+            judged[camera, name] = judge(entry, kept, mine, before)
+    return judged
+
+
+def judge(entry: dict, kept: dict, mine: pd.DataFrame, before: pd.DataFrame | str | None) -> KeptStart:
+    """A start kept and the one found now, against the thing as followed now (mine, every frame followed) and as the run
+    kept followed it in view (before; or why it cannot be read, or nothing where no outline was kept with it)."""
+    start, by = kept["start"], kept["by"]
+    when = f" at {kept['t']:g} s" if kept.get("t") is not None else ""
+    lapsed = lambda why: KeptStart(by, lapsed=(
+        f"kept as found by name by {by.split(' ')[0]}, but objects.track ran again and found it on another frame or box "
+        f"(at {entry.get('t', 0):g} s): {why}"))
+    there = mine[mine["frame"] == start["frame"]]
+    if len(there):
+        row = there.iloc[0]
+        if not bool(row["in_view"]):
+            return lapsed(f"followed from there, it is not in view on the frame kept{when}")
+        overlap = _overlap(row[_BOX].tolist(), start["box"])
+        if overlap < SAME_BOX:
+            return lapsed(f"followed from there, it is elsewhere on the frame kept{when} ({overlap:.0%} of the box kept)")
+        return KeptStart(by, how="followed from the new start, it is in the box kept on the frame kept", overlap=overlap)
+    # the frame kept is no longer followed, as after the analysed part moved past it: the run kept, at the new start
+    if before is None:
+        return lapsed(f"the frame kept{when} is no longer followed, and no outline was kept with it to compare")
+    if isinstance(before, str):
+        return lapsed(f"the frame kept{when} is no longer followed, and {before}")
+    at = before[before["frame"] == entry["frame"]]
+    if at.empty:
+        return lapsed(f"the frame kept{when} is no longer followed, and the run kept did not have it in view on the new start's frame")
+    overlap = _overlap(at.iloc[0][_BOX].tolist(), entry["box"])
+    if overlap < SAME_BOX:
+        return lapsed(f"the frame kept{when} is no longer followed, and the run kept had it elsewhere on the new start's frame ({overlap:.0%} of its box)")
+    return KeptStart(by, how="the frame kept is no longer followed, and the run kept had it in the new start's box", overlap=overlap)
+
+
+def _overlap(one: list[float], other: list[float]) -> float:
+    """Intersection over union of two boxes."""
+    width = max(0.0, min(one[2], other[2]) - max(one[0], other[0]))
+    height = max(0.0, min(one[3], other[3]) - max(one[1], other[1]))
+    inter = width * height
+    union = (one[2] - one[0]) * (one[3] - one[1]) + (other[2] - other[0]) * (other[3] - other[1]) - inter
+    return inter / union if union > 0 else 0.0
