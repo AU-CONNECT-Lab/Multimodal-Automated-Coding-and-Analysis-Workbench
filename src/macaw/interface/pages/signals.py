@@ -27,7 +27,7 @@ PATH = "/signals"
 PLAYER, STRIP, EDITS, SHOWN = "signals-player", "signals-strip", "signals-edits", "signals-shown"
 ACT, OFFSET, BY = "signals-act", "signals-offset", "signals-by"
 CHANNELS, MEASURES, CODING = "signals-channels", "signals-measures", "signals-coding"
-COHERENT = "signals-coherence"
+COHERENT, STAGE = "signals-coherence", "signals-level"
 STRIP_BOX, OFFSETS_BOX = "signals-strip-box", "signals-offsets-box"
 # coherence pairs drawn beside their mean at most
 MAX_LINES = 6
@@ -95,7 +95,7 @@ def _choices(own, rid: str, files) -> dict:
     from macaw.store.longtable import read_long_table
     from macaw.store.schema import Scale
 
-    pairs, coherent = [], []
+    pairs, coherent, stages = [], [], []
     for item in files:
         try:
             info = load_info(own, rid, item)
@@ -104,6 +104,7 @@ def _choices(own, rid: str, files) -> dict:
         if info.get("format") == COHERENCE:
             coherent += [channel["name"] for channel in info["channels"] if channel["name"] != MEAN and channel["name"] not in coherent]
             continue
+        stages += [item.stage] if item.stage not in stages else []
         names = [channel["name"] for channel in info["channels"]]
         for row in (list(dict.fromkeys(group_of(name)[0] for name in names)) if is_fnirs(names) else names):
             pairs += [row] if row not in pairs else []
@@ -115,7 +116,7 @@ def _choices(own, rid: str, files) -> dict:
         measures = sorted(rows["feature"].dropna().astype(str).unique()) if not rows.empty else []
     coded = layout.annotations_path(rid)
     tiers = sorted(read_annotations(coded)["tier"].dropna().astype(str).unique()) if coded.exists() else []
-    return {"pairs": pairs, "measures": measures, "tiers": tiers, "coherent": coherent}
+    return {"pairs": pairs, "measures": measures, "tiers": tiers, "coherent": coherent, "stages": stages}
 
 
 def body(config_path: Path, rid: str | None):
@@ -151,6 +152,8 @@ def body(config_path: Path, rid: str | None):
                                             persistence_type="local", placeholder=hint))
 
     controls = html.Div([
+        html.Div(picker(STAGE, "Stage", offered["stages"], False, "each person's last listed"),
+                 style=None if len(offered["stages"]) > 1 else {"display": "none"}),
         picker(CHANNELS, "Channels", offered["pairs"], True, f"each file's first {DEFAULT_ROWS}"),
         picker(MEASURES, "Measures from the video", offered["measures"], True, "none"),
         picker(CODING, "Coding", offered["tiers"], True, "none"),
@@ -159,14 +162,16 @@ def body(config_path: Path, rid: str | None):
     ], className="toolbar")
     signals_card = ui.card(
         "Signals", player, controls, html.Div(id=STRIP_BOX),
-        desc=f"{source.name}, on the recording's clock. Blood oxygen follows behaviour by a few seconds. Drag on the marks lane to "
+        desc=f"{source.name}, on the recording's clock, one stage of each person's files at a time. Blood oxygen follows behaviour "
+             "by a few seconds. Drag on the marks lane to "
              "mark a stretch, such as a child touching the cap, or press M for a moment; a mark named as one of a file's events "
              "places the file by it.",
     )
     return html.Div([signals_card, html.Div(offsets_card(own, rid, files), id=OFFSETS_BOX)])
 
 
-def strip(config_path: Path, rid: str, pairs: list[str], measures: list[str], tiers: list[str], coherent: list[str] | None = None):
+def strip(config_path: Path, rid: str, pairs: list[str], measures: list[str], tiers: list[str], coherent: list[str] | None = None,
+          stage: str | None = None):
     own = resolve_config(config_path, recording_id=rid)
     config = resolve_config(config_path)
     clock = played_clock(own, rid)
@@ -182,7 +187,7 @@ def strip(config_path: Path, rid: str, pairs: list[str], measures: list[str], ti
         STRIP, video=PLAYER if preview is not None else None, offset=clock[0], scale=clock[1], length=length,
         window=own_times(window_of(own.segment, clock[0] + length * clock[1]), clock), editWindow=False,
         edits=[marks_lane(own, rid, clock, event_names(own, rid))], loudness=loud, editStore=EDITS,
-        lanes=lanes(own, rid, clock, length, pairs or [], measures or [], tiers or [], coherent or []), namesInside=True,
+        lanes=lanes(own, rid, clock, length, pairs or [], measures or [], tiers or [], coherent or [], stage), namesInside=True,
     )
 
 
@@ -231,9 +236,17 @@ def channel_rows(names: list[str], kinds: list[str], pairs: list[str]) -> tuple[
     return chosen, mode, len(rows)
 
 
-def lanes(own, rid: str, clock, length: float, pairs, measures, tiers, coherent=()) -> list[dict]:
-    """Per file its channels stacked as rows with its events, per person with a cap IMU its turning against the head's on
-    the video, then the chosen measures and coding."""
+def shown_stages(files, stage: str | None) -> dict[str | None, str]:
+    """Per person the stage whose files are drawn: the one chosen where they have it, else their last listed."""
+    listed: dict[str | None, list[str]] = {}
+    for item in files:
+        listed.setdefault(item.person, []).append(item.stage)
+    return {person: stage if stage in stages else stages[-1] for person, stages in listed.items()}
+
+
+def lanes(own, rid: str, clock, length: float, pairs, measures, tiers, coherent=(), stage: str | None = None) -> list[dict]:
+    """Per file of the stage shown its channels stacked as rows; the events of every file, per person with a cap IMU its
+    turning against the head's on the video, then the chosen measures and coding."""
     from macaw.signals.align import head_turning, signal_offsets
     from macaw.signals.imu import gyro_speed
     from macaw.signals.lanes import DIFFERENCE, RELATIVE, lines, spans, stack
@@ -244,7 +257,14 @@ def lanes(own, rid: str, clock, length: float, pairs, measures, tiers, coherent=
                 RELATIVE: "light as % change from each channel's mean, on one scale"}
     offsets = signal_offsets(own, rid)
     out, turning_done, events_drawn = [], set(), set()
+    infos = {}
     for item in signal_files(own, rid):
+        try:
+            infos[item] = load_info(own, rid, item)
+        except FileNotFoundError:   # not read yet
+            continue
+    showing = shown_stages([item for item, info in infos.items() if info.get("format") != COHERENCE], stage)
+    for item, info in infos.items():
         result = offsets.get(item.key)
         own_clock = file_clock(result)
         where = "not aligned yet: set its offset below" if result is None or result.method == UNALIGNED else f"{own_clock[0]:+.2f} s"
@@ -253,7 +273,6 @@ def lanes(own, rid: str, clock, length: float, pairs, measures, tiers, coherent=
         except FileNotFoundError:
             continue
         at = to_played(samples["time"], own_clock, clock)
-        info = load_info(own, rid, item)
         if info.get("format") == COHERENCE:
             out += coherence_lane(info["coherence"], samples, at, length, coherent, where)
             continue
@@ -261,8 +280,10 @@ def lanes(own, rid: str, clock, length: float, pairs, measures, tiers, coherent=
         kinds = [channel.get("kind", "") for channel in info.get("channels", [])]
         marked = [float(to_played([float(m["onset"])], own_clock, clock)[0]) for m in info.get("markers", [])]
         rows, mode, total = channel_rows(names, kinds, pairs)
-        drawn = stack([(row, [(label, colour, at, samples[name].to_numpy(dtype=float)) for name, label, colour in series])
-                       for row, series in rows], length, mode=mode, events=marked)
+        drawn = None
+        if item.stage == showing[item.person]:
+            drawn = stack([(row, [(label, colour, at, samples[name].to_numpy(dtype=float)) for name, label, colour in series])
+                           for row, series in rows], length, mode=mode, events=marked)
         if drawn:
             noun = "pairs" if is_fnirs(names) else "channels"
             out.append({"kind": "stack", "name": f"{item.person or 'all'} {item.stage}", "title": (
@@ -456,14 +477,14 @@ def register(app, config_path: Path) -> None:
 
     @app.callback(
         Output(STRIP_BOX, "children"),
-        Input(CHANNELS, "value"), Input(MEASURES, "value"), Input(CODING, "value"), Input(COHERENT, "value"),
+        Input(CHANNELS, "value"), Input(MEASURES, "value"), Input(CODING, "value"), Input(COHERENT, "value"), Input(STAGE, "value"),
         State(ui.SHOWN["signals"], "data"),
     )
-    def drawn(pairs, measures, tiers, coherent, rid):
+    def drawn(pairs, measures, tiers, coherent, stage, rid):
         if not rid:
             return no_update
         try:
-            return strip(config_path, rid, pairs, measures, tiers, coherent)
+            return strip(config_path, rid, pairs, measures, tiers, coherent, stage)
         except MacawError as error:
             return ui.note(str(error), "bad")
 
@@ -471,10 +492,10 @@ def register(app, config_path: Path) -> None:
         Output(SHOWN, "data"), Output("signals-message", "children", allow_duplicate=True),
         Output(OFFSETS_BOX, "children", allow_duplicate=True), Output(STRIP_BOX, "children", allow_duplicate=True),
         Input(EDITS, "data"), State(ui.SHOWN["signals"], "data"),
-        State(CHANNELS, "value"), State(MEASURES, "value"), State(CODING, "value"), State(COHERENT, "value"),
+        State(CHANNELS, "value"), State(MEASURES, "value"), State(CODING, "value"), State(COHERENT, "value"), State(STAGE, "value"),
         prevent_initial_call=True,
     )
-    def edited(edit, rid, pairs, measures, tiers, coherent):
+    def edited(edit, rid, pairs, measures, tiers, coherent, stage):
         if not edit or not rid:
             return no_update, no_update, no_update, no_update
         own = resolve_config(config_path, recording_id=rid)
@@ -495,7 +516,7 @@ def register(app, config_path: Path) -> None:
         from macaw.signals.table import signal_files
 
         return (shown, message, offsets_card(own, rid, signal_files(own, rid)),
-                strip(config_path, rid, pairs, measures, tiers, coherent))
+                strip(config_path, rid, pairs, measures, tiers, coherent, stage))
 
 
 def _same_offset(config_path: Path, rid: str, files: str, value: float) -> bool:

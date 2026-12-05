@@ -145,9 +145,16 @@ def test_the_signals_page_draws_each_file_under_the_video_and_saves_marks(aligne
     assert "No signal files for 004" in text_of(signals.body(project, "004"))
     page = text_of(signals.body(project, "003"))
     assert "Where each file sits" in page and "not looked at yet" in page and "not aligned" in page
-    shown = strip_config(signals.strip(project, "003", ["S1_D1"], [], []))
+    from macaw.signals.table import signal_files
+
+    assert signals._choices(config, "003", signal_files(config, "003"))["stages"] == ["raw", "preproc"]
+    # one stage of each person's files at a time: the last listed, or the one chosen where the person has it
+    stacks = lambda shown: [lane["name"] for lane in shown["lanes"] if lane["kind"] == "stack"]
+    assert stacks(strip_config(signals.strip(project, "003", ["S1_D1"], [], []))) == ["child preproc", "parent raw"]
+    assert stacks(strip_config(signals.strip(project, "003", ["S1_D1"], [], [], stage="preproc"))) == ["child preproc", "parent raw"]
+    shown = strip_config(signals.strip(project, "003", ["S1_D1"], [], [], stage="raw"))
     kinds = [(lane["kind"], lane["name"]) for lane in shown["lanes"]]
-    assert ("stack", "child raw") in kinds and ("stack", "child preproc") in kinds and ("lines", "child turning") in kinds
+    assert stacks(shown) == ["child raw", "parent raw"] and ("lines", "child turning") in kinds
     raw = next(lane for lane in shown["lanes"] if lane["name"] == "child raw")
     assert [row["name"] for row in raw["rows"]] == ["S1_D1"] and raw["rows"][0]["series"][0]["colour"] == signals.HAEMOGLOBIN_COLOURS["hbo"]
     assert "1 of 1 pairs" in raw["title"] and "events as lines" in raw["title"]
@@ -163,16 +170,16 @@ def test_the_signals_page_draws_each_file_under_the_video_and_saves_marks(aligne
     monkeypatch.setattr(signals.cli_bridge, "run_now", lambda argv, cwd=None: (ran.append(argv), run_steps(config, layout), (0, ""))[-1])
     edited = callback(create_app(project), "..signals-shown.data")
     played = shown["offset"]
-    edited({"lane": "marks", "op": "set", "name": "cried", "start": 1.0, "end": 3.0, "note": "loud", "was": None, "n": 1}, "003", [], [], [], [])
+    edited({"lane": "marks", "op": "set", "name": "cried", "start": 1.0, "end": 3.0, "note": "loud", "was": None, "n": 1}, "003", [], [], [], [], None)
     assert [(m.name, m.start_s - played, m.note) for m in marks_of(resolve_config(project), "003")] == [("cried", 1.0, "loud")]
     shown_after, message, *_ = edited({"lane": "marks", "op": "set", "name": "cried", "start": 1.0, "end": 4.0, "note": "loud",
-                                       "was": {"name": "cried", "a": 1.0, "b": 3.0}, "n": 2}, "003", [], [], [], [])
+                                       "was": {"name": "cried", "a": 1.0, "b": 3.0}, "n": 2}, "003", [], [], [], [], None)
     assert message is None and [(s["a"], s["b"]) for s in shown_after["lanes"]["marks"]] == [(1.0, 4.0)]
-    shown_after, message, *_ = edited({"lane": "marks", "op": "remove", "name": "cried", "start": 1.0, "end": 4.0, "n": 3}, "003", [], [], [], [])
+    shown_after, message, *_ = edited({"lane": "marks", "op": "remove", "name": "cried", "start": 1.0, "end": 4.0, "n": 3}, "003", [], [], [], [], None)
     assert shown_after["lanes"]["marks"] == [] and marks_of(resolve_config(project), "003") == [] and not ran
     # a mark named as the files' event places them by it at once
     _, message, offsets, _ = edited({"lane": "marks", "op": "set", "name": "Start", "start": 5.0, "end": 6.0, "note": "", "was": None, "n": 4},
-                                    "003", [], [], [], [])
+                                    "003", [], [], [], [], None)
     assert ran and ran[0][1:2] == ["run"] and "signals.align" in ran[0] and message is None
     assert "from 1 marked event(s)" in text_of(offsets)
     keep = signals.action_command(project, "003", "keep", "child_raw,child_preproc", "ann")

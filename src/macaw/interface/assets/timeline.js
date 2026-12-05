@@ -9,6 +9,9 @@
   const gains = new Map();
   // px per row of a stack
   const ROW_PX = 14;
+  // the low-pass a stack may be drawn through, in Hz, by the position of its slider; 0 draws every sample
+  const LOWPASS = [0, 0.5, 0.2, 0.1];
+  const LOWPASS_KEY = 'macaw-lowpass|';
   // a stack's points come as base64 16-bit integers in these steps of its scale, the lowest a gap (lanes.py)
   const PACK_STEP = 0.002, PACK_GAP = -32768;
   const unpack = (text) => {
@@ -17,6 +20,50 @@
   };
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const stored = (key) => { try { return window.localStorage.getItem(key); } catch (e) { return null; } };
+  const store = (key, value) => { try { window.localStorage.setItem(key, value); } catch (e) { /* drawn as asked, not kept */ } };
+
+  // one pass of a second-order Butterworth low-pass, from the level of its first value so it starts without a jump
+  function pass(x, c) {
+    const out = new Array(x.length);
+    let z2 = (c.b2 - c.a2) * x[0], z1 = (c.b1 - c.a1) * x[0] + z2;
+    for (let i = 0; i < x.length; i++) {
+      const y = c.b0 * x[i] + z1;
+      z1 = c.b1 * x[i] - c.a1 * y + z2;
+      z2 = c.b2 * x[i] - c.a2 * y;
+      out[i] = y;
+    }
+    return out;
+  }
+
+  // values every step seconds through a low-pass at cutoff Hz, forwards then backwards so nothing shifts in time; gaps split it
+  function lowpass(values, step, cutoff) {
+    if (!cutoff || cutoff * step >= 0.45) return values;
+    const w = 2 * Math.PI * cutoff * step, cos = Math.cos(w), alpha = Math.sin(w) / Math.SQRT2, a0 = 1 + alpha;
+    const c = { b0: (1 - cos) / 2 / a0, b1: (1 - cos) / a0, b2: (1 - cos) / 2 / a0, a1: -2 * cos / a0, a2: (1 - alpha) / a0 };
+    const out = values.slice();
+    for (let j = 0; j < values.length;) {
+      if (values[j] === null) { j++; continue; }
+      let e = j;
+      while (e < values.length && values[e] !== null) e++;
+      const run = values.slice(j, e), n = run.length;
+      if (n > 2) {
+        // mirrored about each end for a period of the cutoff, as filtfilt pads, so the ends do not bend
+        const pad = Math.min(n - 1, Math.ceil(1 / (cutoff * step)));
+        const ext = [...run.slice(1, pad + 1).reverse().map((v) => 2 * run[0] - v), ...run,
+          ...run.slice(n - 1 - pad, n - 1).reverse().map((v) => 2 * run[n - 1] - v)];
+        const done = pass(pass(ext, c).reverse(), c).reverse();
+        for (let i = 0; i < n; i++) out[j + i] = done[pad + i];
+      }
+      j = e;
+    }
+    return out;
+  }
+
+  function lowpassSaid(cutoff, step) {
+    if (!cutoff) return 'low-pass off';
+    return cutoff * step >= 0.45 ? `${cutoff} Hz: no finer than drawn` : `low-pass ${cutoff} Hz`;
+  }
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const send = (id, data) => window.dash_clientside && window.dash_clientside.set_props && id && window.dash_clientside.set_props(id, { data });
 
@@ -36,7 +83,18 @@
 
   function make(root) {
     const cfg = JSON.parse(root.dataset.strip);
-    (cfg.lanes || []).forEach((lane) => { if (lane.kind === 'stack') lane.rows.forEach((row) => row.series.forEach((s) => { s.values = unpack(s.packed); })); });
+    const smoothKey = (lane) => `${LOWPASS_KEY}${root.id}|${lane.name}`;
+    // a stack's rows as drawn: through the low-pass its slider chose, kept for the next visit
+    const smooth = (lane) => {
+      const cutoff = LOWPASS[clamp(+(stored(smoothKey(lane)) || 0), 0, LOWPASS.length - 1)] || 0;
+      lane.rows.forEach((row) => row.series.forEach((s) => { s.shown = lowpass(s.values, lane.step, cutoff); }));
+      return cutoff;
+    };
+    (cfg.lanes || []).forEach((lane) => {
+      if (lane.kind !== 'stack') return;
+      lane.rows.forEach((row) => row.series.forEach((s) => { s.values = unpack(s.packed); }));
+      lane.cutoff = smooth(lane);
+    });
     const video = cfg.video ? document.getElementById(cfg.video) : null;
     const length = Math.max(cfg.length || (video && video.duration) || 1, 0.1);
     const long = (cfg.offset || 0) + length * (cfg.scale || 1) >= 3600;
@@ -59,7 +117,10 @@
         const n = spec.rows.length, labels = spec.rows.map((row, i) => `<i style="top:${((i + 0.5) / n) * 100}%">${esc(row.name)}</i>`).join('');
         const series = [...new Map(spec.rows.flatMap((row) => row.series).map((s) => [s.name, s.colour])).entries()];
         const legend = (series.length > 1 ? series.map(([label, colour]) => `<b style="color:${colour}">${esc(label)}</b>`).join(' ') : '') + ' <i class="strip-scale"></i>';
-        const gain = spec.own ? '' : `<span class="strip-gain"><button type="button" data-g="0.5" data-x="${k}" title="Smaller">−</button><button type="button" data-g="2" data-x="${k}" title="Larger">+</button></span>`;
+        const position = Math.max(0, LOWPASS.indexOf(spec.cutoff));
+        const slider = `<span class="strip-smooth" title="A low-pass for the drawing only: the files, their alignment and the export keep every sample">`
+          + `<input type="range" min="0" max="${LOWPASS.length - 1}" step="1" value="${position}" data-s="${k}"><i>${esc(lowpassSaid(spec.cutoff, spec.step))}</i></span>`;
+        const gain = `<span class="strip-gain">${spec.own ? '' : `<button type="button" data-g="0.5" data-x="${k}" title="Smaller">−</button><button type="button" data-g="2" data-x="${k}" title="Larger">+</button>`}${slider}</span>`;
         const track = `<div class="strip-track strip-stack" data-x="${k}" style="height:${Math.max(n * ROW_PX, 28)}px"><svg preserveAspectRatio="none" viewBox="0 0 100 ${n * 10}"></svg>`
           + `<span class="strip-rows">${labels}</span>${inside ? '' : `<span class="strip-legend">${legend}</span>`}</div>`;
         return lane(spec.name, spec.title, track, gain, inside ? legend : '');
@@ -259,7 +320,7 @@
         row.series.forEach((s) => {
           let d = '', pen = false;
           for (let j = first; j <= last; j++) {
-            const v = s.values[j];
+            const v = s.shown[j];
             if (v === null) { pen = false; continue; }
             d += `${pen ? 'L' : 'M'}${x((j + 0.5) * lane.step)} ${(centre - clamp(v * gain, -1, 1) * 4.7).toFixed(2)}`;
             pen = true;
@@ -509,6 +570,16 @@
       if (!button) return;
       const key = `${root.id}|${button.dataset.x}`;
       gains.set(key, clamp((gains.get(key) || 1) * +button.dataset.g, 1 / 64, 64));
+      S.drawn = '';
+      draw();
+    });
+    root.addEventListener('input', (e) => {
+      const slider = e.target.closest('[data-s]');
+      if (!slider) return;
+      const lane = cfg.lanes[+slider.dataset.s];
+      store(smoothKey(lane), slider.value);
+      lane.cutoff = smooth(lane);
+      slider.nextElementSibling.textContent = lowpassSaid(lane.cutoff, lane.step);
       S.drawn = '';
       draw();
     });
