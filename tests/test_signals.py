@@ -288,3 +288,24 @@ def test_a_bids_recording_without_its_json_or_with_too_few_columns_says_so(tmp_p
     sidecar(path).unlink()
     with pytest.raises(UnreadableSignalError, match="no .*_physio.json beside it"):
         read_bids_physio(path)
+
+
+def test_a_table_named_as_bids_names_a_recording_but_without_its_json_is_read_as_a_table(project, tmp_path):
+    from macaw.config.loader import resolve_config
+    from macaw.project.recording import Recording
+    from macaw.signals.read import TABLE, SignalReadExtractor
+
+    (tmp_path / "dyad01_physio.tsv").write_text("time\tecg\n0.0\t0.1\n0.5\t0.2\n1.0\t0.3\n", encoding="utf-8")
+    config = resolve_config(project)
+    (tmp_path / "signals.csv").write_text("recording,person,stage,file\n003,child,raw,dyad01_physio.tsv\n", encoding="utf-8")
+    step, recording = SignalReadExtractor(config), Recording(recording_id="003", root=tmp_path)
+    (tmp_path / "work").mkdir()
+    result = step.run(recording, tmp_path / "work")
+    (name,) = [name for name in result.artifacts if name.endswith(".json")]
+    assert json.loads(result.artifacts[name].read_text(encoding="utf-8"))["format"] == TABLE
+    # a BIDS recording whose JSON is missing is read as a table too, and says what it lacks
+    bids = write_bids_physio(tmp_path / "beh")
+    (bids.parent / "sub-01_task-play_run-1_recording-cardiac_physio.json").unlink()
+    (tmp_path / "signals.csv").write_text(f"recording,person,stage,file\n003,child,raw,{bids.relative_to(tmp_path).as_posix()}\n", encoding="utf-8")
+    with pytest.raises(UnreadableSignalError, match="since a BIDS recording needs its sub-01_task-play_run-1_recording-cardiac_physio.json"):
+        step.run(recording, tmp_path / "work")

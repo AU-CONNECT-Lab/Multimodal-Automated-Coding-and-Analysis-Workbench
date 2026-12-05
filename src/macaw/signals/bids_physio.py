@@ -19,7 +19,8 @@ _TSV = re.compile(r"\.tsv(\.gz)?$", re.IGNORECASE)
 
 
 def is_bids_physio(path: Path) -> bool:
-    return path.name.lower().endswith(SUFFIXES)
+    """Named as BIDS names a physiological recording and with its JSON beside it; a table named so without one is a table."""
+    return path.name.lower().endswith(SUFFIXES) and sidecar(path).is_file()
 
 
 def sidecar(path: Path) -> Path:

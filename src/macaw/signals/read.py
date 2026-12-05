@@ -103,7 +103,8 @@ class SignalReadExtractor(Extractor):
     def run(self, recording: Recording, workspace: Path) -> ExtractorResult:
         from macaw.signals.snirf import read_snirf
 
-        from macaw.signals.bids_physio import is_bids_physio, read_bids_physio
+        from macaw.signals.bids_physio import SUFFIXES as BIDS_SUFFIXES
+        from macaw.signals.bids_physio import is_bids_physio, read_bids_physio, sidecar
         from macaw.signals.coherence import is_coherence, read_coherence
         from macaw.signals.tables import is_table, read_table
         from macaw.signals.xdf import is_xdf, load_xdf, read_xdf
@@ -127,7 +128,12 @@ class SignalReadExtractor(Extractor):
                 found, skipped = read_bids_physio(item.path)
                 info = {"format": BIDS_PHYSIO}
             elif is_table(item.path):
-                found, skipped = read_table(item.path)
+                try:
+                    found, skipped = read_table(item.path)
+                except UnreadableSignalError as error:
+                    if item.path.name.lower().endswith(BIDS_SUFFIXES):
+                        raise UnreadableSignalError(f"{error}; it was read as a table, since a BIDS recording needs its {sidecar(item.path).name} beside it") from None
+                    raise
                 info = {"format": TABLE}
             elif is_coherence(item.path):
                 coherence = read_coherence(item.path)
