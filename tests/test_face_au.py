@@ -262,6 +262,18 @@ def test_openface_is_found_through_its_folder(tmp_path, monkeypatch):
     OpenFaceBackend().check_available()
 
 
+def test_py_feat_missing_points_to_the_vision_component(monkeypatch):
+    import sys
+
+    from macaw.exceptions import BackendNotAvailableError
+    from macaw.extractors.video.face.backends import PyFeatBackend
+
+    monkeypatch.setitem(sys.modules, "feat", None)
+    with pytest.raises(BackendNotAvailableError, match=r'pymacaw\[vision\].*py-feat>=2\.0') as raised:
+        PyFeatBackend().check_available()
+    assert "does not install" not in str(raised.value)
+
+
 @pytest.mark.parametrize("batch_size, sizes", [(16, [64, 64, 12]), (100, [100, 40])])
 def test_pyfeat_gets_each_frame_once_in_chunks_of_at_least_a_batch(tmp_path, monkeypatch, batch_size, sizes):
     torch = pytest.importorskip("torch")

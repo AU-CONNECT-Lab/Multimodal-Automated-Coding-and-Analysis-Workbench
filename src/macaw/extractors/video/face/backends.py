@@ -62,9 +62,10 @@ class PyFeatBackend(FaceBackend):
             import torch  # noqa: F401
         except ImportError as error:
             raise BackendNotAvailableError(
-                "face.backend pyfeat needs py-feat, which pymacaw does not install: its code is MIT, but most "
-                "of its model weights are for non-commercial research only. If that fits your use, install "
-                "PyTorch for your GPU first and then: pip install py-feat"
+                "face.backend pyfeat needs py-feat 2, which the vision component installs: install PyTorch for "
+                "your GPU first and then pip install \"pymacaw[vision]\" (or pip install \"py-feat>=2.0\", which "
+                "also replaces an older py-feat). Its code is MIT, but most of its model weights are for "
+                "non-commercial research only"
             ) from error
 
     def prefetch(self, *, model: str | None, gaze: bool) -> None:
