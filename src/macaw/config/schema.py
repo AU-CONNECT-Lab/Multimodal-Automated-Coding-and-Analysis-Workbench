@@ -713,12 +713,16 @@ class RatingFrames(_Section):
         return value
 
 
+# a rating's transcript setting that shows the model frames of the video alone
+NO_TRANSCRIPT = "none"
+
+
 class RatingVersion(_Section):
     """One rating of whole recordings by the language model: its scales, and what differs from coding.llm."""
 
     scales: Path
-    # in_use: the transcript every step reads; recognised: the recogniser's, where a person corrected it
-    transcript: Literal["in_use", "recognised"] = "in_use"
+    # in_use: the transcript every step reads; recognised: the recogniser's, where a person corrected it; none: frames only
+    transcript: Literal["in_use", "recognised", "none"] = "in_use"
     # named segments rated one by one; empty rates the whole analysed window
     segments: list[str] = Field(default_factory=list)
     provider: str | None = None
@@ -754,6 +758,16 @@ class RatingVersion(_Section):
     def _excerpts_or_segments(self) -> "RatingVersion":
         if self.excerpts is not None and self.segments:
             raise ValueError("a rating takes excerpts or segments, not both")
+        return self
+
+    @model_validator(mode="after")
+    def _frames_without_transcript(self) -> "RatingVersion":
+        if self.transcript != NO_TRANSCRIPT:
+            return self
+        if self.frames is None:
+            raise ValueError("transcript: none shows the model only frames of the video, so the version needs frames, e.g. frames: {every_s: 5.0}")
+        if self.show:
+            raise ValueError(f"transcript: none shows no lines, so there is no {', '.join(self.show)} to show; leave show out of the version")
         return self
 
 
@@ -804,6 +818,9 @@ class CodingSection(_Section):
         """A rating's own settings and the model settings it uses, coding.llm with what the version changes."""
         own = self.ratings[version]
         changes = {key: value for key, value in own.model_dump(exclude_none=True).items() if key in RATING_LLM_KEYS}
+        if own.transcript == NO_TRANSCRIPT:
+            # the timing and voice coding.llm shows belong to lines, which this version has none of
+            changes["show"] = []
         return own, self.llm.model_copy(update=changes)
 
     def judge_settings(self, version: str | None = None) -> tuple[Path | None, LLMSection]:

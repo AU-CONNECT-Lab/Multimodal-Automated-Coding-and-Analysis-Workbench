@@ -20,6 +20,9 @@ PICTURE_MARK = re.compile(r"<frame ([^<>\s]+)>")
 # where in a unit its frames are taken, as shares of its length
 FRAME_AT = (1 / 6, 1 / 2, 5 / 6)
 _VOICE_TERMS = {"pitch": "pitch in semitones", "loudness": "loudness in dB", "rate": "speech rate in percent"}
+_CROPPED = {"people": ", cropped to the people", "box": ", cropped to a set part of the picture"}
+_FRAME_ENTRY = '{"frame": <number>, "seen": "<a few words on what the frame shows>"}'
+_NO_LINES = pd.DataFrame({"t_start": pd.Series(dtype=float), "t_end": pd.Series(dtype=float)})
 
 
 def build_annotation_prompt(
@@ -157,14 +160,21 @@ def build_rating_prompt(
     every_s: float | None = None,
     cropped: str | None = None,
     spans: Sequence[tuple[float, float]] | None = None,
+    transcript: bool = True,
 ) -> tuple[str, str]:
     """Returns (system, user). lines carry speaker (a role), t_start and t_end on the recording's clock, gap_before, text
     and the voice items of show, with evidence the line number each is shown with, and with excerpts opens, true on the
     first line of each excerpt. frames are (moment, file name) on the same clock, cut round the people or to a box as
     cropped says, each put before the lines that start
     between it and the next, a mark in the text standing for its picture; with excerpts, spans group them with their lines.
+    Without transcript the frames are all it shows, and lines and show are not read.
     Only the end of the user part names the scale, so every scale asked about one conversation starts the same and a
     server can reuse what it read; examples follow the scale."""
+    if not transcript:
+        return _frames_only_prompt(
+            scale, people=people, minutes=minutes, notes=notes, reasons=reasons, evidence=evidence, examples=examples,
+            excerpts=excerpts, start=start, end=end, frames=frames, every_s=every_s, cropped=cropped, spans=spans,
+        )
     system = [
         "You rate a recorded conversation on one rating scale, as a trained observer would. The transcript gives what was "
         "said in time order; each line starts with the role of the person who said it.",
@@ -185,7 +195,7 @@ def build_rating_prompt(
             "not be measured is left out."
         )
     if frames:
-        crop = {"people": ", cropped to the people", "box": ", cropped to a set part of the picture"}.get(cropped or "", "")
+        crop = _CROPPED.get(cropped or "", "")
         label = "its number and its time" if evidence else "its time"
         system.append(
             f"Frames of the video come between the lines, one every {every_s:g} s{crop}. Each follows a line giving {label} "
@@ -201,7 +211,7 @@ def build_rating_prompt(
             "Each line ends with its number. Rate only from the transcript and the frames, and cite only the numbered lines and "
             "frames given."
         )
-        entry = f'{{"evidence": [{line_entry}, {{"frame": <number>, "seen": "<a few words on what the frame shows>"}}], "score": <score>{reason}}}'
+        entry = f'{{"evidence": [{line_entry}, {_FRAME_ENTRY}], "score": <score>{reason}}}'
         system.append(
             f"Answer with one JSON object and nothing else: {entry}. First list every line and frame the score rests on, a line by "
             "its number with a few words copied exactly from it and a frame by its number with a few words on what it shows, or "
@@ -243,23 +253,72 @@ def build_rating_prompt(
             if excerpts and position and getattr(row, "opens", False):
                 user.append("...")
             user.append(text)
-    user += ["", "Rate the conversation on this scale.", f"Scale: {scale.scale}", f"Who is rated: {_rated(scale, people)}"]
-    user.append(f"Scores: whole numbers from {scale.low} to {scale.high}.")
-    if scale.definition:
-        user.append(f"Definition: {scale.definition}")
-    if scale.anchors:
-        user.append("Anchors:")
-        user.extend(f"{score}: {text}" for score, text in sorted(scale.anchors.items()))
-        if len(scale.anchors) < scale.high - scale.low + 1:
-            user.append("Scores without an anchor lie between the anchors around them.")
-    if scale.rules:
-        user.append("Rules:")
-        user.extend(f"- {rule}" for rule in scale.rules)
-    user += example_lines(examples)
-    if evidence and scale.person != ALL:
-        user.append(f"Cite lines said by the {scale.person}" + (f" or frames showing the {scale.person}." if frames else "."))
-    user.append("Answer with the JSON object.")
+    cite = f"Cite lines said by the {scale.person}" + (f" or frames showing the {scale.person}." if frames else ".")
+    user += _scale_part(scale, people, examples, cite if evidence and scale.person != ALL else "")
     return "\n".join(system), "\n".join(user)
+
+
+def _frames_only_prompt(
+    scale: RatingScale, *, people: Sequence[str], minutes: float, notes: str, reasons: bool, evidence: bool,
+    examples: Sequence[ScaleExample], excerpts: bool, start: float, end: float | None, frames: Sequence[tuple[float, str]],
+    every_s: float | None, cropped: str | None, spans: Sequence[tuple[float, float]] | None,
+) -> tuple[str, str]:
+    """A version shown the frames alone: no line, no time of one, nothing heard."""
+    label = "its number and its time" if evidence else "its time"
+    system = [
+        "You rate a recorded conversation on one rating scale, as a trained observer would. You see only frames of the video, "
+        "in time order, with no sound and no transcript, so do not guess what anyone said.",
+        f"The people recorded: {', '.join(people)}.",
+        f"The frames come one every {every_s:g} s{_CROPPED.get(cropped or '', '')}. Each follows a line giving {label} on the "
+        "recording's clock.",
+    ]
+    if notes.strip():
+        system.append(f"Notes from the researchers: {notes.strip()}")
+    reason = ', "reason": "<what it rests on>"' if reasons else ""
+    if evidence:
+        system.append("Rate only from the frames, and cite only the numbered frames given.")
+        system.append(
+            f'Answer with one JSON object and nothing else: {{"evidence": [{_FRAME_ENTRY}], "score": <score>{reason}}}. First list '
+            "every frame the score rests on, each by its number with a few words on what it shows, or an empty list where no frame "
+            "bears on the scale; then the score, a whole number in the scale's range."
+        )
+    else:
+        entry = "{" + '"score": <score>' + reason + "}"
+        system.append(f"Answer with one JSON object and nothing else: {entry}, the score a whole number in the scale's range.")
+    if reasons:
+        system.append("The reason names in a few words what the score rests on: what was seen.")
+    span = f", {start:.1f} s to {end:.1f} s on the recording's clock" if end is not None else ""
+    if excerpts:
+        user = [
+            f"Excerpts of the video of a {minutes:.1f}-minute conversation{span}, the stretches marked for this scale; ... stands "
+            "between two stretches:"
+        ]
+    else:
+        user = [f"Frames of the video ({minutes:.1f} minutes{span}):"]
+    user += _with_frames(_NO_LINES, [], frames, spans if excerpts else None, numbered=evidence)
+    user += _scale_part(scale, people, examples, f"Cite frames showing the {scale.person}." if evidence and scale.person != ALL else "")
+    return "\n".join(system), "\n".join(user)
+
+
+def _scale_part(scale: RatingScale, people: Sequence[str], examples: Sequence[ScaleExample], cite: str) -> list[str]:
+    """The end of the user part: the one scale asked about, its examples, and what to cite."""
+    part = ["", "Rate the conversation on this scale.", f"Scale: {scale.scale}", f"Who is rated: {_rated(scale, people)}"]
+    part.append(f"Scores: whole numbers from {scale.low} to {scale.high}.")
+    if scale.definition:
+        part.append(f"Definition: {scale.definition}")
+    if scale.anchors:
+        part.append("Anchors:")
+        part.extend(f"{score}: {text}" for score, text in sorted(scale.anchors.items()))
+        if len(scale.anchors) < scale.high - scale.low + 1:
+            part.append("Scores without an anchor lie between the anchors around them.")
+    if scale.rules:
+        part.append("Rules:")
+        part.extend(f"- {rule}" for rule in scale.rules)
+    part += example_lines(examples)
+    if cite:
+        part.append(cite)
+    part.append("Answer with the JSON object.")
+    return part
 
 
 def _with_frames(

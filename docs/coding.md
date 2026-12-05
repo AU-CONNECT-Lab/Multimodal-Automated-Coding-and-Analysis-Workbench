@@ -275,6 +275,18 @@ Frames are sent only to a model on the user's own machine or the lab's server (O
 
 With frames and `evidence: true` ({ref}`evidence <rating-evidence>`), each frame's line gives its number as well as its time (`[frame 12, t=312.0 s]`), numbered from 1 in each request in the order shown. The model is told to rate from the transcript and the frames and to cite only the numbered lines and frames; an item of its list is either a line, by its number with a few words copied from it, or a frame, by its number with a few words on what it shows (`{"frame": 12, "seen": "child turns away"}`). For a scale that rates one person, it is asked to cite lines that person said or frames showing that person, and a reason may rest on what was seen as well as on what was said, the timing or the voice. A cited frame is checked to have been shown and to come with words on what it shows; who is in it is not checked. Words such as "people sitting at a table" given for every frame pass these checks while describing the scene rather than the frame, so within each answer the frames given the same words as another frame, once case and punctuation are set aside, are counted and the quality report says how many. `evidence.csv` gives a frame's number, its time as shown, in `seen` the model's words and in `seen_elsewhere` whether it gave them for another frame too, and `answers.csv` counts each answer's cited lines and frames apart, and the frames sharing their words. Versions without frames are asked exactly as before.
 
+(rating-frames-alone)=
+With `transcript: none` beside `frames`, a version is shown the frames alone, so that what the picture carries can be set beside what the words carry:
+
+```yaml
+coding:
+  ratings:
+    frames_text: {scales: scales.yaml, frames: {every_s: 5.0, crop: people}}
+    frames_only: {scales: scales.yaml, transcript: none, frames: {every_s: 5.0, crop: people}}
+```
+
+The request then holds no line of the transcript, no time of a line and nothing measured from the sound: the frames, each after a line giving its time (with `evidence: true`, its number and its time), the note to the model and the scale with its examples, as before. The model is told that it sees only frames of the video, with no sound and no transcript, and that it should not guess what anyone said. A version without a transcript needs frames; the timing and voice that the *Coding* group shows belong to lines and are not shown, and a `show` of the version's own is refused. Such a version reads neither the transcript nor the voices, so it runs before the transcript is made or the voices are named, rates a part in which nothing was said, and is not run again when the transcript changes; a part or scale with no frame is not rated. With `evidence: true` the model is asked to cite frames only, frames showing the person rated for a scale that rates one person, and a line it cites nonetheless counts as a failed check (`no such line`), its score kept. The quality report and the Methods state that the version was shown only frames.
+
 (rating-frames-from)=
 A version can borrow its frames as a control for what the frames show: with `frames: {every_s: 5.0, from: borrowed.csv}`, each recording the table lists is shown instead the frames of the recording it is paired with, for example another family doing the same task:
 

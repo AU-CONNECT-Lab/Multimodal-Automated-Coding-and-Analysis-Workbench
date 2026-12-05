@@ -28,7 +28,7 @@ from macaw.coding.llm.rating_frames import (
 )
 from macaw.coding.scales import RatingScale, ScaleExample, ScaleSet, read_examples, read_scales, validate_scales
 from macaw.config.hashing import canonical
-from macaw.config.schema import RUN_ONLY_KEYS, LLMSection, MacawConfig, RatingFrames, RatingVersion
+from macaw.config.schema import NO_TRANSCRIPT, RUN_ONLY_KEYS, LLMSection, MacawConfig, RatingFrames, RatingVersion
 from macaw.exceptions import (
     BackendNotAvailableError, CodebookError, ConfigError, InputNotFoundError, LLMBackendError, RecordingNotFoundError,
     UnreadableMediaError,
@@ -79,9 +79,14 @@ _COUNTS = ("prompt_tokens", "completion_tokens", "reasoning_tokens")
 PROMPT_COLUMNS = ["recording_id", "segment", "scale", "rater", "system", "user"]
 _MISSING = (
     "Empty for a recording where this rating asked the model nothing: its transcript is recognised and no person corrected "
-    "this one, nothing was said in the parts it rates, or none of the segments it names lies in the analysed part. 0 means "
-    "every answer gave a whole score in the scale's range."
+    "this one, nothing was said in the parts it rates (shown frames alone, no frame of the video falls in them), or none of "
+    "the segments it names lies in the analysed part. 0 means every answer gave a whole score in the scale's range."
 )
+# the lines of a version shown frames alone
+NO_LINES = pd.DataFrame({
+    "line": pd.Series(dtype="int64"), "speaker": pd.Series(dtype=object), "t_start": pd.Series(dtype=float), "t_end": pd.Series(dtype=float),
+    "text": pd.Series(dtype=object),
+})
 
 
 class Prompt(NamedTuple):
@@ -172,10 +177,13 @@ class RatingExtractor(Extractor):
 
     @classmethod
     def dependencies(cls, config: MacawConfig) -> tuple[str, ...]:
-        present = cls.rating in config.coding.ratings
-        shown = set(cls.settings(config)[1].show) if present else set()
-        framed = (VideoPrepExtractor.name,) if present and cls.settings(config)[0].frames is not None else ()
-        return cls.requires + ((FrameProsodyExtractor.name,) if {"pitch", "loudness"} & shown else ()) + framed
+        if cls.rating not in config.coding.ratings:
+            return cls.requires
+        own, cfg = cls.settings(config)
+        # shown the frames alone, it waits for no transcript and no voice to be named
+        heard = cls.requires if own.transcript != NO_TRANSCRIPT else (MediaPrepExtractor.name,)
+        framed = (VideoPrepExtractor.name,) if own.frames is not None else ()
+        return heard + ((FrameProsodyExtractor.name,) if {"pitch", "loudness"} & set(cfg.show) else ()) + framed
 
     @classmethod
     def ordered_after(cls, config: MacawConfig) -> tuple[str, ...]:
@@ -255,7 +263,9 @@ class RatingExtractor(Extractor):
         own, cfg = self.settings(self.config)
         rid = recording.recording_id
         layout = layout_for(self.config, create=False)
-        inputs = [*(transcript_files(self.config, rid, own.transcript) or ()), layout.artifacts_dir(rid, MediaPrepExtractor.name) / PREP_INFO_NAME]
+        heard = own.transcript != NO_TRANSCRIPT
+        read = (transcript_files(self.config, rid, own.transcript) or ()) if heard else ()
+        inputs = [*read, layout.artifacts_dir(rid, MediaPrepExtractor.name) / PREP_INFO_NAME]
         if own.transcript == "recognised" and layout.corrected_transcript_path(rid).is_file():
             inputs.append(layout.corrected_transcript_path(rid))
         voice = prosody_rows_file(self.config, rid)
@@ -375,9 +385,12 @@ class RatingExtractor(Extractor):
         every = [scale.scale for scale in scales.scales]
         if backend.reporting:
             note("rating_cloud", "info", rating_notice(self.name, backend))
-        files = transcript_files(self.config, rid, own.transcript)
-        parts = [] if files is None else self._parts(recording, note, skipped, every)
-        if files is None:
+        heard = own.transcript != NO_TRANSCRIPT
+        files = transcript_files(self.config, rid, own.transcript) if heard else None
+        parts = [] if heard and files is None else self._parts(recording, note, skipped, every)
+        if not heard:
+            note("rating_frames_only", "info", "this rating was shown only frames of the video: no transcript, no sound, no timing or voice of any line")
+        elif files is None:
             note("rating_skipped", "info", "no person corrected this transcript, so the recogniser's is the one in use, which the other ratings read")
             skipped.append((WHOLE, np.nan, np.nan, every, "no person corrected the transcript"))
         elif not files[0].is_file():
@@ -391,35 +404,40 @@ class RatingExtractor(Extractor):
         marked = self.marked(rid)
         shot = self._shoot(recording, parts, scales, marked, workspace, note) if own.frames is not None and parts else None
         if parts:
-            transcript = read_transcript(files[0])
             cuts = cuts_of(self.config, rid)
-            # a transcript kept from before a stretch was cut out still has its lines
-            lines = rating_lines(transcript)
-            lines = lines[~in_cuts((lines["t_start"].to_numpy(dtype=float) + lines["t_end"].to_numpy(dtype=float)) / 2.0, cuts)].reset_index(drop=True)
-            words = read_words(files[1]) if files[1].is_file() else pd.DataFrame()
-            talk = talk_spans(self.config, rid, transcript, words, by_voices=True)[0] if self.timed_by_voices(rid) else None
-            if set(VOICE) & set(cfg.show):
-                lines = voice_figures(self.config, rid, lines, cfg.show)
+            lines = words = talk = None
+            if heard:
+                transcript = read_transcript(files[0])
+                # a transcript kept from before a stretch was cut out still has its lines
+                lines = rating_lines(transcript)
+                lines = lines[~in_cuts((lines["t_start"].to_numpy(dtype=float) + lines["t_end"].to_numpy(dtype=float)) / 2.0, cuts)].reset_index(drop=True)
+                words = read_words(files[1]) if files[1].is_file() else pd.DataFrame()
+                talk = talk_spans(self.config, rid, transcript, words, by_voices=True)[0] if self.timed_by_voices(rid) else None
+                if set(VOICE) & set(cfg.show):
+                    lines = voice_figures(self.config, rid, lines, cfg.show)
             people = [subject.subject_id for subject in recording.subjects]
             for segment, start, end in parts:
-                shown = part_lines(lines, words, start, end, talk, cuts)
-                if shown.empty:
+                shown = part_lines(lines, words, start, end, talk, cuts) if heard else NO_LINES
+                if heard and shown.empty:
                     note("rating_skipped", "info", f"nothing was said in {segment or 'the analysed window'}, so it was not rated")
                     skipped.append((segment, start, end, every, "nothing was said"))
                     continue
-                unmarked = []
+                unmarked, unseen = [], []
                 for scale in scales.scales:
-                    asked = shown if marked is None else excerpt_lines(shown, marked.get(scale.scale, []), cuts)
-                    if asked.empty:
+                    asked = shown if marked is None or not heard else excerpt_lines(shown, marked.get(scale.scale, []), cuts)
+                    if asked.empty and heard:
                         unmarked.append(scale.scale)
                         continue
                     frames, numbered = shot.shown(segment, scale.scale) if shot else ([], None)
+                    if not frames and not heard:
+                        unseen.append(scale.scale)
+                        continue
                     system, user = build_rating_prompt(
                         scale, asked, people=people, minutes=kept_seconds(cuts, start, end) / 60.0, show=cfg.show, notes=told, reasons=cfg.reasons,
                         evidence=own.evidence, examples=examples.get(scale.scale, ()), excerpts=marked is not None,
                         start=start, end=end, frames=frames, every_s=own.frames.every_s if own.frames else None,
                         cropped={PEOPLE: "people", GIVEN: "box"}.get(shot.crop["source"]) if shot else None,
-                        spans=marked.get(scale.scale, []) if marked is not None else None,
+                        spans=marked.get(scale.scale, []) if marked is not None else None, transcript=heard,
                     )
                     pictures = tuple(shot.pictures[name] for name in PICTURE_MARK.findall(user)) if shot else ()
                     prompts.append(Prompt(segment, start, end, scale, system, user, asked, pictures, numbered))
@@ -429,6 +447,14 @@ class RatingExtractor(Extractor):
                         "rating_skipped", "info",
                         f"the excerpts table marks no stretch with a line in it for {', '.join(unmarked)} in this recording, so "
                         f"{'that scale was' if len(unmarked) == 1 else 'those scales were'} not rated",
+                    )
+                if unseen:
+                    why = "the excerpts table marks no stretch with a frame in it" if marked is not None else "no frame of the video falls in it"
+                    skipped.append((segment, start, end, unseen, why))
+                    where = "the stretches the excerpts table marks" if marked is not None else segment or "the analysed window"
+                    note(
+                        "rating_skipped", "info",
+                        f"no frame of the video falls in {where} for {', '.join(unseen)}, so {'that scale was' if len(unseen) == 1 else 'those scales were'} not rated",
                     )
         if shot is not None:
             asked = {(prompt.segment, prompt.scale.scale if marked is not None else "") for prompt in prompts}

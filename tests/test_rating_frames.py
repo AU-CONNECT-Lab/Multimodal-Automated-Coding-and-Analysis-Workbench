@@ -111,6 +111,37 @@ def text_only_prompts() -> dict[str, list[str]]:
     return {name: list(pair) for name, pair in cases.items()}
 
 
+FRAMED = Path(__file__).with_name("rating_prompts_framed.json")
+
+
+def framed_prompts(build=build_rating_prompt) -> dict[str, list[str]]:
+    """Prompts of versions shown frames between the lines, in every combination of the options that change their wording."""
+    lines, scales, people = shown_lines(), read_scales_from(SCALES), ["parent", "child"]
+    frames = [(0.0, "f00001.jpg"), (2.0, "f00002.jpg"), (4.0, "f00003.jpg"), (20.0, "f00004.jpg")]
+    cases = {}
+    for scale in ("warmth", "flow"):
+        for evidence in (False, True):
+            for reasons in (False, True):
+                for show in ((), ("timing",)):
+                    for cropped in ("people", "box", None):
+                        name = f"{scale}-{'evidence' if evidence else 'plain'}-{'reasons' if reasons else 'bare'}-{'+'.join(show) or 'none'}-{cropped}"
+                        cases[name] = build(
+                            scales.get(scale), lines, people=people, minutes=1.0, show=show, reasons=reasons, evidence=evidence, start=0.0,
+                            end=60.0, frames=frames, every_s=2.0, cropped=cropped,
+                        )
+    spans = [(1.0, 4.0), (20.0, 21.0)]
+    cases["excerpts"] = build(
+        scales.get("warmth"), module.excerpt_lines(lines, spans), people=people, minutes=1.0, show=("timing",), evidence=True, reasons=True,
+        excerpts=True, start=0.0, end=60.0, frames=[(1.0, "a.jpg"), (3.0, "b.jpg"), (20.0, "c.jpg")], every_s=2.0, cropped="people", spans=spans,
+    )
+    example = ScaleExample(score=4, lines=[("parent", "Well done!"), ("child", "Thanks.")], why="Praise.")
+    cases["examples-notes"] = build(
+        scales.get("flow"), lines, people=people, minutes=1.0, notes="Mind the toys.", examples=[example], evidence=True, frames=frames,
+        every_s=5.0,
+    )
+    return {name: list(pair) for name, pair in cases.items()}
+
+
 class TestPrompt:
     def test_frames_and_lines_alternate_in_time_and_every_scale_starts_the_same(self):
         frames = [(0.0, "f00001.jpg"), (2.0, "f00002.jpg"), (4.0, "f00003.jpg")]
@@ -147,6 +178,45 @@ class TestPrompt:
 
     def test_versions_without_frames_are_asked_word_for_word_as_before(self):
         assert text_only_prompts() == json.loads(TEXT_ONLY.read_text(encoding="utf-8"))
+
+    def test_versions_with_frames_between_the_lines_are_asked_word_for_word_as_before(self):
+        assert framed_prompts() == json.loads(FRAMED.read_text(encoding="utf-8"))
+
+    def test_frames_alone_hold_no_line_no_time_of_one_and_nothing_heard(self):
+        frames = [(0.0, "f1.jpg"), (2.0, "f2.jpg"), (20.0, "f3.jpg")]
+        scales = read_scales_from(SCALES)
+        system, user = build_rating_prompt(
+            scales.get("warmth"), shown_lines(), people=["parent", "child"], minutes=1.0, show=["timing", "pitch"], notes="Mind the toys.",
+            reasons=True, evidence=True, start=0.0, end=60.0, frames=frames, every_s=2.0, cropped="people", transcript=False,
+        )
+        for said in [text for *_, text in TALK] + ["Transcript", "transcript gives", "[line", "lasts", "pause", '"line"', "pitch", "speaker"]:
+            assert said not in system + user
+        assert "You see only frames of the video, in time order, with no sound and no transcript, so do not guess what anyone said." in system
+        assert "The frames come one every 2 s, cropped to the people. Each follows a line giving its number and its time" in system
+        assert "Notes from the researchers: Mind the toys." in system and "cite only the numbered frames given" in system
+        assert '{"evidence": [{"frame": <number>, "seen": "<a few words on what the frame shows>"}], "score": <score>, "reason"' in system
+        assert system.endswith("The reason names in a few words what the score rests on: what was seen.")
+        assert user.startswith("Frames of the video (1.0 minutes, 0.0 s to 60.0 s on the recording's clock):\n[frame 1, t=0.0 s]\n<frame f1.jpg>\n")
+        assert "Who is rated: the parent" in user and "Cite frames showing the parent.\nAnswer with the JSON object." in user
+        # every scale about one part starts the same, and the examples people rated stay as they are
+        example = ScaleExample(score=4, lines=[("parent", "Well done!")], why="Praise.")
+        other, flow = build_rating_prompt(
+            scales.get("flow"), shown_lines(), people=["parent", "child"], minutes=1.0, notes="Mind the toys.", reasons=True, evidence=True,
+            start=0.0, end=60.0, frames=frames, every_s=2.0, cropped="people", transcript=False, examples=[example],
+        )
+        assert other == system and flow[: flow.index("Rate the conversation")] == user[: user.index("Rate the conversation")]
+        assert "parent: Well done!" in flow and "Cite " not in flow
+        _, plain = build_rating_prompt(scales.get("warmth"), shown_lines(), people=["parent", "child"], minutes=1.0, frames=frames, every_s=2.0, transcript=False)
+        assert "[t=2.0 s]\n<frame f2.jpg>" in plain and "[frame" not in plain and "Cite" not in plain
+
+    def test_frames_alone_with_excerpts_keep_each_stretch_apart(self):
+        spans = [(1.0, 4.0), (20.0, 21.0)]
+        _, user = build_rating_prompt(
+            read_scales_from(SCALES).get("flow"), shown_lines(), people=["parent", "child"], minutes=1.0, excerpts=True, start=0.0, end=60.0,
+            frames=[(1.0, "a.jpg"), (3.0, "b.jpg"), (20.0, "c.jpg")], every_s=2.0, spans=spans, transcript=False,
+        )
+        assert user.startswith("Excerpts of the video of a 1.0-minute conversation, 0.0 s to 60.0 s on the recording's clock, the stretches")
+        assert user.index("<frame b.jpg>") < user.index("\n...\n") < user.index("<frame c.jpg>") and "We had a test." not in user
 
     def test_with_evidence_frames_are_numbered_in_order_and_may_be_cited(self):
         frames = [(0.0, "f1.jpg"), (2.0, "f2.jpg"), (4.0, "f3.jpg")]
@@ -329,6 +399,70 @@ class TestRun:
         [warned] = [warning for warning in result.warnings if warning.check == "rating_evidence_unchecked"]
         assert "lines and frames the model cited" in warned.message
 
+    def alone(self, tmp_path, server, **own):
+        """A version shown frames alone, in a project whose coding.llm shows timing and pitch; no transcript is made."""
+        llm = {"model": "tiny", "provider": "vllm", "base_url": f"{server.url}/v1", "n_samples": 1, "show": ["timing", "pitch"]}
+        version = {"scales": "names.yaml", "transcript": "none", "frames": {"every_s": 5.0, "long_side": 160}, **own}
+        return resolve_config(project(tmp_path, {"seen": version}, llm=llm))
+
+    def test_frames_alone_rate_a_recording_with_no_transcript_and_a_line_cited_fails(self, monkeypatch, tmp_path, server):
+        from macaw.coding.llm.evidence import FRAME, LINE, NO_LINE
+
+        config = self.alone(tmp_path, server, evidence=True)
+        camera = MediaFile(tiny_video(tmp_path / "room.mp4"), "video", device="room")
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: camera)
+        server.score = lambda scale, sample: json.dumps(
+            {"evidence": [{"frame": 2, "seen": "child looks away"}, {"line": 1, "quote": "How was school"}], "score": 1}
+        )
+        result = rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        ratings = pd.read_parquet(result.artifacts["ratings.parquet"])
+        # the score stands though the answer cited a line it was never shown
+        assert ratings["score"].tolist() == [1.0, 1.0, 1.0] and (ratings["not_rated"] == "").all()
+        evidence = pd.read_parquet(result.artifacts["evidence.parquet"])
+        assert evidence["kind"].tolist() == [FRAME, LINE] * 3 and evidence["problem"].tolist() == ["", NO_LINE] * 3
+        answers = pd.read_parquet(result.artifacts["answers.parquet"])
+        assert answers["n_evidence_lines"].tolist() == [1, 1, 1] and set(answers["evidence_problem"]) == {"no such line 1"}
+        body = server.requests[0]["messages"][-1]["content"]
+        assert [part["type"] for part in body].count("image_url") == 5
+        assert "You see only frames of the video" in server.requests[0]["messages"][0]["content"]
+        checks = {warning.check: warning.message for warning in result.warnings}
+        assert "no transcript, no sound" in checks["rating_frames_only"]
+        params = result.specs[0].params
+        # coding.llm's timing and pitch belong to lines: neither is shown, nor waited for
+        assert params["transcript"] == "none" and params["show"] == []
+
+    def test_frames_alone_rate_a_part_where_nothing_was_said_and_read_no_transcript(self, monkeypatch, tmp_path, server):
+        from macaw.project.recording import build_recording
+
+        config = self.alone(tmp_path, server)
+        transcribed(tmp_path / "project.yaml")
+        camera = MediaFile(tiny_video(tmp_path / "room.mp4"), "video", device="room")
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: camera)
+        # nothing is said from 23 to 30 s
+        result = rate(monkeypatch, config, "seen", window=(23.0, 30.0))
+        assert pd.read_parquet(result.artifacts["ratings.parquet"])["n_asked"].tolist() == [1, 1, 1]
+        step = module._VERSIONS["seen"](config)
+        from macaw.project.layout import layout_for
+
+        asr = layout_for(config).artifacts_dir("r1", "text.asr")
+        assert not any(asr in path.parents for path in step.inputs_for(build_recording("r1", config)))
+        assert "text.asr" not in step.dependencies(config) and "audio.prosody" not in " ".join(step.dependencies(config))
+        assert {"prep.media", "prep.video"} <= set(step.dependencies(config))
+
+    def test_frames_alone_need_frames_and_take_no_show_of_their_own(self):
+        from pydantic import ValidationError
+
+        from macaw.config.schema import CodingSection
+
+        with pytest.raises(ValidationError, match="needs frames"):
+            CodingSection.model_validate({"ratings": {"seen": {"scales": "s.yaml", "transcript": "none"}}})
+        with pytest.raises(ValidationError, match="no timing to show"):
+            CodingSection.model_validate({"ratings": {"seen": {"scales": "s.yaml", "transcript": "none", "show": ["timing"], "frames": {}}}})
+        coding = CodingSection.model_validate({"llm": {"show": ["timing"]}, "ratings": {"seen": {"scales": "s.yaml", "transcript": "none", "frames": {}}}})
+        assert coding.rating_settings("seen")[1].show == []
+
     def test_borrowed_frames_come_from_the_paired_recording_as_many_and_as_far_apart(self, monkeypatch, tmp_path, server):
         from types import SimpleNamespace
 
@@ -505,7 +639,7 @@ class TestRun:
         monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
         monkeypatch.setattr(module, "load_video_prep", lambda config, rid: {"room": {}})
         step = module._VERSIONS["seen"](config)
-        with pytest.raises(ConfigError, match="segment play \(90 to 130 s\) reaches outside its analysed part \(100 to 118 s\)"):
+        with pytest.raises(ConfigError, match=r"segment play \(90 to 130 s\) reaches outside its analysed part \(100 to 118 s\)"):
             step.run(build_recording("r1", config), layout_for(config).recording_dir("r1"))
 
     def test_frames_from_a_recording_without_a_prepared_video_stop_with_what_to_run(self, monkeypatch, tmp_path, server):
@@ -667,6 +801,32 @@ class TestReports:
         text = _rating(None, SimpleNamespace(params=params, backend_version="m"), {})
         assert 'each recording listed in "borrowed.csv" was shown instead the frames of the other recording' in text
         assert "lines and frames the score rested on" in text and "each cited frame was checked to have been shown" in text
+
+    def test_the_methods_and_the_quality_report_say_a_version_shown_frames_alone_saw_nothing_else(self, tmp_path, server):
+        from types import SimpleNamespace
+
+        from macaw.project.layout import layout_for
+        from macaw.qc.boilerplate import _rating
+        from macaw.qc.report import _rating_frames
+
+        params = {
+            "rating": "seen", "scales": "talk", "n_scales": 3, "provider": "ollama", "model": "m", "show": [], "n_samples": 1,
+            "temperature": 0.0, "transcript": "none", "evidence": True, "frames": {"every_s": 2.0, "crop": "people", "margin": 0.1},
+        }
+        text = _rating(None, SimpleNamespace(params=params, backend_version="m"), {})
+        assert "and only frames of the video, in time order, with no transcript and no sound" in text
+        assert "should not guess what anyone said" in text and "for each line" not in text and "Between the lines" not in text
+        assert "The frames were taken one every 2 s from the start of each part rated, cropped to one box" in text
+        assert "a line cited, though no transcript was shown, counted as a failed check" in text and "each cited line" not in text
+        marked = _rating(None, SimpleNamespace(params={**params, "excerpts": "marked.csv"}, backend_version="m"), {})
+        assert 'only frames of the video taken within the stretches marked for each scale and recording in "marked.csv"' in marked
+        config = TestRun().alone(tmp_path, server)
+        folder = layout_for(config).artifacts_dir("r1", "coding.rate.seen")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "frames_crop.json").write_text(json.dumps(
+            {"camera": "room", "box": [0, 0, 320, 240], "source": "whole", "width": 320, "height": 240, "people": []}
+        ), encoding="utf-8")
+        assert _rating_frames(config, layout_for(config), "r1")[0]["what"] == "Frames shown to rating seen, all it was shown: no transcript, no sound"
 
     def test_the_quality_report_gives_the_box_and_where_to_change_it(self, tmp_path, server):
         from macaw.project.layout import layout_for

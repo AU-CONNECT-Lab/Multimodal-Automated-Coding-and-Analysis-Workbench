@@ -7,6 +7,7 @@ from pathlib import Path
 import typer
 
 from macaw.config.loader import resolve_config
+from macaw.config.schema import NO_TRANSCRIPT
 from macaw.exceptions import MacawError
 from macaw.execution import runner
 from macaw.execution.dag import build_dag
@@ -185,8 +186,9 @@ def _echo_reporting(config, dag, recording_ids: list[str]) -> None:
         notices.append(f"{name} sends {llm.n_samples} x {scales if scales is not None else 'its'} scales requests for {where}{marked} to {llm.provider}")
         notices.append(examples_notice(config, name))
         if own.frames is not None:
+            where = "and no transcript" if own.transcript == NO_TRANSCRIPT else "between the lines"
             notices.append(frame_cost_notice(config, name, recording_ids) or (
-                f"{name} shows a frame of the video every {own.frames.every_s:g} s between the lines; it counts what one frame takes "
+                f"{name} shows a frame of the video every {own.frames.every_s:g} s {where}; it counts what one frame takes "
                 "on the server before asking, and on Ollama stops when the longest request would not fit its context; with the "
                 "model loaded, the plan gives that count"
             ))

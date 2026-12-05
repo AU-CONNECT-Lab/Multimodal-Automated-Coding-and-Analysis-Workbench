@@ -341,7 +341,8 @@ SCORE_COLUMNS: dict[str, tuple[str, str | None, str]] = {
     "not_rated": (
         "Why the model was not asked this scale in this segment: no person corrected the transcript, nothing was said, the "
         "recording has no such segment, the segment reaches outside the analysed part, or the excerpts table marks no stretch "
-        "with a line in it.", None,
+        "with a line in it; for a version shown frames alone, no frame of the video falls in it, or the excerpts table marks no "
+        "stretch with a frame in it.", None,
         "Empty where the scale was asked, and for a person's score.",
     ),
 }
@@ -384,7 +385,8 @@ ANSWER_COLUMNS_SAID: dict[str, tuple[str, str | None, str]] = {
         "it cited none.",
     ),
     "n_evidence_lines": (
-        "How many lines of the transcript the answer cited as its evidence.", "count",
+        "How many lines of the transcript the answer cited as its evidence; for a version shown frames alone, each one a line it "
+        "was never shown.", "count",
         f"Empty when the version does not ask for evidence, or the answer gave {NO_LIST}.",
     ),
     "n_evidence_frames": (

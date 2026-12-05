@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from macaw import __version__
+from macaw.config.schema import NO_TRANSCRIPT
 from macaw.extractors.audio.content.asr import CORRECTED_CHECK, ASRExtractor
 from macaw.extractors.audio.content.diarization import DIARIZER_GROUP, SHARED_MODE, others_take_turns
 from macaw.extractors.prep import PREP_SAMPLE_RATE
@@ -1039,15 +1040,28 @@ def _rating(config, spec, names) -> str:
         "only each scale's name, the person it rates and its range" if params.get("names_only")
         else "each scale's name, the person it rates, its range, and its definition, anchors and rules as written"
     )
+    alone = params.get("transcript") == NO_TRANSCRIPT
     transcript = (
         f"for each scale only the lines of the transcript that overlapped the stretches marked for that scale and recording in "
         f"\"{params['excerpts']}\", whole and in time order, scales with no marked stretch in a recording not being rated, with,"
         if params.get("excerpts") else "the whole transcript in time order with,"
     )
+    if alone:
+        marked = (
+            f"only frames of the video taken within the stretches marked for each scale and recording in \"{params['excerpts']}\", "
+            "scales with no frame in a recording's marked stretches not being rated"
+            if params.get("excerpts") else "only frames of the video, in time order"
+        )
+        given_text = (
+            f"{marked}, with no transcript and no sound; it was told that it could neither hear the recording nor read what was "
+            "said and should not guess what anyone said."
+        )
+    else:
+        given_text = f"{transcript} for each line, {_shown(params.get('show', []), speaker='the role of the person speaking')}."
     text = (
         f"In a rating named {params['rating']}, the language model {model} ({params.get('provider')}) rated {what} on the "
         f"{params.get('n_scales')} scales of \"{params.get('scales')}\", one scale per request. It was given {given}, and "
-        f"{transcript} for each line, {_shown(params.get('show', []), speaker='the role of the person speaking')}."
+        f"{given_text}"
     )
     if params.get("examples"):
         reasons = params.get("n_examples_with_reasons", 0)
@@ -1081,11 +1095,17 @@ def _rating(config, spec, names) -> str:
         side = frames.get("long_side")
         size = f"scaled down to at most {side} pixels on the longer side" if side else "at the camera's own resolution"
         start = "each marked stretch" if params.get("excerpts") else "each part rated"
-        text += (
-            f" Between the lines it was shown frames of the video, one every {frames.get('every_s'):g} s from the start of {start}, "
-            f"{cut} and {size}; each frame followed a line giving "
-            "its time on the recording's clock, and the lines after it started before the next frame."
-        )
+        if alone:
+            text += (
+                f" The frames were taken one every {frames.get('every_s'):g} s from the start of {start}, {cut} and {size}, and each "
+                "followed a line giving its time on the recording's clock."
+            )
+        else:
+            text += (
+                f" Between the lines it was shown frames of the video, one every {frames.get('every_s'):g} s from the start of {start}, "
+                f"{cut} and {size}; each frame followed a line giving "
+                "its time on the recording's clock, and the lines after it started before the next frame."
+            )
         if frames.get("from"):
             text += (
                 f" As a control for what the frames showed, each recording listed in \"{frames['from']}\" was shown instead the frames "
@@ -1094,7 +1114,15 @@ def _rating(config, spec, names) -> str:
                 "labelled with the rated recording's times."
             )
     text += _prompt_extras({key: value for key, value in params.items() if key != "reasons"})
-    if params.get("evidence") and frames:
+    if params.get("evidence") and alone:
+        text += (
+            " The frames were numbered, and before each score the model was asked to list the frames the score rested on, each "
+            "with a few words on what it showed, to rate only from the frames and to cite only the frames given. Each cited frame "
+            "was checked to have been shown and to come with words on what it showed, whoever it showed, and frames given the same "
+            "words as another frame in the same answer were counted; a line cited, though no transcript was shown, counted as a "
+            "failed check; answers that failed a check kept their scores, and the failures were counted."
+        )
+    elif params.get("evidence") and frames:
         text += (
             " The lines of the transcript and the frames were numbered, and before each score the model was asked to list the "
             "lines and frames the score rested on, each line with a few words copied from it and each frame with a few words on "

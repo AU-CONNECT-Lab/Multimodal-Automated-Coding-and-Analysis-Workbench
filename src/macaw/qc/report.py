@@ -415,6 +415,7 @@ def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]
     """For each rating shown frames, the box they were cut to, where to see it and how to give another."""
     from macaw.coding.llm.rate import RATE_STEP
     from macaw.coding.llm.rating_frames import CROP_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME
+    from macaw.config.schema import NO_TRANSCRIPT
 
     said = {PEOPLE: "cut to the bodies of {people}", GIVEN: "cut to the box set for it", NO_POSE: "the whole picture, as no one was named on the camera"}
     rows = []
@@ -427,8 +428,9 @@ def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]
         lender = crop.get("from_recording")
         own = Path(config.project.recording_config_dir) / f"{lender or recording_id}.yaml"
         whose = f"borrowed from {lender}, as frames.from gives, from its {crop['camera']}" if lender else f"from {crop['camera']}"
+        alone = config.coding.ratings[version].transcript == NO_TRANSCRIPT
         rows.append({
-            "what": f"Frames shown to rating {version}",
+            "what": f"Frames shown to rating {version}" + (", all it was shown: no transcript, no sound" if alone else ""),
             "decided": f"{whose}, {how}, box {crop['box']}"
                        + (f"; see {folder / PREVIEW_NAME}" if (folder / PREVIEW_NAME).is_file() else "")
                        + f"; another box goes in {own} as coding.ratings.{version}.frames.crop",
