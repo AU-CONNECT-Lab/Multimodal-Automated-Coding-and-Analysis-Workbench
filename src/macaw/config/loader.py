@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import difflib
+import functools
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +24,8 @@ from macaw.exceptions import (
 )
 
 DEFAULTS_PATH = Path(__file__).parent / "defaults.yaml"
+# the libyaml parser where the installed PyYAML has it, several times faster than the pure Python one
+FAST_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 RESOLVED_FILENAME = "resolved_config.yaml"
 
 # where the output goes is a machine fact, like the hpc.yaml path and the ffmpeg binary,
@@ -69,7 +73,12 @@ class KeySource:
 
 
 def load_defaults() -> dict[str, Any]:
-    values, _ = load_yaml(DEFAULTS_PATH, layer="defaults")
+    return copy.deepcopy(_parsed_defaults(DEFAULTS_PATH))
+
+
+@functools.lru_cache(maxsize=4)
+def _parsed_defaults(path: Path) -> dict[str, Any]:
+    values, _ = load_yaml(path, layer="defaults")
     return values
 
 
@@ -80,7 +89,7 @@ def load_yaml(path: Path, *, layer: str = "project") -> tuple[dict[str, Any], di
 
     with open(path, "r", encoding="utf-8") as handle:
         # compose() keeps the node tree, and with it the line numbers safe_load() throws away
-        root = yaml.compose(handle)
+        root = yaml.compose(handle, Loader=FAST_LOADER)
 
     sources: dict[str, KeySource] = {}
     if root is None:
@@ -387,7 +396,7 @@ def load_config(path: Path) -> MacawConfig:
 def recording_override_path(project_yaml: Path, recording_id: str) -> Path | None:
     project_yaml = project_yaml.resolve()
     with open(project_yaml, "r", encoding="utf-8") as handle:
-        data = yaml.safe_load(handle) or {}
+        data = yaml.load(handle, Loader=FAST_LOADER) or {}
     configured = (data.get("project") or {}).get("recording_config_dir", "recordings")
 
     directory = Path(configured)
