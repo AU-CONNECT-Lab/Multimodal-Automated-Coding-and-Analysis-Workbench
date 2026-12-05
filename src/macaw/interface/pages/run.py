@@ -234,10 +234,15 @@ def register(app, config_path: Path) -> None:
         _CURRENT[key] = cli_bridge.launch(argv, log, cwd=config_path.parent)
         return ui.note(f"Started{' ' + one['step'] if one else ''}; the full output goes to {log}.", "ok")
 
+    ui.poll_while_shown(app, "run-poll", PATH)
+
+    # turning the poll on, as the page is opened, asks at once
     @app.callback(
         Output("run-progress", "children"), Output("run-live", "children"), Output("run-state", "data"),
-        Input("run-poll", "n_intervals"), State("run-state", "data"),
+        Input("run-poll", "n_intervals"), Input("run-poll", "disabled"), State("run-state", "data"),
     )
-    def poll(_, known):
+    def poll(_, hidden, known):
+        if hidden:
+            return no_update, no_update, no_update
         state = _run_state(config_path)
         return progress(config_path), live(config_path), state if state != known else no_update

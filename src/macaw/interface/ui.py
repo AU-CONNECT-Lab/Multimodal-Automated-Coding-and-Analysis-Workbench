@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from urllib.parse import parse_qs
 
-from dash import dcc, html
+from dash import Input, Output, dcc, html
 
 PILL_CLASS = {"ok": "ok", "warn": "warn", "bad": "bad", "info": "info"}
 
@@ -115,6 +115,15 @@ WAITING = "people-waiting"
 ONE_RECORDING_PAGES = ("setup", "review", "segments", "signals", "results")
 # the recording each of those pages was last drawn for
 SHOWN = {page: f"{page}-recording-shown" for page in ONE_RECORDING_PAGES}
+
+
+def poll_while_shown(app, interval: str, path: str) -> None:
+    """The Interval asks the server only while the page at path is shown, the address read as the app's page_for reads it."""
+    app.clientside_callback(
+        "function (pathname) { return (pathname || '').split('/').filter(Boolean).join('/').toLowerCase() !== %s; }"
+        % json.dumps(path.strip("/").lower()),
+        Output(interval, "disabled"), Input("url", "pathname"),
+    )
 
 
 def time_strip(id, **config):

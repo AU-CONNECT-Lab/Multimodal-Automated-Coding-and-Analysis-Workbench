@@ -475,8 +475,14 @@ def register(app, config_path: Path) -> None:
         except MacawError as error:
             return ui.note(str(error), "bad")
 
-    @app.callback(Output("cameras-progress", "children"), Output("cameras-state", "data"), Input("cameras-poll", "n_intervals"), State("cameras-state", "data"))
-    def poll(_, known):
+    ui.poll_while_shown(app, "cameras-poll", PATH)
+
+    # turning the poll on, as the page is opened, asks at once
+    @app.callback(Output("cameras-progress", "children"), Output("cameras-state", "data"),
+                  Input("cameras-poll", "n_intervals"), Input("cameras-poll", "disabled"), State("cameras-state", "data"))
+    def poll(_, hidden, known):
+        if hidden:
+            return no_update, no_update
         current = _CURRENT.get(str(config_path))
         state = None if current is None else f"{current.started_at}:{cli_bridge.exit_code(current)}"
         return progress(config_path), state if state != known else no_update
