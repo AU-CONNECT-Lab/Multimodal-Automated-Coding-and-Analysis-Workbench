@@ -599,7 +599,7 @@ class DiarizationExtractor(Extractor):
             return ExtractorResult(rows=self._rows(recording, (prep.t_origin_s, prep.t_origin_s + prep.duration_s), values), specs=self._specs(values))
 
         track = shared_track(prep, recording.recording_id)
-        # the voices are told apart on all of the sound, so cutting a stretch out does not change who they are
+        # the voices are told apart on all of the sound, so moving a stretch cut out does not change who they are
         path = prep.whole_shared_path(track)
         people, extra = len(recording.subjects), self.config.text.extra_voices
         # one backend for both, so the further voice is looked for in the pass already made
@@ -685,7 +685,7 @@ class DiarizationExtractor(Extractor):
             warnings.append(QCWarning(
                 check="diarization_cut_out", recording_id=rid, subject_id=None, severity="info",
                 message=(
-                    f"the voices on {track} were told apart on all of its sound, the stretches cut out too, so cutting one out "
+                    f"the voices on {track} were told apart on all of its sound, the stretches cut out too, so moving one "
                     f"does not change who they are; the {left_out:.1f} s of their speech in those stretches is left out of every "
                     "measure, and which voices are kept goes by how long each speaks outside them"
                 ),

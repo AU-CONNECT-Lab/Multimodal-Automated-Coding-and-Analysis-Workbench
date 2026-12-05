@@ -374,11 +374,12 @@ def _cut(found: dict, config, rated: bool, followed: bool = False, diarizer: str
         "across a cut."
     )
     if diarizer:
+        keeps = _keeps_longest(diarizer)
         text += (
-            " The voices on the shared microphone were told apart on the whole of its sound, so that cutting a stretch out did "
-            "not change them, and their turns within a cut were then left out"
-            + "; the voices kept were those that spoke longest outside the cuts"
-            + (", the diarizer having been allowed one voice more than otherwise." if not _keeps_longest(diarizer) else ".")
+            " The voices on the shared microphone were told apart on the whole of its sound"
+            + (", so that cutting a stretch out did not change them, and" if keeps else ", including the stretches cut out, and")
+            + " their turns within a cut were then left out; the voices kept were those that spoke longest outside the cuts"
+            + ("." if keeps else ", the diarizer having been allowed one voice more than otherwise.")
         )
     if followed:
         text += " Each object followed was looked for again by name in each part kept in which it had no start."

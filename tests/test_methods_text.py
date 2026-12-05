@@ -491,6 +491,9 @@ def test_the_methods_say_how_much_was_cut_out_and_that_it_counts_as_missing():
     assert "those that spoke longest outside the cuts" in boilerplate._cut(one, config(), rated=False, diarizer="nemotron")
     told = boilerplate._cut(one, config(), rated=False, diarizer="pyannote")
     assert "longest outside the cuts, the diarizer having been allowed one voice more than otherwise." in told
+    # allowed a voice more once something is cut out, pyannote can divide the voices otherwise than with nothing cut
+    assert "did not change them" not in told and "including the stretches cut out" in told
+    assert "so that cutting a stretch out did not change them" in boilerplate._cut(one, config(), rated=False, diarizer="nemotron")
 
 
 def test_the_recordings_cut_are_counted_from_their_preparation(tmp_path, monkeypatch):
