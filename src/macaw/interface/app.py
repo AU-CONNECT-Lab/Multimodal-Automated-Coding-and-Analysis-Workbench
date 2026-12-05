@@ -138,6 +138,7 @@ def build_layout(config_path: Path, *, local: bool = True):
                     folder=config_path.parent if local else None, tabs=shown_tabs(config), recordings=recordings),
             html.Main([html.Div(page.layout(config_path), id=f"page-{page.LABEL.lower()}", className="page") for page in PAGES]),
             *[dcc.Store(id=store) for store in ui.SHOWN.values()],
+            dcc.Store(id=ui.WAITING),
         ]
     )
 
@@ -153,10 +154,19 @@ def page_for(pathname: str | None) -> str:
     return wanted if wanted in names else names[0]
 
 
-def waiting_count(config_path: Path) -> int:
-    """Gates waiting for a person, plus coded units waiting for one, across the project."""
-    gates, units = overview.people_waiting(resolve_config(config_path))
-    return sum(len(waiting) for waiting in gates.values()) + units
+def people_waiting(config_path: Path) -> dict | None:
+    """What the ui.WAITING store holds; None where it cannot be worked out, so it is left off rather than wrong."""
+    try:
+        gates, units = overview.people_waiting(resolve_config(config_path))
+    except Exception:
+        return None
+    return {"gates": gates, "units": units}
+
+
+def waiting_count(waiting: dict | None) -> str:
+    """Gates waiting for a person, plus coded units waiting for one, across the project; empty for none."""
+    count = sum(len(gates) for gates in waiting["gates"].values()) + waiting["units"] if waiting else 0
+    return str(count) if count else ""
 
 
 def _register_navigation(app: Dash, config_path: Path) -> None:
@@ -184,13 +194,13 @@ def _register_navigation(app: Dash, config_path: Path) -> None:
         shown = page_for(pathname)
         return [rid if page == shown and before != rid else no_update for page, before in zip(pages, drawn)]
 
-    @app.callback(Output("review-badge", "children"), Input("url", "pathname"))
-    def badge(_):
-        try:
-            count = waiting_count(config_path)
-        except Exception:   # a badge that cannot be counted is left off rather than wrong
-            return ""
-        return str(count) if count else ""
+    @app.callback(Output(ui.WAITING, "data"), Input("url", "pathname"))
+    def waiting(_):
+        return people_waiting(config_path)
+
+    @app.callback(Output("review-badge", "children"), Input(ui.WAITING, "data"))
+    def badge(waiting):
+        return waiting_count(waiting)
 
     @app.callback(Output("app-open-folder", "className"), Input("app-open-folder", "n_clicks"), prevent_initial_call=True)
     def show_folder(_):

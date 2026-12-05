@@ -342,14 +342,14 @@ def register(app, config_path: Path) -> None:
     @app.callback(
         Output("overview-summary", "children"), Output("overview-message", "children"), Output("overview-tiles", "children"),
         Output("overview-grid", "children"), Output(FLOW_DATA, "data"),
-        Input("url", "pathname"),
+        Input("url", "pathname"), Input(ui.WAITING, "data"),
     )
-    def fill(pathname):
+    def fill(pathname, waiting):
         if (pathname or "/").rstrip("/") not in ("", PATH):
             return (no_update,) * 5
         config = resolve_config(config_path)
         try:
-            found = standing(config_path)
+            found = standing(config_path, (waiting["gates"], waiting["units"]) if waiting else None)
         except Exception as error:   # the page still opens; the Run page and the run itself say what is wrong
             return cli_bridge.latest_run(config_path), ui.note(f"Could not work out where the recordings stand: {error}", "bad"), [], [], None
         return cli_bridge.latest_run(config_path), setup_message(found), tiles(config, found), grid(found), workflow_data(found)

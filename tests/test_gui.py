@@ -407,6 +407,21 @@ def test_the_status_table_of_a_run_into_another_folder_tells_that_folder(project
     assert seen and {Path(found) for found in seen} == {tmp_path / "out2"}
 
 
+def test_what_waits_for_a_person_is_worked_out_once_for_every_page(project, monkeypatch):
+    from macaw.interface import app as app_module
+
+    app = create_app(project)
+    waiting = {"gates": {"003": [["pose.review", "click the parent"]]}, "units": 2}
+    assert app_module.waiting_count(waiting) == "3" and app_module.waiting_count(None) == ""
+    assert app_module.waiting_count({"gates": {}, "units": 0}) == ""
+    assert callback(app, "review-badge.children")(waiting) == "3"
+    monkeypatch.setattr(overview, "people_waiting", lambda *args: pytest.fail("worked out again"))
+    labels = callback(app, "recording.options")(waiting)
+    assert [option["value"] for option in labels] == ["003"] and "1" in text_of(labels[0]["label"])
+    _, _, tiles, _, _ = callback(app, "..overview-summary.children")("/overview", waiting)
+    assert "Waits for you" in text_of(tiles) and '"3"' in text_of(tiles)
+
+
 def test_a_failed_step_shows_on_its_own_tile_and_row(project, monkeypatch):
     monkeypatch.setattr(status, "failed_last_time", lambda config_path: {task_id_for("003", "prep.media")})
     found = overview.standing(project)

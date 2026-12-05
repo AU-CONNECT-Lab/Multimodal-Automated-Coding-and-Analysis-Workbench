@@ -1130,17 +1130,14 @@ def clicked(points: list, click: dict) -> list:
 
 def register(app, config_path: Path) -> None:
     from macaw.interface.pages import naming
-    from macaw.interface.pages.overview import people_waiting
 
     naming.register(app, config_path, RECORDING, {"type": TIME, "key": ALL})
 
-    @app.callback(Output(RECORDING, "options"), Input("url", "pathname"))
-    def recordings(_):
+    @app.callback(Output(RECORDING, "options"), Input(ui.WAITING, "data"))
+    def recordings(waiting):
         config = resolve_config(config_path)
-        try:
-            gates, _ = people_waiting(config)
-        except Exception:   # the picker still lists the recordings, without what waits on them
-            gates = {}
+        # without it the picker still lists the recordings, without what waits on them
+        gates = waiting["gates"] if waiting else {}
         return [{"label": recording_label(config, rid, len(gates.get(rid, []))), "value": rid} for rid in resolve_recordings(config, None)]
 
     @app.callback(
