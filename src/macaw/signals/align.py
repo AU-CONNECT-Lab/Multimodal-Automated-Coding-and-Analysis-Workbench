@@ -21,7 +21,7 @@ from macaw.project.recording import Recording
 from macaw.signals.imu import AGREEMENT_S, FACE_ANGLES, POSE_ANGLES, gyro_speed, head_speed, match
 from macaw.signals.markers import RESIDUAL_S, MarkerMatch, match_markers
 from macaw.project.marks import marks_of, marks_path
-from macaw.signals.read import COHERENCE, SNIRF, XDF, SignalReadExtractor, aux_name, info_name, load_aux, load_info, read_dir
+from macaw.signals.read import BIDS_PHYSIO, COHERENCE, SNIRF, XDF, SignalReadExtractor, aux_name, info_name, load_aux, load_info, read_dir
 from macaw.signals.table import SignalFile, read_signals, signal_files
 from macaw.store.longtable import read_long_table
 from macaw.store.schema import Scale
@@ -37,6 +37,7 @@ TABLE_CLOCK = "table"
 UNPLACED = {
     TABLE_CLOCK: "a table keeps its own clock: mark its events on the video or set its offset by hand",
     XDF: "an XDF file's streams share the file's clock: mark one of its events on the video or set its offset by hand",
+    BIDS_PHYSIO: "a BIDS recording keeps its own clock: mark one of its run's events on the video or set its offset by hand",
 }
 COMPUTED_NAME = "offsets.json"
 # each person's figure of the match, beside the table

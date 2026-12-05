@@ -227,3 +227,64 @@ def test_a_channel_s_unit_is_read_as_the_file_states_it(tmp_path):
     assert read_snirf(path).units == ["uM", ""]
     described = {"desc": [{"channels": [{"channel": [{"label": ["HbO"], "unit": ["mM"]}, {"label": ["HbR"]}]}]}]}
     assert channel_units(described, 2) == ["mM", ""] and channel_units({}, 2) == ["", ""]
+
+
+def write_bids_physio(folder, *, events=True):
+    """A pulse and a respiration trace at 50 Hz starting 2 s before the run, and the run's events beside them."""
+    import gzip
+
+    folder.mkdir(parents=True, exist_ok=True)
+    name = "sub-01_task-play_run-1_recording-cardiac_physio"
+    rows = "".join(f"{np.sin(k / 10):.4f}\t{k % 7}\tn/a\n" for k in range(500))
+    with gzip.open(folder / f"{name}.tsv.gz", "wt", encoding="utf-8") as handle:
+        handle.write(rows)
+    (folder / f"{name}.json").write_text(json.dumps({
+        "SamplingFrequency": 50, "StartTime": -2.0, "Columns": ["cardiac", "respiratory", "note"], "cardiac": {"Units": "mV"}}),
+        encoding="utf-8")
+    if events:
+        (folder / "sub-01_task-play_run-1_events.tsv").write_text(
+            "onset\tduration\ttrial_type\tvalue\n1.5\t2\tblocks\t3\n4.0\tn/a\tn/a\t12\n3.0\t1\tn/a\tn/a\n", encoding="utf-8")
+    return folder / f"{name}.tsv.gz"
+
+
+def test_a_bids_physiological_recording_is_read_from_its_json_with_the_runs_events(project, tmp_path):
+    from macaw.config.loader import resolve_config
+    from macaw.project.recording import Recording
+    from macaw.signals.bids_physio import read_bids_physio
+    from macaw.signals.read import BIDS_PHYSIO, SignalReadExtractor, info_name, samples_name
+    from macaw.signals.table import signal_files
+
+    path = write_bids_physio(tmp_path / "beh")
+    found, skipped = read_bids_physio(path)
+    # counted from the run's start, as its events are
+    assert found.times[0] == pytest.approx(-2.0) and found.times[1] - found.times[0] == pytest.approx(0.02) and len(found.times) == 500
+    assert found.channels == ["cardiac", "respiratory"] and found.units == ["mV", ""] and skipped == ["note"]
+    assert found.markers.values.tolist() == [["blocks", 1.5, 2.0], ["event", 3.0, 1.0], ["12", 4.0, 0.0]]
+    assert read_bids_physio(write_bids_physio(tmp_path / "alone", events=False))[0].markers.empty
+
+    config = resolve_config(project)
+    (tmp_path / "signals.csv").write_text(f"recording,person,stage,file\n003,child,raw,{path.relative_to(tmp_path).as_posix()}\n", encoding="utf-8")
+    step, recording = SignalReadExtractor(config), Recording(recording_id="003", root=tmp_path)
+    # the notes and the run's events decide the read as much as the samples do
+    assert {item.name for item in step.inputs_for(recording)} == {path.name, "sub-01_task-play_run-1_recording-cardiac_physio.json",
+                                                                  "sub-01_task-play_run-1_events.tsv"}
+    (tmp_path / "work").mkdir()
+    result = step.run(recording, tmp_path / "work")
+    (item,) = signal_files(config, "003")
+    assert list(pd.read_parquet(result.artifacts[samples_name(item)]).columns) == ["time", "cardiac", "respiratory"]
+    info = json.loads(result.artifacts[info_name(item)].read_text(encoding="utf-8"))
+    assert info["format"] == BIDS_PHYSIO and [m["name"] for m in info["markers"]] == ["blocks", "event", "12"]
+    assert any("note hold no numbers" in warning.message for warning in result.warnings)
+
+
+def test_a_bids_recording_without_its_json_or_with_too_few_columns_says_so(tmp_path):
+    from macaw.signals.bids_physio import read_bids_physio, sidecar
+
+    path = write_bids_physio(tmp_path)
+    notes = json.loads(sidecar(path).read_text(encoding="utf-8"))
+    sidecar(path).write_text(json.dumps({**notes, "Columns": ["cardiac", "respiratory"]}), encoding="utf-8")
+    with pytest.raises(UnreadableSignalError, match="has 3 columns, but .* names 2"):
+        read_bids_physio(path)
+    sidecar(path).unlink()
+    with pytest.raises(UnreadableSignalError, match="no .*_physio.json beside it"):
+        read_bids_physio(path)

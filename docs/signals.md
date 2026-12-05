@@ -1,7 +1,7 @@
 (signals)=
 # Other signals
 
-MACAW can place signals recorded alongside the interaction on the recording's clock (functional near-infrared spectroscopy (fNIRS) stored as SNIRF files, streams recorded with Lab Streaming Layer, tables other devices export, and the coherence between participants that nirspipe computes), show them under the video, and export them beside the behavioural measures. It does not preprocess or analyse the signals: filtering, motion correction, the general linear model and coherence between participants remain with dedicated software such as nirspipe. Any stage of a file can be shown, from the raw intensities to the cleaned haemoglobin series.
+MACAW can place signals recorded alongside the interaction on the recording's clock (functional near-infrared spectroscopy (fNIRS) stored as SNIRF files, streams recorded with Lab Streaming Layer, tables other devices export, physiological recordings stored as BIDS stores them, and the coherence between participants that nirspipe computes), show them under the video, and export them beside the behavioural measures. It does not preprocess or analyse the signals: filtering, motion correction, the general linear model and coherence between participants remain with dedicated software such as nirspipe. Any stage of a file can be shown, from the raw intensities to the cleaned haemoglobin series.
 
 The feature is installed with `pip install "pymacaw[signals]"`.
 
@@ -24,11 +24,12 @@ dyad02,parent,raw,../lsl/dyad02.xdf,NIRS parent
 dyad02,child,raw,../lsl/dyad02.xdf,NIRS child
 ```
 
-A file is one of four kinds:
+A file is one of five kinds:
 
 - a SNIRF file (`.snirf`);
 - an XDF file (`.xdf` or `.xdfz`), as LabRecorder writes it for Lab Streaming Layer (LSL); one file holds several streams, and a row names in `stream` the stream of numbers it means, by the stream's name, or by its `source_id` where two streams share a name, as when two identical devices recorded a pair. A file with a single stream of numbers needs no `stream`. Streams of text, or of numbers whose type names markers or triggers, are the events of every stream in the file and need no row;
 - a table another device exported, as `.csv` or `.tsv` (either may be gzipped), with a column `time` in seconds on that device's clock, a column for each channel, and optionally a column `event` (or `marker`) naming events: an event starts at a row whose text differs from the row before, so a trigger code held for several rows is one event, and an empty row or a 0 is none; columns holding no numbers are left out and listed in the quality report;
+- a continuous recording stored as the Brain Imaging Data Structure (BIDS) stores physiological recordings, `*_physio.tsv.gz` (or `*_stim.tsv.gz`) with its JSON file beside it, which gives the columns, the sampling rate and the start relative to the run; the run's events file beside it (the same name without the `recording` label, ending in `_events.tsv`) gives the file's events, named by `trial_type`, else by `value`;
 - the coherence maps that `nirspipe-hyper --wtc-save-maps` saves (`*_stat-wtc_relmat.npz`, with the JSON file nirspipe writes beside it), listed with `person` empty.
 
 `person` is one of the project's roles; it is left empty for a file that belongs to the whole recording. `stage` is a free label such as `raw` or `preproc`, and a person may have several. A relative path is read from the folder of the table. The files stay where they are and are read once, by the step `signals.read`. Files intended for nirspipe should keep their BIDS names, since the export to nirspipe reads the participant, task and run from them.

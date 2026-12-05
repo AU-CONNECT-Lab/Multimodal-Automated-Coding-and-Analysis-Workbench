@@ -19,7 +19,7 @@ from macaw.store.schema import Scale
 
 # a step this far from the median spacing, as a share of it, means the samples are not evenly spaced
 UNEVEN = 0.01
-SNIRF, TABLE, COHERENCE, XDF = "snirf", "table", "coherence", "xdf"
+SNIRF, TABLE, COHERENCE, XDF, BIDS_PHYSIO = "snirf", "table", "coherence", "xdf", "bids physio"
 
 
 def samples_name(item: SignalFile) -> str:
@@ -88,10 +88,13 @@ class SignalReadExtractor(Extractor):
                 raise BackendNotAvailableError(f"signals.read reads {kind} files with {module}: pip install pymacaw[signals]") from None
 
     def inputs_for(self, recording: Recording) -> list[Path]:
+        from macaw.signals.bids_physio import events_of, is_bids_physio, sidecar
+
         files = {item.path for item in signal_files(self.config, recording.recording_id) if item.path.is_file()}
-        # a coherence map's band and sources are in the notes beside it
-        notes = {path.with_suffix(".json") for path in files if path.with_suffix(".json").is_file()}
-        return sorted(files | notes)
+        # a coherence map's band and sources are in the notes beside it, a BIDS recording's columns and rate too, with the run's events
+        beside = {found for path in files
+                  for found in ((sidecar(path), events_of(path)) if is_bids_physio(path) else (path.with_suffix(".json"),))}
+        return sorted(files | {path for path in beside if path.is_file()})
 
     def extra_key(self, recording: Recording) -> str:
         return json.dumps([[item.person, item.stage, item.path.name, item.stream]
@@ -100,6 +103,7 @@ class SignalReadExtractor(Extractor):
     def run(self, recording: Recording, workspace: Path) -> ExtractorResult:
         from macaw.signals.snirf import read_snirf
 
+        from macaw.signals.bids_physio import is_bids_physio, read_bids_physio
         from macaw.signals.coherence import is_coherence, read_coherence
         from macaw.signals.tables import is_table, read_table
         from macaw.signals.xdf import is_xdf, load_xdf, read_xdf
@@ -119,6 +123,9 @@ class SignalReadExtractor(Extractor):
                     loaded[item.path] = load_xdf(item.path)
                 found = read_xdf(item.path, item.stream, loaded[item.path])
                 info = {"format": XDF, "stream": item.stream}
+            elif is_bids_physio(item.path):
+                found, skipped = read_bids_physio(item.path)
+                info = {"format": BIDS_PHYSIO}
             elif is_table(item.path):
                 found, skipped = read_table(item.path)
                 info = {"format": TABLE}
@@ -131,7 +138,8 @@ class SignalReadExtractor(Extractor):
             else:
                 raise UnreadableSignalError(
                     f"{rid}: {item.path.name} is none of what is read: a .snirf file, an .xdf file, a table (.csv or .tsv with a "
-                    "time column), or the coherence maps nirspipe-hyper saves (*_stat-wtc_relmat.npz)"
+                    "time column), a BIDS physiological recording (*_physio.tsv.gz with its JSON), or the coherence maps "
+                    "nirspipe-hyper saves (*_stat-wtc_relmat.npz)"
                 )
             samples = pd.DataFrame(found.data, columns=found.channels)
             samples.insert(0, "time", found.times)
