@@ -129,6 +129,10 @@ class FaceExtractor(Extractor):
     def prefetch(self) -> None:
         self.backend().prefetch(model=self.config.face.model, gaze=self.config.face.gaze)
 
+    def extra_key(self, recording: Recording) -> str:
+        # a setup that reads no face gets the note saying so on its next run; one that reads faces keeps its key
+        return "" if recording.views("face") else "reads no face"
+
     def inputs_for(self, recording: Recording) -> list[Path]:
         """Faces are named through the people pose named, so the keypoints are the input that matters."""
         return [_keypoints_file(self.config, recording.recording_id)]

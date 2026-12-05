@@ -339,3 +339,7 @@ def test_a_setup_that_reads_no_face_says_so(run):
     assert any(w.severity == "warn" and "reads no one's face from any camera" in w.message for w in result.warnings)
     _, read = run(heads({"parent": (100, 100)}), faces([(80, 80, 40, 40, 0.9)]), [video("room.mp4")])
     assert not any("reads no one's face" in w.message for w in read.warnings)
+    # only such a setup's key changes, so a recording run before shows the note and one with faces is not read again
+    extractor = FaceExtractor(SimpleNamespace(face=FaceSection()))
+    assert extractor.extra_key(recording_of([body_only], recording_id="r1", group_id="1", session_id=None)) == "reads no face"
+    assert extractor.extra_key(recording_of([video("room.mp4")], recording_id="r1", group_id="1", session_id=None)) == ""
