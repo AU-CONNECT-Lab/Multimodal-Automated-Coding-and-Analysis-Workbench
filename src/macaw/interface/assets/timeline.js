@@ -669,8 +669,10 @@
   document.addEventListener('keydown', (e) => {
     if (e.target.closest('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) return;
     // M marks the moment playing, or paused at, on a strip with a lane of marks
-    // by the letter, wherever the keyboard puts it; a key held down marks once
-    if ((e.key || '').toLowerCase() === 'm') { if (e.repeat) { e.preventDefault(); return; } const api = first(); if (api && api.markHere()) e.preventDefault(); return; }
+    // by the letter, wherever the keyboard puts it, or where a keyboard writes another script by the key M sits on there;
+    // a key held down marks once
+    const letter = (e.key || '').toLowerCase();
+    if (letter === 'm' || (e.code === 'KeyM' && /^\p{L}$/u.test(letter) && !/^[a-z]$/.test(letter))) { if (e.repeat) { e.preventDefault(); return; } const api = first(); if (api && api.markHere()) e.preventDefault(); return; }
     if (e.code !== 'Space') return;
     const api = first();
     const video = api && document.getElementById(JSON.parse(api.root.dataset.strip).video || '');
