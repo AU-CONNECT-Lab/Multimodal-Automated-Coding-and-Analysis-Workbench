@@ -932,13 +932,16 @@ def test_a_person_clicks_each_person_on_a_frame_and_the_names_are_saved(project,
     assert "no, outside the analysed part" in marked
     taking = {"type": review.ACT, "action": "take-back-click", "target": "1|child"}
     monkeypatch.setattr(review, "ctx", SimpleNamespace(triggered_id=taking, triggered=[{"value": 1}]))
-    body, said, _ = update("003", [1], [], [], [], *review_states("", ["room"]))
+    body, said, _ = update("003", [1], [], [], [], *review_states("ann", ["room"]))
     assert "took back 1 click on room at 1 s" in text_of(said)
     left = text_of(naming.saved(resolve_config(project), "003", "room", people))
     assert "25% across, 50% down" in left and "100% across, 25% down" not in left and "take-back-click" in text_of(body)
     clearing = {"type": review.ACT, "action": "clear-names", "target": ""}
     monkeypatch.setattr(review, "ctx", SimpleNamespace(triggered_id=clearing, triggered=[{"value": 1}]))
+    # every button that changes what was decided waits for a name, not only those that keep it
     _, said, _ = update("003", [1], [], [], [], *review_states("", ["room"]))
+    assert "Type your name first" in text_of(said) and "25% across, 50% down" in text_of(naming.saved(resolve_config(project), "003", "room", people))
+    _, said, _ = update("003", [1], [], [], [], *review_states("ann", ["room"]))
     assert "no clicks on room now" in text_of(said)
     assert "Nobody is named on room yet" in text_of(naming.saved(resolve_config(project), "003", "room", people))
 
@@ -962,9 +965,11 @@ def test_a_person_marks_an_area_to_ignore_by_two_corners_and_takes_it_back(proje
     update = review_update(create_app(project))
     keeping = {"type": review.ACT, "action": "ignore-area", "target": ""}
     monkeypatch.setattr(review, "ctx", SimpleNamespace(triggered_id=keeping, triggered=[{"value": 1}]))
-    _, said, _ = update("003", [1], [], [], [], *review_states("", ["room"], None, shown, corners=corners[:1]))
+    _, said, _ = update("003", [1], [], [], [], *review_states("", ["room"], None, shown, corners=corners))
+    assert "Type your name first" in text_of(said) and naming.areas_kept(resolve_config(project), "room") is None
+    _, said, _ = update("003", [1], [], [], [], *review_states("ann", ["room"], None, shown, corners=corners[:1]))
     assert "click two opposite corners" in text_of(said)
-    body, said, _ = update("003", [1], [], [], [], *review_states("", ["room"], None, shown, corners=corners))
+    body, said, _ = update("003", [1], [], [], [], *review_states("ann", ["room"], None, shown, corners=corners))
     assert "room in setup main: 1: 75% to 100% across, 0% to 50% down" in text_of(said)
     assert resolve_config(project).setup.ignore == {"room": [(0.75, 0.0, 1.0, 0.5)]}
     assert "75% to 100% across, 0% to 50% down" in text_of(body) and "take-back-area" in text_of(body) and "Ignore this area" in text_of(body)
@@ -972,7 +977,7 @@ def test_a_person_marks_an_area_to_ignore_by_two_corners_and_takes_it_back(proje
     assert len(kept.layout.shapes) == 1 and kept.layout.shapes[0].line.dash == "dash"
     taking = {"type": review.ACT, "action": "take-back-area", "target": "1"}
     monkeypatch.setattr(review, "ctx", SimpleNamespace(triggered_id=taking, triggered=[{"value": 1}]))
-    body, said, _ = update("003", [1], [], [], [], *review_states("", ["room"]))
+    body, said, _ = update("003", [1], [], [], [], *review_states("ann", ["room"]))
     assert "no area to ignore" in text_of(said) and resolve_config(project).setup.ignore == {} and "take-back-area" not in text_of(body)
 
 
@@ -1591,3 +1596,27 @@ def test_a_step_of_the_run_is_judged_on_the_steps_that_run_with_it(project, monk
     _, steps_run, grid, _ = status.task_grid(project, ["003"])
     assert {grid["003", name] for name in steps_run} == {"current"}
     assert {state for (_, name), state in grid.items() if name not in runs} == {"stale"}
+
+
+def test_the_pages_that_keep_a_name_with_what_they_save_ask_for_it_alike(project):
+    from macaw.interface.pages import review, segments, signals
+
+    for page in (review, segments, signals):
+        shown = text_of(page.layout(project))
+        assert '"className": "named-page"' in shown and "name-banner" in shown and "reviewer-name" in shown and "page-message" in shown
+    # what changes no decision is all a page does without a name
+    assert review.UNNAMED == {"render", "look", "transcript-check", "transcript-export", "prepare", "prepare-all"}
+
+
+def test_every_pages_message_is_one_a_warning_in_it_stays_in_view_for(project):
+    import re
+
+    from macaw.interface.app import PAGES
+
+    found = 0
+    for page in PAGES:
+        shown = text_of(page.layout(project))
+        boxes = re.findall(r'"id": "[a-z0-9-]+-message"[^}]*', shown)
+        assert all('"className": "page-message"' in box for box in boxes), (page.__name__, boxes)
+        found += len(boxes)
+    assert found >= 10

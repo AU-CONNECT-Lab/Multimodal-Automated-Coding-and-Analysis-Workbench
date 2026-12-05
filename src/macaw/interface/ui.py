@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from urllib.parse import parse_qs
 
-from dash import html
+from dash import dcc, html
 
 PILL_CLASS = {"ok": "ok", "warn": "warn", "bad": "bad", "info": "info"}
 
@@ -49,6 +49,16 @@ def page_head(title: str, summary=None, actions=None):
         ],
         className="page-head",
     )
+
+
+def reviewer_input(id: str):
+    """The reviewer's name, kept in this browser and the same on every page that asks for it (assets/reviewer.js)."""
+    return dcc.Input(id=id, value="", placeholder="needed to save", persistence=True, persistence_type="local", className="reviewer-name")
+
+
+def name_banner(text: str):
+    """Shown, pinned in view, while the page's name is empty; the page's decisions are greyed out meanwhile."""
+    return html.Div(text, className="name-banner")
 
 
 def field(label: str, control, hint=None, *, changed: bool = False):

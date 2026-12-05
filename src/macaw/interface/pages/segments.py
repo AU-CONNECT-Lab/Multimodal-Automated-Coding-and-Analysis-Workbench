@@ -34,14 +34,16 @@ def layout(config_path: Path):
                 "Name parts of a recording, such as free play, to have every measure within each, and mark moments to export.",
             ),
             html.Div(
-                [ui.field("Your name", dcc.Input(id=BY, value="", placeholder="needed to save marks", persistence=True, persistence_type="local"))],
+                [ui.field("Your name", ui.reviewer_input(BY))],
                 className="toolbar",
             ),
-            html.Div(id="segments-message"),
+            ui.name_banner("Type your name at the top of the page: marks are saved with it."),
+            html.Div(id="segments-message", className="page-message"),
             dcc.Loading(html.Div(id="segments-body")),
             dcc.Store(id=EDITS),
             dcc.Store(id=SHOWN),
-        ]
+        ],
+        className="named-page",
     )
 
 

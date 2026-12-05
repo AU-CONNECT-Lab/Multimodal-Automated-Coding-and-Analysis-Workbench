@@ -166,6 +166,9 @@
     const extraTracks = [...root.querySelectorAll('.strip-track[data-x]')];
     edits.forEach((e, i) => { e.track = $(`[data-edit="${i}"]`); });
     const marker = edits.find((e) => e.points);
+    // a lane whose marks are kept with who set them takes none while the page has no name (assets/reviewer.js)
+    const unnamed = (e) => !!(e && e.named && root.closest('.name-missing'));
+    const NO_NAME = 'Type your name at the top of the page first: each mark is kept with who set it.';
 
     const span = () => S.view[1] - S.view[0];
     const pct = (own) => `${((own - S.view[0]) / span()) * 100}%`;
@@ -403,6 +406,7 @@
 
     function markHere() {
       if (!marker) return false;
+      if (unnamed(marker)) { S.said = NO_NAME; draw(); return true; }
       const t = Math.round(now() * 100) / 100, s = { name: fresh(marker), a: t, b: t, done: false, note: '' };
       marker.segs.push(s);
       choose(marker, s);
@@ -515,6 +519,13 @@
     for (const lane of edits) {
       lane.track.addEventListener('pointerdown', (e) => {
         const t = ownAt(e.clientX), block = e.target.closest('.strip-block');
+        if (unnamed(lane)) {
+          // looked at, not changed
+          choose(lane, block ? lane.segs[+block.dataset.i] : null);
+          S.said = NO_NAME;
+          draw();
+          return;
+        }
         S.said = '';
         if (block) {
           const s = lane.segs[+block.dataset.i];
@@ -535,6 +546,7 @@
       chosen.addEventListener('change', (e) => {
         const s = S.sel, lane = S.selE, key = e.target.dataset.k;
         if (!s || !key) return;
+        if (unnamed(lane)) { e.target.blur(); S.said = NO_NAME; draw(); return; }
         const was = before(s);
         const typed = parseFloat(e.target.value);
         // an emptied or unreadable time puts back the one it had
@@ -553,6 +565,7 @@
         const act = e.target.dataset.act, s = S.sel, lane = S.selE;
         if (act === 'undo-window' && S.oldWin) { S.win = S.oldWin; S.oldWin = null; save({ op: 'window', start: S.win[0], end: S.win[1] }); }
         if (!s) return draw();
+        if (unnamed(lane) && ['a', 'b', 'at', 'remove'].includes(act)) { S.said = NO_NAME; draw(); return; }
         const here = Math.round(now() * 100) / 100;
         if (act === 'a' || act === 'b' || act === 'at') {
           const was = before(s);

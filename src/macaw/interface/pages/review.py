@@ -54,11 +54,8 @@ UPLOAD = "review-upload"
 # what each upload carries, and the files it takes
 TRANSCRIPT_UPLOAD, CODING_UPLOAD = "transcript", "coding"
 # the actions that record who decided, so they wait for a name
-NAMED = {
-    "accept-offset", "accept-owner", "accept-voices", "apply-review", "set-scale", "label-gaze", "look-right", "look-wrong",
-    "name-people", "add-note", "further-nobody", "lines-suggested", "lines-apply", "lines-as-they-are",
-    "object-start", "object-not-here", "object-keep",
-}
+# what a button does without changing a decision, so without a name; every other one saves nothing until a name is typed
+UNNAMED = {"render", "look", "transcript-check", "transcript-export", "prepare", "prepare-all"}
 VOICES_MIXED = "voices-mixed"
 # a button of its own, as it leaves the page rather than drawing it again
 FURTHER_CUT = "further-cut"
@@ -87,18 +84,20 @@ def layout(config_path: Path):
             html.Div(
                 [
                     # kept in this browser, so a person types it once
-                    ui.field("Your name", dcc.Input(id="review-by", value="", placeholder="needed to save", persistence=True, persistence_type="local")),
+                    ui.field("Your name", ui.reviewer_input("review-by")),
                 ],
                 className="toolbar",
             ),
-            html.Div(id="review-message"),
+            ui.name_banner("Type your name at the top of the page: nothing here is saved without it."),
+            html.Div(id="review-message", className="page-message"),
             # the page stays in view, faded, while it is drawn again after a save
             dcc.Loading(
                 html.Div(id="review-body"), delay_show=300, target_components={"review-body": "children"},
                 overlay_style={"visibility": "visible", "opacity": 0.5, "pointerEvents": "none"},
             ),
             dcc.Store(id=SEEKED),
-        ]
+        ],
+        className="named-page",
     )
 
 
@@ -1366,7 +1365,7 @@ def register(app, config_path: Path) -> None:
             if not any(value for value in clicks or []) or not ctx.triggered[0]["value"]:
                 return no_update, no_update
             action, target = trigger["action"], trigger["target"]
-            if action in NAMED and not by:
+            if action not in UNNAMED and not by:
                 return no_update, ui.note("Type your name first: each decision is kept with who made it.", "warn")
             measured = dict(zip(("video", "at", "points", "length", "object", "person"), (values[0] if values else None for values in scale)))
             if measured["video"] == PLAYING:

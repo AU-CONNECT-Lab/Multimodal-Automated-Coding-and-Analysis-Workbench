@@ -37,7 +37,7 @@ def layout(config_path: Path):
             ui.card(
                 "Quality review",
                 html.Div(id="results-report"),
-                html.Div(id="results-report-message"),
+                html.Div(id="results-report-message", className="page-message"),
                 desc="What the checks flagged, what was decided, and where to look.",
                 actions=ui.button("Write the QC page", "results-write-report", icon_name="refresh"),
             ),
@@ -60,7 +60,7 @@ def layout(config_path: Path):
                      dcc.Loading(html.Div(id="results-3d"), parent_className="three-d-view")],
                     className="three-d",
                 ),
-                html.Div(id="results-3d-message"),
+                html.Div(id="results-3d-message", className="page-message"),
                 desc="Drag to turn it; stretching bones mean misplaced points. The 3D follows the video when it stops.",
             ),
         ]

@@ -46,7 +46,7 @@ def layout(config_path: Path):
                 ],
                 className="toolbar",
             ),
-            html.Div(id="setup-message"),
+            html.Div(id="setup-message", className="page-message"),
             html.Div(room.card(config), id="setup-room"),
             ui.card(
                 "What each recording holds",
