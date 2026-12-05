@@ -12,8 +12,8 @@ from macaw import people_tables
 from macaw.exceptions import ConfigError
 from macaw.project.segments import seconds_cell, seconds_text
 
-COLUMNS = ("recording", "mark", "start_s", "end_s", "note")
-# the columns a table must have; note may be left out
+COLUMNS = ("recording", "mark", "start_s", "end_s", "note", "by")
+# the columns a table must have; note and by may be left out
 NEEDED = COLUMNS[:4]
 
 
@@ -23,6 +23,8 @@ class Mark:
     start_s: float
     end_s: float
     note: str = ""
+    # who last set the mark on a page; empty for one typed into the table
+    by: str = ""
 
     @property
     def point(self) -> bool:
@@ -39,8 +41,9 @@ def _read_frame(path: Path) -> pd.DataFrame:
     missing = [column for column in NEEDED if column not in frame.columns]
     if missing:
         raise ConfigError(f"{path} has no {', '.join(missing)} column; it needs {', '.join(COLUMNS)}")
-    if "note" not in frame.columns:
-        frame["note"] = ""
+    for column in COLUMNS[len(NEEDED):]:
+        if column not in frame.columns:
+            frame[column] = ""
     frame = frame.apply(lambda column: column.str.strip())
     return frame[(frame != "").any(axis=1)].reset_index(drop=True)
 
@@ -70,7 +73,7 @@ def _parse(path: Path) -> dict[str, list[Mark]]:
         start, end = seconds_cell(row["start_s"], path, line, "start_s"), seconds_cell(row["end_s"], path, line, "end_s")
         if start < 0 or end < start:
             raise ConfigError(f"{path} line {line}: {row['mark']} cannot end before it starts or start before 0 s ({start:g} to {end:g} s)")
-        found.setdefault(row["recording"], []).append(Mark(row["mark"], start, end, row["note"]))
+        found.setdefault(row["recording"], []).append(Mark(row["mark"], start, end, row["note"], row["by"]))
     return {recording: sorted(marks, key=lambda m: (m.start_s, m.name)) for recording, marks in found.items()}
 
 
@@ -107,14 +110,16 @@ def _same(frame: pd.DataFrame, recording_id: str, mark: Mark) -> pd.Series:
 
 
 def set_mark(config, recording_id: str, mark: Mark, old: Mark | None = None) -> Path:
-    """Adds the mark, or changes the one that was old, keeping any other columns people added."""
+    """Adds the mark, or changes the one that was old, keeping any other columns people added; by is who set it."""
     if not mark.name.strip():
         raise ConfigError("A mark needs a name")
+    if not mark.by.strip():
+        raise ConfigError("Type your name first: each mark is kept with who set it")
     if mark.start_s < 0 or mark.end_s < mark.start_s:
         raise ConfigError(f"{mark.name} cannot end before it starts or start before 0 s ({mark.start_s:g} to {mark.end_s:g} s)")
     path = marks_path(config)
     row = {"recording": recording_id, "mark": mark.name.strip(), "start_s": seconds_text(mark.start_s),
-           "end_s": seconds_text(mark.end_s), "note": mark.note.strip()}
+           "end_s": seconds_text(mark.end_s), "note": mark.note.strip(), "by": mark.by.strip()}
     with _CHANGING:
         frame = _read_frame(path) if path.is_file() else pd.DataFrame(columns=list(COLUMNS))
         same = _same(frame, recording_id, old) if old is not None else pd.Series(False, index=frame.index)

@@ -74,6 +74,21 @@ class TestMarks:
         back = import_eaf(path, recording_id=recording.recording_id)
         assert back["tier"].tolist() == ["speech_act"]
 
+    def test_each_persons_marks_lie_on_tiers_of_their_own_with_them_as_annotator(self, make_annotations, recording, tmp_path):
+        from pympi.Elan import Eaf
+
+        from macaw.project.marks import Mark
+
+        one = export_eaf(make_annotations([{"t_start": 0.0, "t_end": 1.0}]), recording, tmp_path / "one.eaf", marks=[Mark("go", 2.0, 2.0, by="ann")])
+        assert Eaf(str(one)).tiers["marks"][2]["ANNOTATOR"] == "ann"
+        marks = [Mark("go", 2.0, 2.0, by="ann"), Mark("go", 2.0, 2.0, by="bo"), Mark("talk", 1.0, 5.0, by="bo")]
+        eaf = Eaf(str(export_eaf(make_annotations([{"t_start": 0.0, "t_end": 1.0}]), recording, tmp_path / "two.eaf", marks=marks)))
+        assert eaf.get_annotation_data_for_tier("marks_ann") == [(2000, 2040, "go")]
+        assert eaf.get_annotation_data_for_tier("marks_bo") == [(1000, 5000, "talk")]
+        assert eaf.get_annotation_data_for_tier("marks_bo_2") == [(2000, 2040, "go")]
+        assert {name: eaf.tiers[name][2]["ANNOTATOR"] for name in ("marks_ann", "marks_bo", "marks_bo_2")} == {
+            "marks_ann": "ann", "marks_bo": "bo", "marks_bo_2": "bo"}
+
 
 class TestTierNames:
     def test_the_subject_goes_into_the_name(self):

@@ -452,9 +452,11 @@ def _further_voice(config, layout, rid: str, directory: Path) -> list:
     ]
 
 
-def cut_further_voice(config_path: Path, rid: str) -> tuple[str, int]:
+def cut_further_voice(config_path: Path, rid: str, by: str) -> tuple[str, int]:
     """Marks each stretch the further voice speaks in to be cut out, under the first name segment.cut_marks gives, or cut
     set for the project; the name, and how many marks were new."""
+    if not by:
+        raise MacawError("Type your name first: each mark is kept with who set it.")
     from macaw.extractors.audio.content.diarization import merged_spans, read_further_voice
     from macaw.interface import project_file
     from macaw.project.marks import Mark, marks_of, set_mark
@@ -476,7 +478,7 @@ def cut_further_voice(config_path: Path, rid: str) -> tuple[str, int]:
     added = 0
     for start, end in spans:
         # to the millisecond, outward, so the marks still hold all of it
-        mark = Mark(name, math.floor(start * 1000) / 1000, math.ceil(end * 1000) / 1000, "a further voice")
+        mark = Mark(name, math.floor(start * 1000) / 1000, math.ceil(end * 1000) / 1000, "a further voice", by)
         if (mark.name, mark.start_s, mark.end_s) not in there:
             set_mark(own, rid, mark)
             added += 1
@@ -1144,16 +1146,16 @@ def register(app, config_path: Path) -> None:
 
     @app.callback(
         Output("url", "href"), Output("review-message", "children", allow_duplicate=True),
-        Input({"type": FURTHER_CUT, "key": ALL}, "n_clicks"),
+        Input({"type": FURTHER_CUT, "key": ALL}, "n_clicks"), State("review-by", "value"),
         prevent_initial_call=True,
     )
-    def cut_further(clicks):
+    def cut_further(clicks, by):
         # a button appearing fires this too, with no click behind it
         if not any(clicks or []) or not ctx.triggered[0]["value"]:
             return no_update, no_update
         rid = ctx.triggered_id["key"]
         try:
-            cut_further_voice(config_path, rid)
+            cut_further_voice(config_path, rid, (by or "").strip())
         except (MacawError, OSError) as error:   # OSError: the marks table is open elsewhere
             return no_update, ui.note(str(error), "bad")
         # the whole app loads again there, so the Segments page shows the new marks

@@ -20,6 +20,7 @@ from macaw.project.segments import Segment, remove_segment, seconds_text, segmen
 LABEL = "Segments"
 PLAYER = "segments-player"
 ACT, STRIP, EDITS, SHOWN, TABLE = "segments-act", "segments-strip", "segments-edits", "segments-shown", "segments-table"
+BY = "segments-by"
 CUTS = "segments-cuts"
 # the lanes a person edits on the strip, named in each change sent back
 SEGMENTS, MARKS = "segs", "marks"
@@ -31,6 +32,10 @@ def layout(config_path: Path):
             ui.page_head(
                 "Segments",
                 "Name parts of a recording, such as free play, to have every measure within each, and mark moments to export.",
+            ),
+            html.Div(
+                [ui.field("Your name", dcc.Input(id=BY, value="", placeholder="needed to save marks", persistence=True, persistence_type="local"))],
+                className="toolbar",
             ),
             html.Div(id="segments-message"),
             dcc.Loading(html.Div(id="segments-body")),
@@ -106,8 +111,9 @@ def strip_marks(own, rid: str, clock: tuple[float, float]) -> list[dict]:
 
 
 def marks_lane(own, rid: str, clock: tuple[float, float], names: list[str]) -> dict:
-    """The lane of marks a person edits on a strip; names are those offered, such as a signal file's events."""
-    return {"key": MARKS, "name": "Marks", "noun": "mark", "notes": True, "points": True, "names": names,
+    """The lane of marks a person edits on a strip; names are those offered, such as a signal file's events. Each mark is
+    kept with who set it, so the lane waits for a name."""
+    return {"key": MARKS, "name": "Marks", "noun": "mark", "notes": True, "points": True, "named": True, "names": names,
             "segments": strip_marks(own, rid, clock)}
 
 
@@ -122,9 +128,14 @@ def signal_events(own, rid: str) -> list[str]:
         return []
 
 
-def mark_edit(own, rid: str, edit: dict, clock: tuple[float, float]) -> str:
-    """Saves one change made on a lane of marks, whose times are the played copy's own; what the strip says after it."""
+def mark_edit(own, rid: str, edit: dict, clock: tuple[float, float], by: str | None) -> str:
+    """Saves one change made on a lane of marks, whose times are the played copy's own, by the person named; what the
+    strip says after it."""
     from macaw.project.marks import Mark, remove_mark, set_mark
+
+    by = (by or "").strip()
+    if not by:
+        raise ConfigError("Type your name first: each mark is kept with who set it.")
 
     def recorded(t):
         return round(seconds_of(t) * clock[1] + clock[0], 3)
@@ -134,7 +145,7 @@ def mark_edit(own, rid: str, edit: dict, clock: tuple[float, float]) -> str:
         return f"{edit['name']} removed."
     was = edit.get("was")
     old = Mark(was["name"], recorded(was["a"]), recorded(was["b"])) if was else None
-    set_mark(own, rid, Mark(edit["name"].strip(), recorded(edit["start"]), recorded(edit["end"]), edit.get("note") or ""), old)
+    set_mark(own, rid, Mark(edit["name"].strip(), recorded(edit["start"]), recorded(edit["end"]), edit.get("note") or "", by), old)
     return "saved"
 
 
@@ -307,17 +318,17 @@ def register(app, config_path: Path) -> None:
     @app.callback(
         Output(TABLE, "children"), Output(CUTS, "children"), Output(SHOWN, "data"),
         Output("segments-message", "children", allow_duplicate=True),
-        Input(EDITS, "data"), State(ui.SHOWN["segments"], "data"),
+        Input(EDITS, "data"), State(ui.SHOWN["segments"], "data"), State(BY, "value"),
         prevent_initial_call=True,
     )
-    def edited(edit, rid):
+    def edited(edit, rid, by):
         if not edit or not rid:
             return no_update, no_update, no_update, no_update
         own = resolve_config(config_path, recording_id=rid)
         clock = played_clock(own, rid)
         try:
             if edit.get("lane") == MARKS:
-                said, message = mark_edit(own, rid, edit, clock), None
+                said, message = mark_edit(own, rid, edit, clock, by), None
                 if names_a_cut(own, edit):
                     said = "saved; the next run starts this recording again"
                 elif moment_named_to_cut(own, edit):

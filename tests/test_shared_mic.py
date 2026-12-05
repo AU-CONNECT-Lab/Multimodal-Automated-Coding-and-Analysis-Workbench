@@ -371,7 +371,7 @@ class TestReview:
         data = yaml.safe_load(project.config.read_text(encoding="utf-8"))
         data.setdefault("segment", {})["cut_marks"] = ["cut"]
         project.config.write_text(yaml.safe_dump(data), encoding="utf-8")
-        set_mark(project.resolved(), "003", Mark("cut", 12.0, 18.0, ""))
+        set_mark(project.resolved(), "003", Mark("cut", 12.0, 18.0, "", "ann"))
         # the parent's speech in the stretch cut out is silence now
         self.diarized(project, ("SPEAKER_00", 0.0, 10.0), ("SPEAKER_01", 10.0, 12.0), ("SPEAKER_01", 18.0, 20.0), ("SPEAKER_00", 20.0, 30.0))
         assert self.pending(project) is None and voice_names(project.resolved(), "003") == {"SPEAKER_00": "child", "SPEAKER_01": "parent"}

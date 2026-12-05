@@ -146,7 +146,7 @@ def test_nothing_to_export_says_so(project):
 
 
 def test_the_marks_come_out_with_their_length_and_notes(project):
-    rows = ["recording,mark,start_s,end_s,note", "003,talk,4,9,long one", "003,go,2,2,", "004,go,1,1,"]
+    rows = ["recording,mark,start_s,end_s,note,by", "003,talk,4,9,long one,ann", "003,go,2,2,,", "004,go,1,1,,"]
     Path(project.resolved.project.marks).write_text("\n".join(rows) + "\n", encoding="utf-8")
     out = export(project, "marks")
     found = pd.read_csv(out / "marks.csv", dtype={"recording_id": str})
@@ -154,9 +154,11 @@ def test_the_marks_come_out_with_their_length_and_notes(project):
     assert found["recording_id"].tolist() == ["003", "003"]
     assert found[["mark", "start_s", "end_s", "duration_s"]].values.tolist() == [["go", 2.0, 2.0, 0.0], ["talk", 4.0, 9.0, 5.0]]
     assert pd.isna(found["note"].iloc[0]) and found["note"].iloc[1] == "long one"
+    assert pd.isna(found["by"].iloc[0]) and found["by"].iloc[1] == "ann"
     said = pd.read_csv(out / "marks_dictionary.csv").set_index("column")
     assert "0 for a mark of a moment" in said.loc["duration_s", "meaning"] and said.loc["mark", "step"] == "marks.csv"
     assert found["cut_out"].tolist() == [False, False] and "segment.cut_marks" in said.loc["cut_out", "meaning"]
+    assert "Who last set the mark" in said.loc["by", "meaning"]
 
 
 def test_the_marks_cut_out_say_so(project):

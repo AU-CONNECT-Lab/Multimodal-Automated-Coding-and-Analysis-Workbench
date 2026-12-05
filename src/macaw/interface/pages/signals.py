@@ -493,15 +493,16 @@ def register(app, config_path: Path) -> None:
         Output(OFFSETS_BOX, "children", allow_duplicate=True), Output(STRIP_BOX, "children", allow_duplicate=True),
         Input(EDITS, "data"), State(ui.SHOWN["signals"], "data"),
         State(CHANNELS, "value"), State(MEASURES, "value"), State(CODING, "value"), State(COHERENT, "value"), State(STAGE, "value"),
+        State(BY, "value"),
         prevent_initial_call=True,
     )
-    def edited(edit, rid, pairs, measures, tiers, coherent, stage):
+    def edited(edit, rid, pairs, measures, tiers, coherent, stage, by):
         if not edit or not rid:
             return no_update, no_update, no_update, no_update
         own = resolve_config(config_path, recording_id=rid)
         clock = played_clock(own, rid)
         try:
-            said, message = mark_edit(own, rid, edit, clock), None
+            said, message = mark_edit(own, rid, edit, clock, by), None
         except (MacawError, ConfigError) as error:
             said, message = "not saved", ui.note(str(error), "bad")
         shown = {"lanes": {MARKS: strip_marks(own, rid, clock)}, "said": said, "op": edit["op"]}

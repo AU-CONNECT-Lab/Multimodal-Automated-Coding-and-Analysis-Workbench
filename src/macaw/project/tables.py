@@ -143,6 +143,8 @@ _MARKS = {
     "end_s": ("Where the mark ends, on the recording's clock; the same as start_s for a mark of a moment.", "s", "Never empty."),
     "duration_s": ("end_s minus start_s; 0 for a mark of a moment.", "s", "Never empty."),
     "note": ("What the person wrote with the mark.", None, "Empty where nothing was written."),
+    "by": ("Who last set the mark on the Segments, Signals or Review page, as they typed their name there.", None,
+           "Empty for a mark typed into marks.csv without a name."),
     "cut_out": (
         "True for a stretch whose name segment.cut_marks lists: it was cut out of the recording, and every measure treats its "
         "time as missing. A moment cuts nothing.", None, "Never empty.",
@@ -396,7 +398,7 @@ def mark_tables(config, recording_ids: list[str]) -> dict[str, tuple[pd.DataFram
         cut = set(config.segment.cut_marks)
         return pd.DataFrame([
             {"mark": mark.name, "start_s": mark.start_s, "end_s": mark.end_s, "duration_s": mark.end_s - mark.start_s, "note": mark.note or None,
-             "cut_out": mark.name in cut and not mark.point}
+             "by": mark.by or None, "cut_out": mark.name in cut and not mark.point}
             for mark in found
         ]) if found else None
 

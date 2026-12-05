@@ -225,9 +225,10 @@ def export_eaf(
 
 
 def _add_marks(eaf, marks: list, zero: float) -> int:
-    """Marks as annotations named after them, a moment POINT_MS long; overlapping ones on a further tier, as an ELAN tier
-    holds no overlap. Returns how many start before ELAN's time 0 and were left out."""
-    lanes: list[list[tuple[int, int, str]]] = []
+    """Marks as annotations named after them, a moment POINT_MS long; each person's on tiers of their own with them as
+    annotator, overlapping ones on a further tier, as an ELAN tier holds no overlap. Returns how many start before ELAN's
+    time 0 and were left out."""
+    lanes: dict[str, list[list[tuple[int, int, str]]]] = {}
     before = 0
     for mark in sorted(marks, key=lambda mark: (mark.start_s, mark.end_s)):
         if float(mark.start_s) < zero:
@@ -235,21 +236,24 @@ def _add_marks(eaf, marks: list, zero: float) -> int:
             continue
         start = _ms(mark.start_s - zero)
         end = max(_ms(mark.end_s - zero), start + (POINT_MS if mark.end_s - mark.start_s < POINT_MS / 1000.0 else 1))
-        lane = next((lane for lane in lanes if lane[-1][1] <= start), None)
+        own = lanes.setdefault(mark.by, [])
+        lane = next((lane for lane in own if lane[-1][1] <= start), None)
         if lane is None:
-            lanes.append(lane := [])
+            own.append(lane := [])
         lane.append((start, end, str(mark.name)))
     if lanes:
         eaf.add_linguistic_type(MARKS_TYPE)
     taken = set(eaf.get_tier_names())
-    for index, lane in enumerate(lanes, 1):
-        name = MARKS_TIER if index == 1 else f"{MARKS_TIER}_{index}"
-        while name in taken:
-            name = f"{LINGUISTIC_TYPE_PREFIX}{name}"
-        taken.add(name)
-        eaf.add_tier(name, ling=MARKS_TYPE)
-        for start, end, label in lane:
-            eaf.add_annotation(name, start, end, label)
+    for by, own in sorted(lanes.items()):
+        base = MARKS_TIER if len(lanes) == 1 or not by else f"{MARKS_TIER}_{by}"
+        for index, lane in enumerate(own, 1):
+            name = base if index == 1 else f"{base}_{index}"
+            while name in taken:
+                name = f"{LINGUISTIC_TYPE_PREFIX}{name}"
+            taken.add(name)
+            eaf.add_tier(name, ling=MARKS_TYPE, ann=by or None)
+            for start, end, label in lane:
+                eaf.add_annotation(name, start, end, label)
     return before
 
 
