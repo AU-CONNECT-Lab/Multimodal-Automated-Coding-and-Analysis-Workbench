@@ -501,8 +501,29 @@ class TestVersions:
         assert "before a person corrected it" in text and "what each score rested on, after the score" in text
 
 
-def scale_prompts():
-    return [("", 0.0, 60.0, module_scale(entry), "system", f"The talk.\n\nScale: {entry['scale']}\n") for entry in SCALES["scales"]]
+def scale_prompts(talks=("The talk.",)):
+    return [
+        ("", 0.0, 60.0, module_scale(entry), "system", f"{talk}\n\nScale: {entry['scale']}\n") for talk in talks for entry in SCALES["scales"]
+    ]
+
+
+class SamplesInTurn(CountingBackend):
+    """Notes how many requests for one prompt are under way at once."""
+
+    def __init__(self, answer, **kwargs):
+        super().__init__(answer, **kwargs)
+        self.per_prompt: dict[str, int] = {}
+        self.most_per_prompt = 0
+
+    def complete(self, system, user, *, seed=None, images=()):
+        with self._lock:
+            self.per_prompt[user] = self.per_prompt.get(user, 0) + 1
+            self.most_per_prompt = max(self.most_per_prompt, self.per_prompt[user])
+        try:
+            return super().complete(system, user, seed=seed, images=images)
+        finally:
+            with self._lock:
+                self.per_prompt[user] -= 1
 
 
 def score_by_prompt_and_seed(user, seed):
@@ -516,12 +537,29 @@ class TestAtOnce:
     @pytest.mark.parametrize("concurrency", [1, 4])
     def test_as_many_requests_are_under_way_as_concurrency_says(self, concurrency):
         backend = CountingBackend(score_by_prompt_and_seed, gate=concurrency)
-        answers = module.ask(scale_prompts(), backend, self.cfg(concurrency))
-        assert backend.most == concurrency and len(backend.calls) == len(answers) == 15
+        answers = module.ask(scale_prompts(("The talk.", "Another talk.")), backend, self.cfg(concurrency))
+        assert backend.most == concurrency and len(backend.calls) == len(answers) == 30
+
+    def test_the_samples_of_one_prompt_go_one_after_another_and_the_prompts_side_by_side(self):
+        backend = SamplesInTurn(score_by_prompt_and_seed, gate=4)
+        module.ask(scale_prompts(("The talk.", "Another talk.")), backend, self.cfg(4))
+        assert backend.most == 4 and backend.most_per_prompt == 1
+        for user in {user for user, _ in backend.calls}:
+            assert [seed for asked, seed in backend.calls if asked == user] == [7, 8, 9, 10, 11]
+        # the first prompt's other samples follow its first at once
+        assert [seed for _, seed in backend.calls[:2]] == [7, 8] and backend.calls[1][0] == backend.calls[0][0]
+
+    def test_a_prompt_whose_samples_are_partly_kept_asks_the_rest_in_turn(self, tmp_path):
+        kept = tmp_path / "answers.jsonl"
+        module.ask(scale_prompts()[:1], CountingBackend(score_by_prompt_and_seed), self.cfg(1).model_copy(update={"n_samples": 2}), kept)
+        backend = SamplesInTurn(score_by_prompt_and_seed, gate=3)
+        answers = module.ask(scale_prompts(), backend, self.cfg(4), kept)
+        assert len(backend.calls) == 13 and answers["kept"].sum() == 2 and backend.most_per_prompt == 1
+        assert [seed for user, seed in backend.calls if "warmth" in user] == [9, 10, 11]
 
     def test_the_answers_are_the_same_table_in_the_same_order_whichever_comes_back_first(self):
         one = CountingBackend(score_by_prompt_and_seed)
-        four = CountingBackend(score_by_prompt_and_seed, gate=4, delay=lambda user, seed: 0.03 if seed == 7 else 0.0)
+        four = CountingBackend(score_by_prompt_and_seed, gate=3, delay=lambda user, seed: 0.03 if seed == 7 else 0.0)
         alone = module.ask(scale_prompts(), one, self.cfg(1))
         together = module.ask(scale_prompts(), four, self.cfg(4))
         pd.testing.assert_frame_equal(alone.drop(columns="seconds"), together.drop(columns="seconds"))

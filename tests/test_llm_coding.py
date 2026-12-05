@@ -458,7 +458,7 @@ class TestJudge:
     def test_every_unit_is_coded_with_confidence_and_samples_are_kept(self, monkeypatch, tmp_path, stub):
         result = run_judge(monkeypatch, tmp_path, stub, n_samples=3, batch_size=2)
         assert len(stub.requests) == 3 * 2
-        assert [request["body"]["seed"] for request in stub.requests] == [0, 0, 1, 1, 2, 2]
+        assert [request["body"]["seed"] for request in stub.requests] == [0, 1, 2, 0, 1, 2]
         annotations = result.annotations.sort_values("t_start")
         assert annotations["label"].tolist() == ["question", "inform", "inform"]
         assert annotations["subject_id"].tolist() == ["mother", "child", "mother"]
@@ -612,15 +612,18 @@ class TestAtOnce:
         monkeypatch.setattr(module, "load_transcript", transcript_of(TALK))
         lines = coding_units(PER_TRACK, RECORDING, "utterance")
         one = CountingBackend(label_by_text_and_seed)
-        four = CountingBackend(label_by_text_and_seed, gate=4, delay=lambda user, seed: 0.03 if "id u0 |" in user else 0.0)
+        three = CountingBackend(label_by_text_and_seed, gate=3, delay=lambda user, seed: 0.03 if "id u0 |" in user else 0.0)
         alone = sample_labels(lines, CODEBOOK, one, self.cfg(1))
-        together = sample_labels(lines, CODEBOOK, four, self.cfg(4))
+        together = sample_labels(lines, CODEBOOK, three, self.cfg(4))
         pd.testing.assert_frame_equal(alone, together)
         assert alone["unit_id"].tolist() == ["u0", "u1", "u2"] * 3 and alone["sample"].tolist() == [0] * 3 + [1] * 3 + [2] * 3
         assert {key: alone.attrs[key] for key in ("cut_off", "requests", "kept")} == {"cut_off": 0, "requests": 9, "kept": 0}
         assert alone.attrs == together.attrs and len(alone.attrs["answers"]) == 9
-        assert [seed for _, seed in one.calls] == [5] * 3 + [6] * 3 + [7] * 3
-        assert one.most == 1 and four.most == 4 and sorted(four.calls) == sorted(one.calls) and four.finished != one.finished
+        # the samples of one batch are asked one after another, the batches side by side
+        assert [seed for _, seed in one.calls] == [5, 6, 7] * 3
+        for unit_id in ("u0", "u1", "u2"):
+            assert [seed for user, seed in three.calls if f"id {unit_id} |" in user] == [5, 6, 7]
+        assert one.most == 1 and three.most == 3 and sorted(three.calls) == sorted(one.calls) and three.finished != one.finished
 
     def test_an_answer_cut_off_before_any_code_keeps_the_rest_from_going_out(self, monkeypatch):
         monkeypatch.setattr(module, "load_transcript", transcript_of(TALK))

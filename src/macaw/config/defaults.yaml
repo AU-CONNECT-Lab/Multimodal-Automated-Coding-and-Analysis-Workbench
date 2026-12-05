@@ -219,7 +219,7 @@ coding:
     temperature: 0.3                 # above 0 so repeated samples can disagree
     max_tokens: 8192                 # a cap per answer; a model that reasons first spends tokens on that before the codes
     timeout_s: 1800                  # s; one request from sending it to its whole answer, its wait in the server's queue included. Changing it runs nothing again
-    concurrency: 1                   # requests under way at once within one recording; with run -j the server gets up to execution.n_workers times this. Ollama answers that many at once only when started with OLLAMA_NUM_PARALLEL at or above that product, the rest wait in its queue; openai and anthropic have rate limits. Above 1 a server may answer requests as one batch, so the same seed need not give the same answer word for word. Changing it runs nothing again
+    concurrency: 1                   # requests under way at once within one recording, each for another prompt, as the samples of one prompt go one after another; with run -j the server gets up to execution.n_workers times this. Ollama answers that many at once only when started with OLLAMA_NUM_PARALLEL at or above that product, the rest wait in its queue; openai and anthropic have rate limits. Above 1 a server may answer requests as one batch, so the same seed need not give the same answer word for word. Changing it runs nothing again
     n_samples: 5                     # answers per unit; the label is the majority, confidence its share
     seed: 0                          # sample i sends seed + i where the provider takes one
     allow_abstain: true              # the model may answer "cannot tell"

@@ -14,7 +14,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence, TypeVar
+from typing import Callable, Hashable, Sequence, TypeVar
 
 from macaw.coding.llm.prompts import PICTURE_MARK
 from macaw.config.hashing import hash_value
@@ -232,31 +232,44 @@ def request_key(
     })
 
 
-def run_in_order(jobs: Sequence[Callable[[], T]], concurrency: int, *, after_first: Callable[[], None] | None = None) -> list[T]:
-    """Each job's result in the order of jobs, at most concurrency under way at once; the first runs alone, then after_first."""
+def run_in_order(
+    jobs: Sequence[Callable[[], T]], concurrency: int, *, after_first: Callable[[], None] | None = None,
+    together: Sequence[Hashable] | None = None,
+) -> list[T]:
+    """Each job's result in the order of jobs, at most concurrency under way at once; the first runs alone, then after_first.
+    Jobs with the same together key, such as the samples of one prompt, run one after another in their order, so that a
+    server can reuse what it read for the one before; those of the first job's key come next."""
     results = [job() for job in jobs[:1]]
     if results and after_first is not None:
         after_first()
-    rest = jobs[1:]
-    if concurrency <= 1 or len(rest) <= 1:
-        return results + [job() for job in rest]
+    keys = together if together is not None else range(len(jobs))
+    groups: dict[Hashable, list[int]] = {keys[0]: []} if jobs else {}
+    for index in range(1, len(jobs)):
+        groups.setdefault(keys[index], []).append(index)
+    lined = [indices for indices in groups.values() if indices]
+    done: dict[int, T] = {}
+    if concurrency <= 1 or len(lined) <= 1:
+        for index in (index for indices in lined for index in indices):
+            done[index] = jobs[index]()
+        return results + [done[index] for index in range(1, len(jobs))]
     stopped = threading.Event()
     failures: list[BaseException] = []
 
-    def guarded(job: Callable[[], T]) -> T | None:
-        # once a job has failed, those not yet started stay unstarted
-        if stopped.is_set():
-            return None
-        try:
-            return job()
-        except BaseException as error:
-            failures.append(error)
-            stopped.set()
-            return None
+    def in_turn(indices: list[int]) -> None:
+        for index in indices:
+            # once a job has failed, those not yet started stay unstarted
+            if stopped.is_set():
+                return
+            try:
+                done[index] = jobs[index]()
+            except BaseException as error:
+                failures.append(error)
+                stopped.set()
+                return
 
-    pool = ThreadPoolExecutor(max_workers=min(concurrency, len(rest)))
+    pool = ThreadPoolExecutor(max_workers=min(concurrency, len(lined)))
     try:
-        futures = [pool.submit(guarded, job) for job in rest]
+        futures = [pool.submit(in_turn, indices) for indices in lined]
         # in short waits: one without an end cannot be interrupted from the keyboard on Windows
         while wait(futures, timeout=_POLL_S).not_done:
             pass
@@ -265,7 +278,7 @@ def run_in_order(jobs: Sequence[Callable[[], T]], concurrency: int, *, after_fir
         pool.shutdown(wait=True, cancel_futures=True)
     if failures:
         raise failures[0]
-    return results + [future.result() for future in futures]
+    return results + [done[index] for index in range(1, len(jobs))]
 
 
 def concurrency_params(cfg: LLMSection) -> dict:

@@ -818,7 +818,10 @@ def ask(
         # only now: an answer to a prompt the server cut short is not one to keep
         kept.keep(*held[0])
 
-    fresh = run_in_order([partial(answer, index, position == 0) for position, index in enumerate(rest)], cfg.concurrency, after_first=checked)
+    fresh = run_in_order(
+        [partial(answer, index, position == 0) for position, index in enumerate(rest)], cfg.concurrency, after_first=checked,
+        together=[index // cfg.n_samples for index in rest],
+    )
     for index, entry in zip(rest, fresh):
         entries[index] = {**entry, "fresh": True}
     rows = []

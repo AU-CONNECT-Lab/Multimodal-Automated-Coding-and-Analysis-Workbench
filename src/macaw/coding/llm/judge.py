@@ -618,7 +618,10 @@ def sample_labels(
             kept.keep(*pair)
 
     jobs = [(sample, *batch) for sample in range(cfg.n_samples) for batch in batches]
-    given = run_in_order([partial(answer, index == 0, *job) for index, job in enumerate(jobs)], cfg.concurrency, after_first=checked)
+    given = run_in_order(
+        [partial(answer, index == 0, *job) for index, job in enumerate(jobs)], cfg.concurrency, after_first=checked,
+        together=[index % len(batches) for index in range(len(jobs))],
+    )
     answers = [parsed for parsed, *_ in given]
     columns = ("unit_id", "sample", "label", "reason", "problem", "given")
     if not answers:
