@@ -5,9 +5,10 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from macaw.exceptions import CacheCorruptError, InputNotFoundError
 
@@ -15,6 +16,9 @@ HASH_LENGTH = 12
 COMPLETE_MARKER = ".complete"
 # how much of each end of a file goes into its hash
 _EDGE_BYTES = 1 << 20
+_RECENT_S = 2.0
+_REMEMBERED_MAX = 50_000
+_REMEMBERED: dict[tuple, str] = {}
 
 
 @dataclass(frozen=True)
@@ -28,6 +32,21 @@ class CacheKey:
         return f"{self.extractor_version}-{self.input_hash}-{self.config_hash}"
 
 
+def remembered(path: Path, kind: str, compute: Callable[[], str]) -> str:
+    """A file's hash worked out once per process while the file keeps its size and time of change."""
+    stat = os.stat(path)
+    key = (kind, os.path.abspath(path), stat.st_size, stat.st_mtime_ns)
+    if key in _REMEMBERED:
+        return _REMEMBERED[key]
+    value = compute()
+    # a file changed within the clock's resolution could change again without its time moving
+    if time.time() - stat.st_mtime > _RECENT_S:
+        if len(_REMEMBERED) >= _REMEMBERED_MAX:
+            _REMEMBERED.clear()
+        _REMEMBERED[key] = value
+    return value
+
+
 def hash_file(path: Path, *, chunk_size: int = _EDGE_BYTES) -> str:
     """Size plus the first and last chunk. Hashing multi-GB video end to end is too slow,
     and mtime is deliberately left out: copying a dataset to the cluster changes every
@@ -35,7 +54,10 @@ def hash_file(path: Path, *, chunk_size: int = _EDGE_BYTES) -> str:
     path = Path(path)
     if not path.is_file():
         raise InputNotFoundError(f"Cannot hash a file that does not exist: {path}")
+    return remembered(path, f"edges{chunk_size}", lambda: _hash_edges(path, chunk_size))
 
+
+def _hash_edges(path: Path, chunk_size: int) -> str:
     size = path.stat().st_size
     digest = hashlib.sha256()
     digest.update(str(size).encode("utf-8"))
