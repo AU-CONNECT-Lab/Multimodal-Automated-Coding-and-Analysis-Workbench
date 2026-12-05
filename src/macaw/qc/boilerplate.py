@@ -1106,6 +1106,11 @@ def _rating(config, spec, names) -> str:
                 f"{cut} and {size}; each frame followed a line giving "
                 "its time on the recording's clock, and the lines after it started before the next frame."
             )
+        text += (
+            " Where at least two people had been named on the camera, the instructions said who was where in the frames, left to "
+            "right by the median horizontal centre of each person's body over the part rated, unless two of them were never "
+            "seen together or were the other way round in more than 5% of the frames both were in."
+        )
         if frames.get("from"):
             text += (
                 f" As a control for what the frames showed, each recording listed in \"{frames['from']}\" was shown instead the frames "

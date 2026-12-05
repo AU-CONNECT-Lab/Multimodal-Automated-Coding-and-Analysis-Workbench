@@ -412,7 +412,8 @@ def _object_starts(config: MacawConfig, layout, recording_id: str) -> dict | Non
 
 
 def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]:
-    """For each rating shown frames, the box they were cut to, where to see it and how to give another."""
+    """For each rating shown frames, the box they were cut to, where to see it and how to give another, and who the
+    prompts say is where in them."""
     from macaw.coding.llm.rate import RATE_STEP
     from macaw.coding.llm.rating_frames import CROP_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME
     from macaw.config.schema import NO_TRANSCRIPT
@@ -436,6 +437,18 @@ def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]
                        + f"; another box goes in {own} as coding.ratings.{version}.frames.crop",
             "by": "person" if crop["source"] == GIVEN else "software", "href": None,
         })
+        if crop.get("sides"):
+            parts = [
+                (f"{part['segment']}: " if part["segment"] else "")
+                + (f"said, left to right {', '.join(part['order'])}" if part["order"] else f"not said, as {part['not_said']}")
+                for part in crop["sides"]
+            ]
+            rows.append({
+                "what": f"Who is where in the frames of rating {version}",
+                "decided": "; ".join(parts) + ", by the median centre of each named body over the part rated"
+                           + (f"; see {folder / PREVIEW_NAME}" if (folder / PREVIEW_NAME).is_file() else ""),
+                "by": "software", "href": None,
+            })
     return rows
 
 

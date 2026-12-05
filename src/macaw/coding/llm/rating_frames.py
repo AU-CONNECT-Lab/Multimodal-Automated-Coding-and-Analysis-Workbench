@@ -1,8 +1,9 @@
-"""Frames of the video a rating shows between the lines of its transcript: when they are taken, from which camera, and
-the one box each recording's frames are cropped to."""
+"""Frames of the video a rating shows between the lines of its transcript: when they are taken, from which camera, the
+one box each recording's frames are cropped to, and who is where in them."""
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +24,8 @@ PREVIEW_NAME = "frames_crop.jpg"
 PEOPLE, WHOLE_PICTURE, GIVEN, NO_POSE = "people", "whole", "given", "no pose"
 # share of the boxes left out at each edge, so a stray detection does not widen the crop
 _OUTLIER = 2.0
+# share of the frames two people are both in that may show them the other way round, for a stray detection or a lean
+_SWAPPED = 0.05
 _PREVIEW_SIDE = 960
 _TIME_EPSILON = 1e-6
 # number: as the prompt gave it where it asks for evidence; from_t: when the frame was taken on from_recording's clock
@@ -161,6 +164,28 @@ def body_boxes(config: MacawConfig, recording: Recording, camera: MediaFile, sta
     return pd.DataFrame({
         "x0": grouped["x"].min(), "y0": grouped["y"].min(), "x1": grouped["x"].max(), "y1": grouped["y"].max(),
     }).reset_index()
+
+
+def sides_of(boxes: pd.DataFrame, box: tuple[int, int, int, int]) -> tuple[list[str], str]:
+    """The named people whose bodies lie in box, left to right by the median centre of each one's body, and ''; or none and
+    why: fewer than two, two never seen together, or two the other way round in more than 5% of the frames both are in."""
+    if boxes.empty:
+        return [], "no one is named on the camera"
+    centres = boxes.assign(x=(boxes["x0"] + boxes["x1"]) / 2.0, y=(boxes["y0"] + boxes["y1"]) / 2.0)
+    middle = centres.groupby("subject_id")[["x", "y"]].median()
+    x0, y0, x1, y1 = box
+    order = [str(person) for person in middle[middle["x"].between(x0, x1) & middle["y"].between(y0, y1)].sort_values("x").index]
+    if len(order) < 2:
+        return [], "fewer than two of the people named on the camera are in the frames"
+    across = centres.pivot(index="frame", columns="subject_id", values="x")
+    for left, right in itertools.combinations(order, 2):
+        both = across[[left, right]].dropna()
+        if both.empty:
+            return [], f"{left} and {right} are never seen together"
+        turned = float((both[left] > both[right]).mean())
+        if turned > _SWAPPED:
+            return [], f"{left} and {right} changed sides, the other way round on {turned:.0%} of the {len(both)} frames both are in"
+    return order, ""
 
 
 def people_box(boxes: pd.DataFrame, margin: float, width: int, height: int) -> tuple[int, int, int, int]:

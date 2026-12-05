@@ -74,6 +74,26 @@ class TestCrop:
         boxes = rating_frames.body_boxes(config, build_recording("r1", config), camera, 0.0, 1.0)
         assert sorted(boxes["subject_id"]) == ["child", "parent"]
 
+    def test_the_people_are_placed_left_to_right_unless_two_changed_sides(self):
+        def boxes(placed):
+            rows = [(who, frame, x, 0.0, x + 20.0, 100.0) for frame, row in enumerate(placed) for who, x in row.items() if x is not None]
+            return pd.DataFrame(rows, columns=["subject_id", "frame", "x0", "y0", "x1", "y1"])
+
+        whole = (0, 0, 640, 480)
+        steady = [{"parent": 400.0, "child": 100.0}] * 96 + [{"parent": 100.0, "child": 400.0}] * 4
+        # four frames in a hundred the other way round, as a lean or a stray detection gives, still say who is where
+        assert rating_frames.sides_of(boxes(steady), whole) == (["child", "parent"], "")
+        crossed = [{"parent": 400.0, "child": 100.0}] * 90 + [{"parent": 100.0, "child": 400.0}] * 10
+        assert rating_frames.sides_of(boxes(crossed), whole) == ([], "child and parent changed sides, the other way round on 10% of the 100 frames both are in")
+        apart = [{"parent": 400.0, "child": None}] * 5 + [{"parent": None, "child": 100.0}] * 5
+        assert rating_frames.sides_of(boxes(apart), whole) == ([], "child and parent are never seen together")
+        assert rating_frames.sides_of(boxes([{"parent": 400.0}]), whole)[0] == []
+        assert rating_frames.sides_of(boxes([]), whole) == ([], "no one is named on the camera")
+        # someone whose body lies outside the box the frames are cut to is not in them
+        three = [{"parent": 400.0, "child": 100.0, "sibling": 600.0}] * 10
+        assert rating_frames.sides_of(boxes(three), (0, 0, 500, 480)) == (["child", "parent"], "")
+        assert rating_frames.sides_of(boxes(three), whole) == (["child", "parent", "sibling"], "")
+
     def test_a_box_must_run_from_its_top_left_to_its_bottom_right(self):
         with pytest.raises(ValueError, match="x0 below x1"):
             RatingFrames(crop=(100, 0, 50, 10))
@@ -208,6 +228,22 @@ class TestPrompt:
         assert "parent: Well done!" in flow and "Cite " not in flow
         _, plain = build_rating_prompt(scales.get("warmth"), shown_lines(), people=["parent", "child"], minutes=1.0, frames=frames, every_s=2.0, transcript=False)
         assert "[t=2.0 s]\n<frame f2.jpg>" in plain and "[frame" not in plain and "Cite" not in plain
+
+    def test_who_is_where_follows_the_people_recorded_with_or_without_the_transcript(self):
+        frames = [(0.0, "f1.jpg"), (2.0, "f2.jpg")]
+        warmth = read_scales_from(SCALES).get("warmth")
+        for transcript in (True, False):
+            system, _ = build_rating_prompt(
+                warmth, shown_lines(), people=["parent", "child"], minutes=1.0, frames=frames, every_s=2.0, transcript=transcript,
+                sides=["child", "parent"],
+            )
+            assert "The people recorded: parent, child.\nFrom left to right in the frames: the child and the parent.\n" in system
+        system, _ = build_rating_prompt(
+            warmth, shown_lines(), people=["A", "B", "C"], minutes=1.0, frames=frames, every_s=2.0, sides=["B", "A", "C"],
+        )
+        assert "From left to right in the frames: the B, the A and the C." in system
+        plain, _ = build_rating_prompt(warmth, shown_lines(), people=["parent", "child"], minutes=1.0, frames=frames, every_s=2.0, sides=["parent"])
+        assert "left to right" not in plain
 
     def test_frames_alone_with_excerpts_keep_each_stretch_apart(self):
         spans = [(1.0, 4.0), (20.0, 21.0)]
@@ -450,6 +486,51 @@ class TestRun:
         assert not any(asr in path.parents for path in step.inputs_for(build_recording("r1", config)))
         assert "text.asr" not in step.dependencies(config) and "audio.prosody" not in " ".join(step.dependencies(config))
         assert {"prep.media", "prep.video"} <= set(step.dependencies(config))
+
+    def test_the_prompt_and_the_quality_report_say_who_is_where_from_the_named_bodies(self, monkeypatch, tmp_path, server):
+        from macaw.project.layout import layout_for
+        from macaw.project.recording import build_recording
+        from macaw.qc.report import _rating_frames
+        from macaw.store.keypoints import write_keypoints
+        from macaw.store.schema import KEYPOINT_SCHEMA, coerce_frame
+
+        config = self.framed(tmp_path, server, segments=["talk", "play"])
+        pd.DataFrame({"recording": ["r1", "r1"], "segment": ["talk", "play"], "start_s": [0.0, 10.0], "end_s": [10.0, 24.0]}).to_csv(
+            tmp_path / "segments.csv", index=False
+        )
+        # the child sits left of the parent throughout talk; in play the two cross over for good from 15 s
+        rows = [
+            {"recording_id": "r1", "subject_id": who, "source": "pose.keypoints", "video": "room", "frame": frame, "t": frame / 10.0,
+             "joint": joint, "x": x + shift, "y": 100.0, "z": float("nan"), "confidence": 0.9, "track_id": index, "units": "pixel",
+             "metric_scale_valid": None}
+            for frame in range(240) for index, (who, x) in enumerate(
+                [("child", 60.0), ("parent", 250.0)] if frame < 150 else [("child", 250.0), ("parent", 60.0)]
+            )
+            for joint, shift in (("nose", 0.0), ("neck", 10.0))
+        ]
+        write_keypoints(coerce_frame(pd.DataFrame(rows), KEYPOINT_SCHEMA, "keypoints"), layout_for(config).keypoints_path("r1"))
+        camera = MediaFile(tiny_video(tmp_path / "room.mp4"), "video", device="room")
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: camera)
+        step = module._VERSIONS["seen"](config)
+        # the named bodies place the people, so they are read whatever the crop
+        assert layout_for(config).keypoints_path("r1") / "pose.keypoints.parquet" in step.inputs_for(build_recording("r1", config))
+        result = rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        systems = {request["messages"][0]["content"] for request in server.requests}
+        talk = [system for system in systems if "From left to right in the frames: the child and the parent." in system]
+        assert len(systems) == 2 and len(talk) == 1
+        crop = json.loads(result.artifacts["frames_crop.json"].read_text(encoding="utf-8"))
+        assert crop["sides"][0] == {"segment": "talk", "order": ["child", "parent"], "not_said": ""}
+        assert crop["sides"][1]["order"] == [] and crop["sides"][1]["not_said"] == (
+            "parent and child changed sides, the other way round on 36% of the 140 frames both are in"
+        )
+        # as the runner keeps it
+        folder = layout_for(config).artifacts_dir("r1", "coding.rate.seen")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "frames_crop.json").write_text(json.dumps(crop), encoding="utf-8")
+        row = _rating_frames(config, layout_for(config), "r1")[1]
+        assert row["what"] == "Who is where in the frames of rating seen" and row["by"] == "software"
+        assert row["decided"].startswith("talk: said, left to right child, parent; play: not said, as parent and child changed sides")
 
     def test_frames_alone_need_frames_and_take_no_show_of_their_own(self):
         from pydantic import ValidationError
@@ -791,6 +872,8 @@ class TestReports:
         assert "one every 2 s from the start of each part rated" in text and "widened by 10% on each side" in text
         assert "outermost 2% at each edge left out" in text and "the whole picture where no one had been named" in text
         assert "scaled down to at most 448 pixels on the longer side" in text
+        assert "the instructions said who was where in the frames, left to right by the median horizontal centre" in text
+        assert "more than 5% of the frames both were in" in text
         marked = _rating(None, SimpleNamespace(params={**params, "excerpts": "marked.csv"}, backend_version="m"), {})
         assert "from the start of each marked stretch" in marked
         params["frames"].pop("long_side")

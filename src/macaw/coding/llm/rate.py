@@ -23,8 +23,8 @@ from macaw.coding.llm.notes import NOTE_KEYS, given_note, notes_by_key, notes_pa
 from macaw.coding.llm.parsing import parse_rating
 from macaw.coding.llm.prompts import PICTURE_MARK, VOICE, build_rating_prompt
 from macaw.coding.llm.rating_frames import (
-    CROP_NAME, FRAME_COLUMNS, FRAMES_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME, borrowed_moment, crop_for, frame_camera,
-    frame_times, nearest_frame_cut, on_kept_frames, picture_size, read_borrowed, take_frames, write_preview,
+    CROP_NAME, FRAME_COLUMNS, FRAMES_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME, body_boxes, borrowed_moment, crop_for,
+    frame_camera, frame_times, nearest_frame_cut, on_kept_frames, picture_size, read_borrowed, sides_of, take_frames, write_preview,
 )
 from macaw.coding.scales import RatingScale, ScaleExample, ScaleSet, read_examples, read_scales, validate_scales
 from macaw.config.hashing import canonical
@@ -120,6 +120,8 @@ class Shot(NamedTuple):
     # whose frames they are, where another recording lends them, and the (segment, moment) falling in its stretches cut out
     lent: str = ""
     blacked: frozenset = frozenset()
+    # each part's people left to right in its frames, empty where that is not said
+    sides: dict[str, list[str]] | None = None
 
     def asked_only(self, asked: set[tuple[str, str]]) -> int:
         """Leaves shown and numbered only the frames of the (segment, scale) a prompt went out for; how many moments those are."""
@@ -159,7 +161,7 @@ class RatingExtractor(Extractor):
     """Never registered itself: each version under coding.ratings is a step of its own."""
 
     name = "coding.rate"
-    version = "0.5.3"
+    version = "0.6.0"
     scale = Scale.RECORDING
     group = "coding"
     requires = (ASRExtractor.name, MediaPrepExtractor.name)
@@ -187,9 +189,9 @@ class RatingExtractor(Extractor):
 
     @classmethod
     def ordered_after(cls, config: MacawConfig) -> tuple[str, ...]:
-        """After the people are named on the camera, when the frames are cropped to them; without that, the whole picture."""
+        """After the people are named on the camera, who place the frames' crop and sides; without them, neither."""
         frames = cls.settings(config)[0].frames if cls.rating in config.coding.ratings else None
-        return cls.runs_after + (("pose.keypoints",) if frames is not None and frames.crop == PEOPLE else ())
+        return cls.runs_after + (("pose.keypoints",) if frames is not None else ())
 
     @classmethod
     def resources(cls, config: MacawConfig) -> str:
@@ -276,17 +278,16 @@ class RatingExtractor(Extractor):
             inputs += self._frame_inputs(recording) if lender is None else self._lender_inputs(lender, rid)
         return inputs + talk_inputs(self.config, rid, by_voices=self.timed_by_voices(rid))
 
-    def _frame_inputs(self, recording: Recording, crop=None) -> list[Path]:
+    def _frame_inputs(self, recording: Recording) -> list[Path]:
         """The videos, offsets and named bodies the frames of recording are taken and cut by."""
         layout = layout_for(self.config, create=False)
         rid = recording.recording_id
-        # the offset table moves every frame on the recording clock; the named bodies set the crop
+        # the offset table moves every frame on the recording clock; the named bodies set the crop and the sides
         offsets = layout.offset_table_path(rid)
         inputs = sorted(item.path for item in recording.media if item.kind == "video")
         inputs += [offsets] if offsets.is_file() else []
         keypoints = layout.keypoints_path(rid) / "pose.keypoints.parquet"
-        crop = self.settings(self.config)[0].frames.crop if crop is None else crop
-        return inputs + ([keypoints] if crop == PEOPLE and keypoints.exists() else [])
+        return inputs + ([keypoints] if keypoints.exists() else [])
 
     def _lender_inputs(self, lender: str, recording_id: str) -> list[Path]:
         """The other recording's files its frames are taken by, its prepared copies' records among them."""
@@ -300,7 +301,7 @@ class RatingExtractor(Extractor):
         except RecordingNotFoundError:
             # the run itself says so
             return made
-        return made + self._frame_inputs(other, self._lender_cut(lender, recording_id)["crop"])
+        return made + self._frame_inputs(other)
 
     def timed_by_voices(self, recording_id: str) -> bool:
         """Whether the pause or overlap before each line comes from the voices: shown, on a shared microphone, for the
@@ -438,6 +439,7 @@ class RatingExtractor(Extractor):
                         start=start, end=end, frames=frames, every_s=own.frames.every_s if own.frames else None,
                         cropped={PEOPLE: "people", GIVEN: "box"}.get(shot.crop["source"]) if shot else None,
                         spans=marked.get(scale.scale, []) if marked is not None else None, transcript=heard,
+                        sides=shot.sides.get(segment, []) if shot else (),
                     )
                     pictures = tuple(shot.pictures[name] for name in PICTURE_MARK.findall(user)) if shot else ()
                     prompts.append(Prompt(segment, start, end, scale, system, user, asked, pictures, numbered))
@@ -561,9 +563,13 @@ class RatingExtractor(Extractor):
             f"the frames shown are {source.recording_id}'s, as {Path(settings.from_).name} gives, taken at the same distance from "
             "the start of each part and shown with this recording's times"
         ) if lent else ""
-        crop_said = crop.as_dict(camera.name) | ({"from_recording": source.recording_id} if lent else {})
+        placed = {segment: sides_of(body_boxes(self.config, source, camera, *where[segment]), crop.box) for segment, _, _ in parts}
+        crop_said = crop.as_dict(camera.name) | ({"from_recording": source.recording_id} if lent else {}) | {
+            "sides": [{"segment": segment, "order": order, "not_said": why} for segment, (order, why) in placed.items()],
+        }
         taken_from = {key: (source.recording_id, taken_at) for key, (taken_at, _) in at.items()}
-        return Shot(wanted, names, pictures, table, crop_said, taken_from, told if crop.source != NO_POSE else "", borrowed, blacked)
+        sides = {segment: order for segment, (order, _) in placed.items()}
+        return Shot(wanted, names, pictures, table, crop_said, taken_from, told if crop.source != NO_POSE else "", borrowed, blacked, sides)
 
     def _source(self, recording: Recording, parts) -> tuple[Recording, dict[str, tuple[float, float]], RatingFrames]:
         """The recording the frames are taken from, where each part rated lies on its clock, and how they are cut."""
