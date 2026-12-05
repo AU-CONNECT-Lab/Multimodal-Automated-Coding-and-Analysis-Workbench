@@ -443,6 +443,21 @@ def yolo_device(device: str) -> str | None:
     return name
 
 
+_FOUND: dict[tuple[str, str], str] = {}
+
+
+def _found_on_path(program: str) -> str | None:
+    """Each look walks every folder on PATH, so a program found is kept while PATH and its file stay as they are."""
+    key = (program, os.environ.get("PATH", ""))
+    kept = _FOUND.get(key)
+    if kept and Path(kept).is_file():
+        return kept
+    found = shutil.which(program)
+    if found:
+        _FOUND[key] = found
+    return found
+
+
 @functools.lru_cache(maxsize=None)
 def _yolo_version(executable: str) -> str:
     """Asked once per process: each ask starts the command, which imports its whole library."""
@@ -465,7 +480,7 @@ class YOLOPoseBackend(PoseBackend):
 
     def _executable(self) -> str:
         configured = os.environ.get(YOLO_ENV_VAR)
-        found = configured if configured and Path(configured).is_file() else shutil.which("yolo")
+        found = configured if configured and Path(configured).is_file() else _found_on_path("yolo")
         if not found:
             raise BackendNotAvailableError(
                 "The 'yolo' backend runs the `yolo` command from ultralytics, which pymacaw does not "

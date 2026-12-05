@@ -226,8 +226,10 @@ def resolve_config(
     cli_overrides: Sequence[str] = (),
     output_dir: Path | str | None = None,
     work_dir: Path | str | None = None,
+    project: MacawConfig | None = None,
 ) -> MacawConfig:
-    """Without recording_id this is the project baseline; with one it is what that recording runs."""
+    """Without recording_id this is the project baseline; with one it is what that recording runs, project being
+    the baseline already resolved from the same file and flags, if there is one."""
     merged = load_defaults()
     sources: dict[str, KeySource] = {
         key: KeySource("defaults", DEFAULTS_PATH) for key in _dotted_keys(merged)
@@ -270,7 +272,7 @@ def resolve_config(
 
     config = _validate(merged, sources)
     if recording_data:
-        config._project = resolve_config(project_yaml, cli_overrides=cli_overrides, output_dir=output_dir, work_dir=work_dir)
+        config._project = project or resolve_config(project_yaml, cli_overrides=cli_overrides, output_dir=output_dir, work_dir=work_dir)
     # relative paths follow the project's folder, not the shell's cwd, so a project directory
     # keeps working after being copied to another machine
     root = _root(config, project_yaml)

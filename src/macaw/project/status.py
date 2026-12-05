@@ -10,7 +10,7 @@ from macaw.config.loader import resolve_config
 from macaw.exceptions import MacawError
 from macaw.execution.dag import build_dag
 from macaw.execution.job_db import JobDB
-from macaw.execution.runner import resolve_recordings, task_id_for, task_states
+from macaw.execution.runner import Survey, resolve_recordings, task_id_for, task_states
 from macaw.extractors import get_extractor, list_extractors
 from macaw.extractors.base import Gate
 from macaw.project.dictionary import fixed_entry, write_dictionary
@@ -34,14 +34,15 @@ def failed_last_time(config_path) -> set[str]:
     known = database.executions()
     return {record.task_id for record in database.failed(known[-1])} if known else set()
 
-def task_grid(config_path, recordings: list[str]) -> tuple[list[str], list[str], dict[tuple[str, str], str], dict[str, list[str]]]:
+def task_grid(config_path, recordings: list[str], survey: Survey | None = None) -> tuple[list[str], list[str], dict[tuple[str, str], str], dict[str, list[str]]]:
     """Every step in run order, the ones this project runs, the state of each (recording, step), and what each step needs."""
     config = _settings(config_path)
     everything = build_dag(config, steps())
     runs = build_dag(config)
     project = set(runs.topological_order())
+    survey = survey or Survey(config, recordings)
     # a step of the project's own run waits only on steps that run with it, not on every step that could
-    states = {**task_states(config, everything, recordings), **task_states(config, runs, recordings)}
+    states = {**task_states(config, everything, recordings, survey), **task_states(config, runs, recordings, survey)}
     failed = failed_last_time(config_path)
     order = [name for name in everything.topological_order() if not issubclass(get_extractor(name), Gate)]
     grid = {}
@@ -52,41 +53,31 @@ def task_grid(config_path, recordings: list[str]) -> tuple[list[str], list[str],
     needs = {name: sorted(everything.dependencies(name)) for name in order}
     return order, [name for name in order if name in project], grid, needs
 
-def people_waiting(config) -> tuple[dict[str, list[tuple[str, str]]], int]:
+def people_waiting(config, survey: Survey | None = None) -> tuple[dict[str, list[tuple[str, str]]], int]:
     """Each recording's gates waiting for a person, and the coded units waiting for one across the project."""
     from macaw.coding.review_queue import export_review
-    from macaw.project.recording import build_recording
     from macaw.qc.report import _waiting
 
-    from macaw.execution.runner import recording_configs
-
     recordings = resolve_recordings(config, None)
-    own = recording_configs(config, recordings)
+    survey = survey or Survey(config, recordings)
     gates = {}
     for rid in recordings:
         try:
-            found = _waiting(own[rid], build_recording(rid, own[rid]))
+            found = _waiting(survey.own[rid], survey.recording(rid))
         except MacawError:
             continue
         if found:
             gates[rid] = found
     try:
-        units = len(export_review(config, recordings))
+        units = len(export_review(config, recordings, survey.own))
     except Exception:   # no codebook or nothing coded: no units are waiting
         units = 0
     return gates, units
 
-def check_states(config_path, recordings: list[str], grid: dict, gates: dict) -> tuple[list[str], dict[tuple[str, str], str], dict[str, list[str]]]:
+def check_states(config_path, recordings: list[str], grid: dict, gates: dict, survey: Survey | None = None) -> tuple[list[str], dict[tuple[str, str], str], dict[str, list[str]]]:
     """The project's steps with its checks by a person among them, per recording whether each check waits, who
     decided it, or that it has not been reached, and what each column needs."""
     from macaw.coding.review_queue import export_review
-    from macaw.execution.dag import build_dag
-    from macaw.extractors import get_extractor
-    from macaw.extractors.base import Gate
-    from macaw.project.layout import layout_for
-    from macaw.project.recording import build_recording
-
-    from macaw.execution.runner import recording_configs
 
     config = _settings(config_path)
     dag = build_dag(config)
@@ -96,18 +87,18 @@ def check_states(config_path, recordings: list[str], grid: dict, gates: dict) ->
     if judged:
         columns.insert(columns.index("coding.judge") + 1, SPEECH_ACTS)
     states: dict[tuple[str, str], str] = {}
+    survey = survey or Survey(config, recordings)
     try:
-        queue = export_review(config, recordings) if judged else None
+        queue = export_review(config, recordings, survey.own) if judged else None
     except Exception:   # no codebook or nothing coded: no units wait
         queue = None
     waiting_units = set(queue["recording_id"].astype(str)) if queue is not None and not queue.empty else set()
     layout = layout_for(config, create=False)
-    configs = recording_configs(config, recordings)
     for rid in recordings:
         held = {gate for gate, _ in gates.get(rid, [])}
+        own = survey.own[rid]
         try:
-            own = configs[rid]
-            recording = build_recording(rid, own)
+            recording = survey.recording(rid)
         except MacawError:
             recording = None
         for name in names:
@@ -134,9 +125,10 @@ def write_status(config_path, path: Path) -> Path:
     """The Overview's grid as a table: a row per recording, a column per step and per check by a person."""
     config = _settings(config_path)
     recordings = resolve_recordings(config, None)
-    _, steps_run, grid, _ = task_grid(config, recordings)
-    gates, _ = people_waiting(config)
-    columns, checks, _ = check_states(config, recordings, grid, gates)
+    survey = Survey(config, recordings)
+    _, steps_run, grid, _ = task_grid(config, recordings, survey)
+    gates, _ = people_waiting(config, survey)
+    columns, checks, _ = check_states(config, recordings, grid, gates, survey)
     rows = [
         {"recording_id": rid, **{name: checks.get((rid, name), grid.get((rid, name))) for name in columns}}
         for rid in recordings

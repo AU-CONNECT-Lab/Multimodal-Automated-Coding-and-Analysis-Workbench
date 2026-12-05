@@ -11,7 +11,7 @@ from dash import Input, Output, dcc, html, no_update
 
 from macaw.config.loader import resolve_config
 from macaw.exceptions import MacawError
-from macaw.execution.runner import resolve_recordings
+from macaw.execution.runner import Survey, resolve_recordings
 from macaw.interface import cli_bridge, ui
 from macaw.interface.pages import results, review, run, setup, signals
 from macaw.interface.step_labels import label, short
@@ -50,13 +50,15 @@ class Standing:
     needs: dict[str, list[str]] = field(default_factory=dict)
 
 
-def standing(config_path: Path) -> Standing:
+def standing(config_path: Path, waiting: tuple[dict, int] | None = None) -> Standing:
+    """waiting is people_waiting's answer where it was already worked out."""
     from macaw.extractors.prep import load_prep
 
     config = resolve_config(config_path)
     recordings = resolve_recordings(config, None)
-    _, steps, grid, _ = task_grid(config_path, recordings)
-    gates, units = people_waiting(config)
+    survey = Survey(config, recordings)
+    _, steps, grid, _ = task_grid(config, recordings, survey)
+    gates, units = waiting or people_waiting(config, survey)
     task_s, prepared = 0.0, 0
     for rid in recordings:
         try:
@@ -64,7 +66,7 @@ def standing(config_path: Path) -> Standing:
         except MacawError:
             continue
         prepared += 1
-    columns, checks, needs = check_states(config_path, recordings, grid, gates)
+    columns, checks, needs = check_states(config, recordings, grid, gates, survey)
     return Standing(recordings, steps, grid, gates, units, task_s, prepared, setup_path(config).is_file(), columns, checks, needs)
 
 

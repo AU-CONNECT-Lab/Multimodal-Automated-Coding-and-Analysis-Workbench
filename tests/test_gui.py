@@ -372,9 +372,37 @@ def test_the_overview_grid_is_written_as_a_table(project, tmp_path):
     assert said.loc["align.review", "meaning"].startswith("Where the check by a person") and "failed" in said.loc["prep.media", "meaning"]
 
 
+def test_the_overview_works_out_each_recordings_settings_once(project, monkeypatch):
+    from macaw.execution import runner
+
+    for device, name in (("parent_mic", "a.wav"), ("child_mic", "a.wav"), ("room", "a.mp4")):
+        put(project.parent / "raw", "004", device, name)
+    (project.parent / "recordings").mkdir()
+    (project.parent / "recordings" / "004.yaml").write_text("segment:\n  task_start_s: 5.0\n", encoding="utf-8")
+    calls, real = [], runner.recording_configs
+    monkeypatch.setattr(runner, "recording_configs", lambda config, ids: calls.append(list(ids)) or real(config, ids))
+    overview.standing(project)
+    assert calls == [["003", "004"]]
+    config = resolve_config(project)
+    own = real(config, ["004"])["004"]
+    assert own._project is config and own.segment.task_start_s == 5.0
+
+
+def test_one_look_works_out_a_task_key_once_and_as_a_run_does(project, monkeypatch):
+    from macaw.execution import runner
+
+    config = resolve_config(project)
+    survey = runner.Survey(config, ["003"])
+    calls, real = [], runner.task_key
+    monkeypatch.setattr(runner, "task_key", lambda *args: calls.append(args[1]) or real(*args))
+    first, again = survey.key("003", "prep.media"), survey.key("003", "prep.media")
+    assert first is not None and first == again == real(config, "prep.media", runner.build_recording("003", config))
+    assert calls == ["prep.media"]
+
+
 def test_the_status_table_of_a_run_into_another_folder_tells_that_folder(project, tmp_path, monkeypatch):
     elsewhere, seen, real = resolve_config(project, output_dir=tmp_path / "out2"), [], status.task_states
-    monkeypatch.setattr(status, "task_states", lambda config, dag, recordings: seen.append(config.project.output_dir) or real(config, dag, recordings))
+    monkeypatch.setattr(status, "task_states", lambda config, dag, recordings, survey=None: seen.append(config.project.output_dir) or real(config, dag, recordings, survey))
     status.write_status(elsewhere, tmp_path / "status.csv")
     assert seen and {Path(found) for found in seen} == {tmp_path / "out2"}
 
@@ -1587,7 +1615,7 @@ def test_a_step_of_the_run_is_judged_on_the_steps_that_run_with_it(project, monk
 
     runs = set(build_dag(resolve_config(project)).topological_order())
 
-    def states(config, dag, recordings):
+    def states(config, dag, recordings, survey=None):
         # on the dag of every step, a step ordered after one the project never runs looks out of date
         everything = set(dag.topological_order()) - runs
         return {task_id_for(rid, name): "stale" if everything else "current" for rid in recordings for name in dag.topological_order()}

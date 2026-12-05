@@ -243,9 +243,9 @@ def _unit_keys(frame: pd.DataFrame) -> pd.Series:
     return _keys(frame.assign(annotator="", label=""))
 
 
-def export_review(config, recording_ids: list[str]) -> pd.DataFrame:
-    """The queue across recordings, without units a person has already decided."""
-    queue = _full_queue(config, recording_ids)
+def export_review(config, recording_ids: list[str], configs: dict | None = None) -> pd.DataFrame:
+    """The queue across recordings, without units a person has already decided; configs as recording_configs gives them."""
+    queue = _full_queue(config, recording_ids, configs)
     decided = _decisions(config, recording_ids)
     if not decided.empty and not queue.empty:
         queue = queue[~_unit_keys(queue).isin(set(_unit_keys(decided))).to_numpy()].reset_index(drop=True)
@@ -265,11 +265,11 @@ def random_check_result(config, recording_ids: list[str]) -> tuple[int, int]:
     return len(looked), sum(person != model for person, model in looked)
 
 
-def _full_queue(config, recording_ids: list[str]) -> pd.DataFrame:
+def _full_queue(config, recording_ids: list[str], configs: dict | None = None) -> pd.DataFrame:
     """The queue before decisions, each recording by its own coding.llm settings."""
     from macaw.execution.runner import recording_configs
 
-    configs = recording_configs(config, list(recording_ids))
+    configs = configs or recording_configs(config, list(recording_ids))
     groups: dict[tuple, list[str]] = {}
     for rid in recording_ids:
         llm = configs[rid].coding.llm

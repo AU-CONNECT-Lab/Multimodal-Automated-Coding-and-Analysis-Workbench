@@ -58,6 +58,11 @@ def _prepared(config: MacawConfig) -> dict[str, Any]:
     return _prepared_and_left_out(config)[0]
 
 
+def prepare(config: MacawConfig) -> tuple[dict[str, Any], set[str]]:
+    """The config as it is hashed, made once to hash many parts of it while the config stays as it is."""
+    return _prepared_and_left_out(config)
+
+
 def _prepared_and_left_out(config: MacawConfig) -> tuple[dict[str, Any], set[str]]:
     data = config.model_dump(mode="python")
     left_out: set[str] = set()
@@ -145,18 +150,18 @@ def hash_section(config: MacawConfig, section: str) -> str:
     return _digest(canonical(_section_value(_prepared(config), section)))
 
 
-def hash_sections(config: MacawConfig, sections: Sequence[str]) -> str:
-    data, left_out = _prepared_and_left_out(config)
+def hash_sections(config: MacawConfig, sections: Sequence[str], prepared: tuple[dict[str, Any], set[str]] | None = None) -> str:
+    data, left_out = prepared or _prepared_and_left_out(config)
     # a section naming such a key outright is left out with it
     parts = [f"{name}:{canonical(_section_value(data, name))}" for name in sorted(set(sections) - left_out)]
     return _digest("|".join(parts))
 
 
-def hash_extractor_config(config: MacawConfig, extractor: str) -> str:
-    """Reads Extractor.config_sections, the single place that mapping is written down."""
+def hash_extractor_config(config: MacawConfig, extractor: str, prepared: tuple[dict[str, Any], set[str]] | None = None) -> str:
+    """Reads Extractor.config_sections, the single place that mapping is written down; prepared is prepare(config)."""
     from macaw.extractors import get_extractor
 
-    return hash_sections(config, get_extractor(extractor).config_sections)
+    return hash_sections(config, get_extractor(extractor).config_sections, prepared)
 
 
 def hash_full(config: MacawConfig) -> str:

@@ -383,7 +383,7 @@ class TestUncachedSteps:
 
         monkeypatch.setattr(extractors, "_builtins_loaded", True)
         monkeypatch.setattr(runner, "build_recording", lambda recording_id, config: SimpleNamespace(recording_id=recording_id, subjects=[]))
-        monkeypatch.setattr(runner, "hash_extractor_config", lambda config, name: "c")
+        monkeypatch.setattr(runner, "hash_extractor_config", lambda config, name, prepared=None: "c")
         project = tmp_path / "project.yaml"
         scaffold_project_config(project, name="demo", raw_dir=tmp_path / "raw", output_dir=tmp_path / "out", roles=("parent", "child"))
         config = resolve_config(project)

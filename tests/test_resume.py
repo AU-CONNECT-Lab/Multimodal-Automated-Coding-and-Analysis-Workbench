@@ -45,7 +45,7 @@ def line(tmp_path, monkeypatch):
     scaffold_project_config(project, name="demo", raw_dir=tmp_path / "raw", output_dir=tmp_path / "out", roles=("parent", "child"))
     config = resolve_config(project)
     layout = layout_for(config)
-    monkeypatch.setattr(runner_module, "hash_extractor_config", lambda config, name: "c")
+    monkeypatch.setattr(runner_module, "hash_extractor_config", lambda config, name, prepared=None: "c")
     for name, cls in registry.items():
         output = layout.long_table_path("rec1") / f"{name}.parquet"
         output.parent.mkdir(parents=True, exist_ok=True)
