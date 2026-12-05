@@ -583,8 +583,6 @@
       S.drawn = '';
       draw();
     });
-    // a slider let go of gives the keys back to the page, where space plays and M marks
-    root.addEventListener('change', (e) => { if (e.target.closest('[data-s]')) e.target.blur(); });
     for (const track of extraTracks) {
       track.addEventListener('pointerdown', (e) => {
         const bar = e.target.closest('.strip-code');
@@ -669,7 +667,8 @@
     .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-strip', 'open'] });
   document.addEventListener('toggle', () => { clearTimeout(pending); pending = setTimeout(scan, 60); }, true);
   document.addEventListener('keydown', (e) => {
-    if (e.target.closest('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) return;
+    // a slider keeps the focus once clicked, so space plays and M marks there too; neither key moves it
+    if (e.target.closest('input:not([type=range]), textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) return;
     // M marks the moment playing, or paused at, on a strip with a lane of marks
     // by the letter, wherever the keyboard puts it, or where a keyboard writes another script by the key M sits on there;
     // a key held down marks once
