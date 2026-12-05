@@ -125,6 +125,12 @@ class FakeTracker:
         self.released += 1
 
 
+def _as_part(path):
+    import base64
+
+    return {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(path.read_bytes()).decode()}}
+
+
 # on the 320 x 240 test video at 10 frames a second: the parent missing from frames 45 to 60, the child after 8 s
 PARENT, CHILD = (20, 40, 100, 200), (200, 60, 280, 200)
 
@@ -179,6 +185,24 @@ class TestRun:
         assert "everything but the child and the parent is painted over in plain grey" in server.requests[0]["messages"][0]["content"]
         crop_said = __import__("json").loads(result.artifacts["frames_crop.json"].read_text(encoding="utf-8"))
         assert crop_said["kept"]["people"] == ["child", "parent"] and result.artifacts["frames_crop.jpg"].is_file()
+
+    def test_scaled_frames_are_cut_and_scaled_as_unpainted_ones_so_the_people_look_the_same(self, monkeypatch, tmp_path, server):
+        config, _ = self.kept(monkeypatch, tmp_path, server, long_side=160)
+        # colours changing smoothly, as in a filmed room
+        video = tiny_video(tmp_path / "pattern.mp4", "gradients=speed=0.01")
+        camera = MediaFile(video, "video", device="room", fps=10.0)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: camera)
+        rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        painted = np.asarray(sent_pictures(server.requests[0])[0], dtype=float)
+        crop = rating_frames.Crop(rating_frames.people_box(boxes(None, None, None, 0, 0), 0.1, 320, 240), "people", 320, 240)
+        [plain] = rating_frames.take_frames(camera, [0.0], crop, 160, tmp_path / "plain", 30.0).values()
+        unpainted = np.asarray(sent_pictures({"messages": [{"content": [_as_part(plain)]}]})[0], dtype=float)
+        assert painted.shape == unpainted.shape
+        scale = painted.shape[1] / (crop.box[2] - crop.box[0])
+        # inside the parent, well clear of the grey
+        x0, y0 = int((PARENT[0] + 10 - crop.box[0]) * scale), int((PARENT[1] + 20 - crop.box[1]) * scale)
+        x1, y1 = int((PARENT[2] - 10 - crop.box[0]) * scale), int((PARENT[3] - 20 - crop.box[1]) * scale)
+        assert np.abs(painted[y0:y1, x0:x1] - unpainted[y0:y1, x0:x1]).mean() < 0.8
 
     def test_keeping_people_waits_for_them_to_be_named_and_alone_changes_the_key(self, monkeypatch, tmp_path, server):
         config, _ = self.kept(monkeypatch, tmp_path, server)

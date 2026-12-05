@@ -93,13 +93,13 @@ def person_ranges(boxes: pd.DataFrame, people: list[str], margin: float, width: 
     return ranges
 
 
-def widened(box, share: float, origin: tuple[int, int], size: tuple[int, int]) -> np.ndarray | None:
-    """The box widened by share of its sides on each, moved to a picture whose corner is origin and cut to it; None
-    where nothing of it is in the picture."""
+def widened(box, share: float, origin: tuple[int, int], size: tuple[int, int], scale: tuple[float, float] = (1.0, 1.0)) -> np.ndarray | None:
+    """The box widened by share of its sides on each, moved to a picture cut from the video at origin and scaled by
+    scale, and cut to it; None where nothing of it is in the picture."""
     x0, y0, x1, y1 = box
     wide, high = (x1 - x0) * share, (y1 - y0) * share
-    left, top = x0 - wide - origin[0], y0 - high - origin[1]
-    right, bottom = x1 + wide - origin[0], y1 + high - origin[1]
+    left, top = (x0 - wide - origin[0]) * scale[0], (y0 - high - origin[1]) * scale[1]
+    right, bottom = (x1 + wide - origin[0]) * scale[0], (y1 + high - origin[1]) * scale[1]
     width, height = size
     if right < 0 or bottom < 0 or left > width - 1 or top > height - 1:
         return None
@@ -120,9 +120,11 @@ def _grown(mask: np.ndarray, pixels: int) -> np.ndarray:
     return cv2.dilate(mask.astype(np.uint8), kernel).astype(bool)
 
 
-def kept_area(picture: np.ndarray, origin: tuple[int, int], bodies: list[Body], outliner, widen: float) -> tuple[np.ndarray, list[str]]:
-    """Where the picture keeps the people, a picture cut from the video at origin; and how each body was kept: by its
-    outline, by its widened box where the outline missed its joints, by its range, or not at all."""
+def kept_area(
+    picture: np.ndarray, origin: tuple[int, int], bodies: list[Body], outliner, widen: float, scale: tuple[float, float] = (1.0, 1.0),
+) -> tuple[np.ndarray, list[str]]:
+    """Where the picture keeps the people, a picture cut from the video at origin and scaled by scale; and how each body
+    was kept: by its outline, by its widened box where the outline missed its joints, by its range, or not at all."""
     from macaw.extractors.video.objects.outline import without_specks
 
     size = (picture.shape[1], picture.shape[0])
@@ -132,14 +134,14 @@ def kept_area(picture: np.ndarray, origin: tuple[int, int], bodies: list[Body], 
     for index, body in enumerate(bodies):
         if body.box is None:
             continue
-        box = widened(body.box, widen if body.joints is not None else 0.0, origin, size)
+        box = widened(body.box, widen if body.joints is not None else 0.0, origin, size, scale)
         if box is None:
             how[index] = OUTSIDE
         elif body.joints is None:
             kept |= _filled(box, size)
             how[index] = RANGE
         else:
-            asked.append((index, box, body.joints - np.asarray(origin, dtype=float)))
+            asked.append((index, box, (body.joints - np.asarray(origin, dtype=float)) * np.asarray(scale, dtype=float)))
     masks = outliner(picture, [(box, points) for _, box, points in asked]) if asked else []
     for (index, box, points), mask in zip(asked, masks):
         xs = np.clip(np.round(points[:, 0]).astype(int), 0, size[0] - 1)
@@ -160,26 +162,22 @@ def painted(picture: np.ndarray, kept: np.ndarray) -> np.ndarray:
     return shown
 
 
-def read_picture(path: Path) -> np.ndarray:
-    from PIL import Image, UnidentifiedImageError
+def read_picture(path: Path) -> tuple[np.ndarray, dict]:
+    """The picture's pixels, and for a JPEG how it was encoded, to save it again with nearly no loss."""
+    from PIL import Image, JpegImagePlugin, UnidentifiedImageError
 
     try:
         with Image.open(path) as opened:
-            return np.asarray(opened.convert("RGB"))
+            encoded = {"qtables": opened.quantization, "subsampling": JpegImagePlugin.get_sampling(opened)} if opened.format == "JPEG" else {}
+            return np.asarray(opened.convert("RGB")), encoded
     except (OSError, UnidentifiedImageError) as error:
         raise UnreadableMediaError(f"{path}: {error}") from None
 
 
-def write_picture(picture: np.ndarray, dest: Path, long_side: int | None) -> Path:
+def write_picture(picture: np.ndarray, dest: Path, encoded: dict) -> Path:
     from PIL import Image
 
-    image = Image.fromarray(picture)
-    if long_side and max(image.size) > long_side:
-        scale = long_side / max(image.size)
-        # even sides, as the encoder of frames taken unpainted keeps them
-        size = tuple(max(2, int(round(side * scale / 2.0)) * 2) for side in image.size)
-        image = image.resize(size, Image.LANCZOS)
-    image.save(dest, "JPEG", quality=95)
+    Image.fromarray(picture).save(dest, "JPEG", **(encoded or {"quality": 95}))
     return dest
 
 
@@ -220,11 +218,14 @@ class PeopleKept:
                 continue
             frame = frame_at(self.camera, moment)
             bodies = bodies_at(joints, frame, self.reach, ranged[parts[moment]])
-            whole = extract_frame(self.camera.frames_path, at, directory / f"c{index:05d}.png", crop=crop.box)
-            picture = read_picture(whole)
-            whole.unlink(missing_ok=True)
-            kept, how = kept_area(picture, crop.box[:2], bodies, self.outliner, self.widen)
-            taken[moment] = write_picture(painted(picture, kept), directory / f"f{index:05d}.jpg", long_side)
+            # the very frame a version without keep is shown, painted, so the people's pixels stay as they are there
+            shown = extract_frame(self.camera.frames_path, at, directory / f"c{index:05d}.jpg", long_side=long_side, crop=crop.box)
+            picture, encoded = read_picture(shown)
+            shown.unlink(missing_ok=True)
+            x0, y0, x1, y1 = crop.box
+            scale = (picture.shape[1] / (x1 - x0), picture.shape[0] / (y1 - y0))
+            kept, how = kept_area(picture, crop.box[:2], bodies, self.outliner, self.widen, scale)
+            taken[moment] = write_picture(painted(picture, kept), directory / f"f{index:05d}.jpg", encoded)
             for body, said in zip(bodies, how):
                 rows.append((moment, self.camera.name, frame, body.subject, said, body.box_frame, *(body.box or (np.nan,) * 4)))
         table = pd.DataFrame(rows, columns=KEPT_COLUMNS).astype({"box_frame": "Int64"})
@@ -241,7 +242,7 @@ class PeopleKept:
             whole = extract_frame(self.camera.frames_path, at, dest.with_name(f"whole_{dest.stem}.png"))
         except UnreadableMediaError:
             return None
-        picture = read_picture(whole)
+        picture, _ = read_picture(whole)
         whole.unlink(missing_ok=True)
         boxes = body_boxes(self.config, self.recording, self.camera, *part)
         ranges = person_ranges(boxes, sorted({str(person) for person in boxes["subject_id"]}), self.margin, crop.width, crop.height)
