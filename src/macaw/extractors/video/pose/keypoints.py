@@ -977,8 +977,9 @@ class PoseReviewGate(Gate):
             QCWarning(
                 check="camera_owner_carried", recording_id=recording.recording_id, subject_id=None, severity="info",
                 message=(
-                    f"{camera}: who is who, kept as it stood by {kept.by.split(' ')[0]}, carried to pose run again with its tracks "
-                    f"numbered anew: the same people named with no new kind of doubt, and on the frames analysed now each person's box "
+                    f"{camera}: who is who, kept as it stood by {kept.by.split(' ')[0]}, carried to pose run again"
+                    f"{' with its tracks numbered anew' if kept.renumbered else ''}: the same people named with no new kind of doubt, "
+                    f"and on the frames analysed now each person's box "
                     f"where it was in {kept.alike:.1%} of the frames or more ({kept.differ_s:.1f} s differ at most), {kept.given:.1%} at "
                     f"most given to someone else (pose.names_overlap {least:g}, or all but {SLACK_S:g} s)"
                 ),

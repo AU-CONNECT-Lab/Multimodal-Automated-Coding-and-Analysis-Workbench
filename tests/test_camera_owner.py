@@ -479,6 +479,13 @@ def points(subject, track, frames, cx):
             for frame in frames for joint, side in (("left_ankle", -1), ("right_eye", 1))]
 
 
+def lap_points(subject, track, frames, cx):
+    """A body box 80 px wide and 180 high around cx, inside the box points gives, as a child on a lap."""
+    return [{"video": "room", "subject_id": subject, "track_id": track, "frame": frame, "t": frame / FPS, "joint": joint,
+             "x": cx + side * 40.0, "y": 210.0 + side * 90.0}
+            for frame in frames for joint, side in (("left_ankle", -1), ("right_eye", 1))]
+
+
 class TestKeptAfterRerun:
     """A naming kept as it stood carries to pose run again where each person's box is where it was."""
 
@@ -589,6 +596,42 @@ class TestKeptAfterRerun:
         swapped = points("child", 7, range(100), 100) + points("parent", 8, range(10), 110) + points("parent", 8, range(10, 100), 400)
         rerun(swapped, {"parent": [8], "child": [7]})
         assert "room" in project.pending() and self.lapsed(project)
+
+    def test_the_names_changing_places_on_a_lap_wait_again(self, project, rerun):
+        lap = points("parent", 1, range(100), 100) + lap_points("child", 2, range(100), 100)
+        rerun(lap, {"parent": [1], "child": [2]})
+        self.keep(project)
+        rerun([{**row, "track_id": row["track_id"] + 6} for row in lap], {"parent": [7], "child": [8]})
+        assert project.pending() is None
+        # for 3 s the parent's name sits on the child's box and the child's on the parent's
+        exchanged = (lap_points("parent", 7, range(30), 100) + points("parent", 7, range(30, 100), 100)
+                     + points("child", 8, range(30), 100) + lap_points("child", 8, range(30, 100), 100))
+        rerun(exchanged, {"parent": [7], "child": [8]})
+        assert "room" in project.pending() and self.lapsed(project)
+
+    def test_the_very_tracks_kept_wait_for_a_new_kind_of_doubt_or_a_part_nobody_looked_at(self, project, rerun):
+        rows = points("parent", 1, range(80), 100) + points("child", 2, range(80), 400)
+        rerun(rows, {"parent": [1], "child": [2]}, duration_s=8.0)
+        self.keep(project)
+        rerun(rows, {"parent": [1], "child": [2]}, duration_s=8.0)
+        assert project.pending() is None and not self.carried(project)
+        rerun(rows, {"parent": [1], "child": [2]}, doubt=self.DOUBT + "; parent is taken to be back by place after 30 s unseen: check it is still them",
+              duration_s=8.0)
+        assert "a new kind of doubt (parent is taken to be back by place after 30 s unseen)" in project.pending()
+        # the analysed part two seconds longer, the tracks running on under the same numbers
+        rerun(points("parent", 1, range(100), 100) + points("child", 2, range(100), 400), {"parent": [1], "child": [2]})
+        assert "2.0 s differ" in project.pending()
+        (said,) = self.lapsed(project)
+        assert "but pose ran again: child's box" in said
+
+    def test_a_camera_offset_moved_counts_only_the_frames_analysed_now(self, project, rerun):
+        rerun(points("parent", 1, range(100), 100) + points("child", 2, range(100), 400), {"parent": [1], "child": [2]})
+        self.keep(project)
+        # the same pictures 0.8 s earlier on the recording's clock: 0.8 s at the start no longer analysed, 0.8 s at the end new
+        moved = [{**row, "track_id": row["track_id"] + 6, "t": row["t"] - 0.8}
+                 for row in points("parent", 1, range(8, 108), 100) + points("child", 2, range(8, 108), 400)]
+        rerun(moved, {"parent": [7], "child": [8]})
+        assert project.pending() is None and self.carried(project)[0].details["differ_s"] == 0.8
 
 
 def test_a_doubt_is_the_same_kind_whatever_its_numbers_how_many_times_and_which_of_several_says_what_to_do():

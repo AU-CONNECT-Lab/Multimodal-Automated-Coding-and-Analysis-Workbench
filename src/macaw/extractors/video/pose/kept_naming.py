@@ -34,12 +34,13 @@ _EDGE_S = 1e-6
 @dataclass(frozen=True)
 class Kept:
     by: str
-    # empty where the tracks are the very ones kept; else, of the person who agrees least, how much
+    # empty where it stands as kept, the very tracks with nothing differing; else, of the person who agrees least, how much
     alike: float | None = None
     differ_s: float = 0.0
     given: float = 0.0
     # why the naming kept no longer stands; empty while it does
     lapsed: str | None = None
+    renumbered: bool = True
 
 
 def doubt_kinds(doubt: str | None) -> list[str]:
@@ -80,31 +81,32 @@ def keep_boxes(config, recording_id: str, camera: str, keypoints_file: Path) -> 
 
 
 def kept_namings(config, recording_id: str, owners: dict, accepted: dict, keypoints_file: Path) -> dict[str, Kept]:
-    """Each camera whose naming a person kept, and whether it still stands: the same tracks, or, with the tracks
-    numbered anew, the same people named, no new kind of doubt, and on the frames analysed now each person's box where
-    it was in all but 1 - pose.names_overlap of the frames either run has them in, or all but SLACK_S, with no more than
-    that share given to someone else; a frame the kept run did not analyse differs."""
+    """Each camera whose naming a person kept, and whether it still stands: the same people named, no new kind of doubt,
+    and on the frames analysed now each person's box where it was in all but 1 - pose.names_overlap of the frames either
+    run has them in, or all but SLACK_S, with no more than that share given to someone else; a frame the kept run did
+    not analyse differs. With the very tracks kept and nothing differing, it stands as kept."""
     found = {}
     for camera, owner in owners.items():
         entry = accepted.get(camera)
-        if not entry:
-            continue
-        if entry.get("people") == owner["people"]:
-            found[camera] = Kept(entry["by"])
-            continue
-        found[camera] = _judged(config, recording_id, entry, owner, camera, keypoints_file)
+        if entry:
+            found[camera] = _judged(config, recording_id, entry, owner, camera, keypoints_file)
     return found
 
 
 def _judged(config, recording_id: str, entry: dict, owner: dict, camera: str, keypoints_file: Path) -> Kept:
-    lapsed = lambda why: Kept(entry["by"], lapsed=f"kept as it stood by {entry['by'].split(' ')[0]}, but pose ran again and numbered the tracks anew: {why}")
-    if not entry.get("boxes"):
-        return lapsed("no boxes were kept with it to compare the new tracks to")
-    if set(entry["people"]) != set(owner["people"]):
-        return lapsed(f"{', '.join(sorted(owner['people'])) or 'nobody'} named now, {', '.join(sorted(entry['people'])) or 'nobody'} then")
+    same = entry.get("people") == owner["people"]
+    anew = "pose ran again" if same else "pose ran again and numbered the tracks anew"
+    lapsed = lambda why: Kept(entry["by"], lapsed=f"kept as it stood by {entry['by'].split(' ')[0]}, but {anew}: {why}")
+    if "doubts" not in entry:
+        return lapsed("it was kept without its kinds of doubt, so a new kind cannot be told")
     new = [part for part in _parts(owner.get("doubt")) if _kind(part) not in entry["doubts"]]
     if new:
         return lapsed(f"a new kind of doubt ({'; '.join(_TO_DO.sub('', part) for part in new)})")
+    if not entry.get("boxes"):
+        # the tracks are all there is to compare
+        return Kept(entry["by"]) if same else lapsed("no boxes were kept with it to compare the new tracks to")
+    if set(entry["people"]) != set(owner["people"]):
+        return lapsed(f"{', '.join(sorted(owner['people'])) or 'nobody'} named now, {', '.join(sorted(entry['people'])) or 'nobody'} then")
     stored = layout_for(config, create=False).decided_boxes_path(recording_id, "x").with_name(entry["boxes"])
     if not stored.is_file() or not keypoints_file.is_file():
         return lapsed(f"{stored.name if not stored.is_file() else keypoints_file.name} is gone")
@@ -126,7 +128,9 @@ def _judged(config, recording_id: str, entry: dict, owner: dict, camera: str, ke
             why = f"{elsewhere / either:.1%} of {person}'s frames are given to someone else"
     if why is not None:
         return lapsed(f"{why} (pose.names_overlap {least:g}, or all but {SLACK_S:g} s)")
-    return Kept(entry["by"], alike, differ_s, given)
+    if same and alike == 1.0 and given == 0.0:
+        return Kept(entry["by"])
+    return Kept(entry["by"], alike, differ_s, given, renumbered=not same)
 
 
 @functools.lru_cache(maxsize=32)
@@ -135,6 +139,10 @@ def _compared(stored: str, keypoints: str, stamp: tuple[int, int], camera: str, 
     whose box the other run gives someone else, and frames per second."""
     before = pd.read_parquet(stored)
     after = camera_boxes(pd.read_parquet(keypoints, columns=["video", "subject_id", "frame", "t", "x", "y"]), camera)
+    if len(after):
+        # a frame is the same picture of the copy however the camera's offset moved since, so it takes today's time
+        rate = _rate(after)
+        before = before.assign(t=before["frame"] / rate + float(np.median(after["t"] - after["frame"] / rate)))
     before, after = (_analysed(boxes, window, cuts) for boxes in (before, after))
     fps = _rate(pd.concat([before, after]))
     people = []
@@ -157,15 +165,22 @@ def _tally(before: pd.DataFrame, after: pd.DataFrame, person: str) -> tuple[int,
     one = before[before["subject_id"] == person].set_index("frame")
     other = after[after["subject_id"] == person].set_index("frame")
     both = one.index.intersection(other.index)
-    alike = both[_overlap(one.loc[both, _BOX], other.loc[both, _BOX]) >= SAME_BOX] if len(both) else both
-    given: set[int] = set()
-    for mine, theirs in ((one.reset_index(), after[after["subject_id"] != person]), (other.reset_index(), before[before["subject_id"] != person])):
-        # boxes of two people overlap where one sits on the other's lap, which a frame boxed alike in both runs is not
-        pairs = mine[~mine["frame"].isin(alike)].merge(theirs, on="frame", suffixes=("", "_o"))
-        if len(pairs):
-            hit = _overlap(pairs[_BOX], pairs[[f"{side}_o" for side in _BOX]].set_axis(_BOX, axis=1)) >= SAME_BOX
-            given |= set(pairs.loc[hit, "frame"].tolist())
+    own = pd.Series(_overlap(one.loc[both, _BOX], other.loc[both, _BOX]) if len(both) else [], index=both, dtype=float)
+    # boxes of two people overlap where one sits on the other's lap: a box is the person's where it overlaps their own
+    # box of the other run at least as much as anyone else's
+    rival = pd.concat([_most_with_others(one, after, person), _most_with_others(other, before, person)], axis=1).max(axis=1)
+    alike = both[(own >= SAME_BOX).to_numpy() & (own >= rival.reindex(both, fill_value=0.0)).to_numpy()]
+    given = rival.index[(rival >= SAME_BOX).to_numpy()].difference(alike)
     return len(one.index.union(other.index)), len(alike), len(given)
+
+
+def _most_with_others(mine: pd.DataFrame, theirs: pd.DataFrame, person: str) -> pd.Series:
+    """Per frame, how much the person's box overlaps the box of anyone else in the other run."""
+    pairs = mine.reset_index().merge(theirs[theirs["subject_id"] != person], on="frame", suffixes=("", "_o"))
+    if pairs.empty:
+        return pd.Series(dtype=float)
+    hit = _overlap(pairs[_BOX], pairs[[f"{side}_o" for side in _BOX]].set_axis(_BOX, axis=1))
+    return pd.Series(hit, index=pairs["frame"].to_numpy()).groupby(level=0).max()
 
 
 def _overlap(one: pd.DataFrame, other: pd.DataFrame) -> np.ndarray:
