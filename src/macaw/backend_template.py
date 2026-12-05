@@ -18,7 +18,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "$distribution"
 version = "0.1.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["pymacaw"]
 
 # this line is what makes macaw find the backend once the package is installed

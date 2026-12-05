@@ -4,7 +4,6 @@ becomes one point in the room. The lens model is OpenCV's, and the file format A
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -13,10 +12,7 @@ from scipy.spatial.transform import Rotation
 
 from macaw.exceptions import ConfigError
 
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
+import tomllib
 
 UNITS_TO_METRES = {"mm": 0.001, "cm": 0.01, "m": 1.0}
 _UNDISTORT_ITERATIONS = 20

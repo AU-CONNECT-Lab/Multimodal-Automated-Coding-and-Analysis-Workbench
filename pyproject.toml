@@ -3,8 +3,8 @@ name = "pymacaw"
 version = "0.1.0-alpha"
 description = "Multimodal Automated Coding and Analysis Workbench"
 readme = "README.md"
-# mediapipe and py-feat wheels lag new CPython releases; keep the ceiling honest
-requires-python = ">=3.10,<3.13"
+# mediapipe and py-feat wheels lag new CPython releases; keep the ceiling honest. py-feat 2 sets the floor
+requires-python = ">=3.11,<3.13"
 
 # Config, store, project, media and execution. Enough to run the pipeline and read its
 # output; every extractor group is an extra on top.
@@ -22,7 +22,6 @@ dependencies = [
   "jinja2>=3.1",            # QC report pages
   "openpyxl>=3.1",          # people's coding brought in from Excel
   "Pillow>=10.0",           # a rating's frames: what one takes on the server, and the crop drawn on one to check
-  "tomli>=2.0; python_version < '3.11'",   # camera calibration files
 ]
 
 # ultralytics (AGPL-3.0) and OpenFace (C++, needs compiling) are deliberately not
@@ -61,7 +60,7 @@ text = [
 vision = [
   "opencv-python>=4.9",
   "mediapipe>=0.10",
-  "py-feat>=0.6",
+  "py-feat>=2.0",          # the first with the detector face.au builds; it needs Python 3.11
   "python_speech_features>=0.6",  # the sound features face.speaking reads
 ]
 
