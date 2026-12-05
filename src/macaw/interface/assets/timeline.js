@@ -583,6 +583,8 @@
       S.drawn = '';
       draw();
     });
+    // a slider let go of gives the keys back to the page, where space plays and M marks
+    root.addEventListener('change', (e) => { if (e.target.closest('[data-s]')) e.target.blur(); });
     for (const track of extraTracks) {
       track.addEventListener('pointerdown', (e) => {
         const bar = e.target.closest('.strip-code');
