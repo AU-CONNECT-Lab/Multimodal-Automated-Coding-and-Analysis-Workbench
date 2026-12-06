@@ -723,8 +723,9 @@
     .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-strip', 'open'] });
   document.addEventListener('toggle', () => { clearTimeout(pending); pending = setTimeout(scan, 60); }, true);
   document.addEventListener('keydown', (e) => {
-    // a slider keeps the focus once clicked, so space plays and M marks there too; neither key moves it
-    if (e.target.closest('input:not([type=range]), textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) return;
+    // a slider, or the tool picked over the player, keeps the focus once clicked, so space plays and M marks there too; neither key changes it
+    const typing = e.target.closest('input:not([type=range]), textarea, select, [contenteditable]');
+    if ((typing && !typing.matches('.stage-chooser input[type=radio]:checked')) || e.ctrlKey || e.metaKey || e.altKey) return;
     // M marks the moment playing, or paused at, on a strip with a lane of marks
     // by the letter, wherever the keyboard puts it, or where a keyboard writes another script by the key M sits on there;
     // a key held down marks once
