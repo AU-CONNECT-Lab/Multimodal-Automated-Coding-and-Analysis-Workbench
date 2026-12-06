@@ -37,6 +37,17 @@ def box_outliner(picture, prompts):
 SIZE = (200, 120)
 
 
+def test_the_frame_whose_joints_are_used_is_the_one_decoded_on_a_camera_with_its_drift_corrected():
+    import math
+    from pathlib import Path
+
+    own_fps, scale = 30.0, 1.0002
+    camera = MediaFile(path=Path("cam.mp4"), kind="video", fps=own_fps / scale, clock_scale=scale, offset_s=2.0)
+    for moment in (60.0, 600.0, 1800.0):
+        # extract_frame is given the moment on the file's own clock and takes the first frame from half a frame before it
+        assert rating_masks.frame_at(camera, moment) == math.ceil(camera.own_time(moment) * own_fps - 0.5 - 1e-9)
+
+
 class TestBodies:
     def test_a_frame_without_a_person_borrows_the_nearest_box_within_reach_then_the_range(self):
         found = {"parent": joints([10, 14, 20], (10, 10, 50, 90)), "child": joints([10], (100, 30, 140, 90))}
@@ -179,7 +190,7 @@ class TestRun:
         assert (at(60, 120) > 240).all() and (at(240, 120) > 240).all()
         assert (abs(at(150, 120) - 128) < 8).all() and (abs(at(10, 120) - 128) < 8).all()
         [told] = [warning.message for warning in result.warnings if warning.check == "rating_frames_kept"]
-        assert told.startswith("the analysed window: 5 frames, 10 people in them: 7 outlines by sam3 (facebook/sam3)")
+        assert told.startswith("the analysed window: 5 frames of 2 people, 10 in all: 7 outlines by sam3 (facebook/sam3)")
         assert "1 with a body box borrowed from a frame within 1 s" in told
         assert "3 kept by the person's range over the part as no frame within 1 s had them" in told
         assert "everything but the child and the parent is painted over in plain grey" in server.requests[0]["messages"][0]["content"]
@@ -237,6 +248,15 @@ class TestRun:
         assert step.extra_key(recording) != with_sam3 and models.tracker == "sam2"
         assert "the people its frames keep are outlined with sam2 instead. No access." in models.outline_note()
 
+    def test_a_recording_the_excerpts_mark_nothing_of_is_left_unrated_without_waking_the_outline_model(self, monkeypatch, tmp_path, server):
+        config, tracker = self.kept(monkeypatch, tmp_path, server)
+        pd.DataFrame([("r2", "warmth", 0.0, 60.0)], columns=["recording", "scale", "start_s", "end_s"]).to_csv(tmp_path / "excerpts.csv", index=False)
+        version = config.coding.ratings["seen"].model_copy(update={"excerpts": tmp_path / "excerpts.csv"})
+        config = config.model_copy(update={"coding": config.coding.model_copy(update={"ratings": {"seen": version}})})
+        result = rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        ratings = pd.read_parquet(result.artifacts["ratings.parquet"])
+        assert ratings["score"].isna().all() and not server.requests and tracker.asked == [] and tracker.released == 0
+
     def test_no_one_named_on_the_camera_stops_the_frames_from_being_all_grey(self, monkeypatch, tmp_path, server):
         from macaw.exceptions import InputNotFoundError
 
@@ -278,5 +298,5 @@ class TestReports:
         for name in ("frames_crop.json", "frames_crop.jpg", "frames_kept.parquet"):
             shutil.copy(result.artifacts[name], folder / name)
         [row] = [row for row in _rating_frames(config, layout_for(config), "r1") if row["what"].startswith("People kept")]
-        assert row["decided"].startswith("child, parent, outlined by sam3 (facebook/sam3); 5 frames, 10 people in them")
+        assert row["decided"].startswith("child, parent, outlined by sam3 (facebook/sam3); 5 frames of 2 people, 10 in all")
         assert "frames_kept.parquet" in row["decided"] and "frames_crop.jpg" in row["decided"]

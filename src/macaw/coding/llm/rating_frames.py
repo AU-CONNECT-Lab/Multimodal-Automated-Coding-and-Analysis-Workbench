@@ -75,6 +75,12 @@ def on_kept_frames(camera: MediaFile, spans: list[tuple[float, float]]) -> list[
     return narrowed
 
 
+def taken_frame(camera: MediaFile, moment: float) -> int:
+    """The camera's frame extract_frame takes for a moment: the first from half a frame before it."""
+    # fps counts frames per second of the recording's clock, so the moment is not first put on the file's own
+    return max(math.ceil((moment - camera.offset_s) * camera.fps - 0.5 - 1e-9), 0)
+
+
 def nearest_frame_cut(camera: MediaFile, moment: float, cuts) -> bool:
     """Whether the frame nearest the moment, the one taken for it, lies in a stretch cut out."""
     from macaw.project.cuts import in_cuts
@@ -83,9 +89,7 @@ def nearest_frame_cut(camera: MediaFile, moment: float, cuts) -> bool:
         return False
     if not camera.fps:
         return bool(in_cuts([moment], cuts)[0])
-    # as extract_frame picks it: the first frame from half a frame before the moment
-    frame = max(math.ceil((moment - camera.offset_s) * camera.fps - 0.5 - 1e-9), 0)
-    return bool(in_cuts([frame / camera.fps + camera.offset_s], cuts)[0])
+    return bool(in_cuts([taken_frame(camera, moment) / camera.fps + camera.offset_s], cuts)[0])
 
 
 def read_borrowed(path: Path) -> dict[str, str]:

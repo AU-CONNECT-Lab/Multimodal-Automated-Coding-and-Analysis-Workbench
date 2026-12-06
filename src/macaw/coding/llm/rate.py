@@ -578,7 +578,8 @@ class RatingExtractor(Extractor):
         moments = sorted({taken_at for key, (taken_at, _) in at.items() if key not in blacked})
         length = video_length(camera.frames_path)
         kept = kept_said = None
-        if settings.keep:
+        # with no frame to take, as where the excerpts mark nothing of the recording, there is nobody to keep
+        if settings.keep and moments:
             taken, kept, kept_said = self._keep_people(source, camera, crop, cut.margin, moments, at, where, workspace, length)
         else:
             taken = take_frames(camera, moments, crop, settings.long_side, workspace / "frames", length)

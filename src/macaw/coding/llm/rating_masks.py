@@ -3,7 +3,6 @@ and joints by the image model of objects.tracker, and everything else painted mi
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,7 +18,7 @@ from macaw.project.recording import MediaFile, Recording
 KEPT_NAME = "frames_kept.parquet"
 GREY = 128
 # raised when how the outlines are found changes, so the versions that keep people take their frames again
-MASK_VERSION = "1"
+MASK_VERSION = "2"
 # share each side of a body's joint box is widened by before the model is given it
 WIDEN = {"sam3": 0.3, "sam2": 0.1, "edgetam": 0.3}
 # share of a body's height an outline is grown by, so that hair and the edges of clothes stay
@@ -44,10 +43,11 @@ class Body:
 
 
 def frame_at(camera: MediaFile, moment: float) -> int:
-    """The camera's frame extract_frame takes for a moment: the first from half a frame before it."""
+    from macaw.coding.llm.rating_frames import taken_frame
+
     if not camera.fps:
         raise UnreadableMediaError(f"{camera.name}: no frame rate, so its frames cannot be matched to the people's joints")
-    return max(math.ceil(camera.own_time(moment) * camera.fps - 0.5 - 1e-9), 0)
+    return taken_frame(camera, moment)
 
 
 def named_joints(config: MacawConfig, recording: Recording, camera: MediaFile, start: float, end: float) -> dict[str, pd.DataFrame]:
@@ -275,5 +275,6 @@ def kept_told(table: pd.DataFrame, parts: dict[float, str], model: str) -> list[
         said += [f"{int(counts[RANGE])} kept by the person's range over the part as no frame within {BORROW_S:g} s had them"] if counts.get(RANGE) else []
         said += [f"{int(counts[NOT_SEEN])} not kept as the person is not seen in the part"] if counts.get(NOT_SEEN) else []
         said += [f"{int(counts[OUTSIDE])} outside the picture"] if counts.get(OUTSIDE) else []
-        told.append((part, f"{frames} frames, {len(rows)} people in them: " + ", ".join(said)))
+        people = rows["subject_id"].nunique()
+        told.append((part, f"{frames} frames of {people} {'person' if people == 1 else 'people'}, {len(rows)} in all: " + ", ".join(said)))
     return told
