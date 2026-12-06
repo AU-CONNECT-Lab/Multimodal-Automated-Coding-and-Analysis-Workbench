@@ -1,7 +1,7 @@
 // The Overview page: the workflow drawing, and pointing at and folding the grid's squares.
 (function () {
   const NS = 'http://www.w3.org/2000/svg';
-  const LEFT = 100, PAD = 16, GAP = 8, MIN_COL = 124;
+  const LEFT = 100, PAD = 16, GAP = 8, MIN_COL = 124, LINE = 14.5;
   let data = null, drawnFor = null;
 
   function el(name, attrs, parent) {
@@ -27,15 +27,17 @@
     const colW = Math.max(MIN_COL, Math.floor((box.clientWidth - LEFT - 12) / (maxDepth + 1)));
     const width = LEFT + colW * (maxDepth + 1) + 12, nodeW = colW - 18;
     const svg = el('svg', { width, class: 'flow' }, box);
-    // labels are measured as drawn, so a long name breaks onto a second line instead of running out of its box
+    // labels are measured as drawn, so a long name breaks onto more lines instead of running out of its box
     const probe = el('g', { class: 'node' }, svg);
     const measure = (text, cls) => { const t = el('text', cls ? { class: cls } : {}, probe); t.textContent = text; const w = t.getComputedTextLength(); t.remove(); return w; };
     const wrap = (text, room) => {
-      if (measure(text) <= room) return [text];
-      const words = text.split(' ');
-      let first = words.shift();
-      while (words.length && measure(first + ' ' + words[0]) <= room) first += ' ' + words.shift();
-      return words.length ? [first, words.join(' ')] : [first];
+      const lines = [];
+      let line = '';
+      for (const word of text.split(' ')) {
+        const longer = line ? `${line} ${word}` : word;
+        if (line && measure(longer) > room) { lines.push(line); line = word; } else line = longer;
+      }
+      return [...lines, line];
     };
     const at = {};
     let y = 0;
@@ -45,7 +47,7 @@
       const stack = {};
       for (const n of nodes) {
         const room = nodeW - 30 - (n.issue ? measure(String(n.issue[0]), 'issue') + 10 : 0);
-        const lines = wrap(n.label, room), h = lines.length > 1 ? 40 : 28;
+        const lines = wrap(n.label, room), h = lines.length > 1 ? 40 + LINE * (lines.length - 2) : 28;
         const top = stack[n.depth] ?? y + PAD;
         at[n.id] = { x: LEFT + n.depth * colW, y: top, h, lines };
         stack[n.depth] = top + h + GAP;
@@ -76,9 +78,9 @@
       el('title', {}, g).textContent = n.tip;
       el('rect', { class: 'box', x: p.x, y: p.y, width: nodeW, height: p.h, rx: n.check ? Math.min(14, p.h / 2) : 6 }, g);
       el('circle', { class: `mark ${n.state}`, cx: p.x + 13, cy: p.y + (p.h > 30 ? 12.5 : p.h / 2), r: n.check ? 4.2 : 5 }, g);
-      const lineY = p.h > 30 ? [p.y + 16.5, p.y + 31] : [p.y + 18.5];
-      p.lines.forEach((line, k) => { el('text', { x: p.x + 24, y: lineY[k] }, g).textContent = line; });
-      if (n.issue) el('text', { class: `issue ${n.issue[1]}`, x: p.x + nodeW - 9, y: lineY[0], 'text-anchor': 'end' }, g).textContent = n.issue[0];
+      const lineY = (k) => (p.h > 30 ? p.y + 16.5 + LINE * k : p.y + 18.5);
+      p.lines.forEach((line, k) => { el('text', { x: p.x + 24, y: lineY(k) }, g).textContent = line; });
+      if (n.issue) el('text', { class: `issue ${n.issue[1]}`, x: p.x + nodeW - 9, y: lineY(0), 'text-anchor': 'end' }, g).textContent = n.issue[0];
       g.addEventListener('click', () => open(n.href));
     }
     svg.addEventListener('mouseover', (event) => {
