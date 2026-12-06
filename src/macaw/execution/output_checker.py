@@ -41,6 +41,11 @@ def load_rules(path: Path) -> list[OutputRule]:
         for entry in entries or []:
             if "pattern" not in entry:
                 raise ConfigValidationError(f"{path}: a rule for {extractor} has no pattern")
+            if not str(entry["pattern"]).strip() or Path(str(entry["pattern"])).anchor:
+                raise ConfigValidationError(
+                    f"{path}: the pattern of a rule for {extractor} is to name files inside a recording's folder, "
+                    f"such as features/{extractor}.parquet (got {entry['pattern']!r})"
+                )
             unknown = set(entry) - {"pattern", "min_size_kb", "min_count", "optional"}
             if unknown:
                 raise ConfigValidationError(
@@ -85,7 +90,7 @@ def check_task(
 
 def _matches(folder: Path, pattern: str) -> list[Path]:
     # most rules name one file, looked at directly rather than searched for; _files_under drops it when absent
-    if any(char in pattern for char in "*?["):
+    if any(char in pattern for char in "*?[") or pattern.endswith(("/", "\\")):
         return sorted(folder.glob(pattern))
     return [folder / pattern]
 

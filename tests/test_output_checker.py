@@ -52,6 +52,11 @@ class TestLoading:
         with pytest.raises(ConfigValidationError, match="no pattern"):
             load_rules(rules_file({"prep.media": [{"min_count": 2}]}))
 
+    @pytest.mark.parametrize("pattern", ["", " ", "/srv/x.parquet"])
+    def test_a_pattern_outside_the_recordings_folder_is_refused(self, rules_file, pattern):
+        with pytest.raises(ConfigValidationError, match="inside a recording's folder"):
+            load_rules(rules_file({"prep.media": [{"pattern": pattern}]}))
+
     def test_an_unknown_key_is_refused(self, rules_file):
         """A typo would otherwise be accepted and never checked."""
         with pytest.raises(ConfigValidationError, match="min_sizes_kb"):
@@ -124,6 +129,11 @@ class TestChecking:
         root = recording_dir({"features/prep.media.parquet": 10, "features/asr.parquet": 10})
         rules = [OutputRule(extractor="x", pattern="features", min_count=2)]
         assert check_task(root, "x", rules, "rec1:x").complete
+
+    def test_a_pattern_ending_in_a_slash_takes_only_a_folder(self, recording_dir):
+        root = recording_dir({"features/x.parquet": 10})
+        assert not check_task(root, "x", [OutputRule(extractor="x", pattern="features/x.parquet/")], "rec1:x").complete
+        assert check_task(root, "x", [OutputRule(extractor="x", pattern="features/")], "rec1:x").complete
 
     def test_the_task_id_is_carried_through(self, recording_dir):
         root = recording_dir({})
