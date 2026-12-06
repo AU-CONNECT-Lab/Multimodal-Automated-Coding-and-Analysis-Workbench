@@ -22,7 +22,7 @@ Measurement in the recording itself
 A known value
 : `scale: {per_px: 0.11}` for everyone, or `scale: {per_px_by_role: {child: 0.12, parent: 0.09}}` for each participant's position, in the project's unit per pixel. A value written this way takes precedence over any measurement.
 
-To measure, open *Pixels to centimetres* (or to the unit chosen) on the Review page, stop the player on a frame where the object is in view (or choose a calibration clip in the card's corner), click the two ends of the object, enter its length, state whose position it was, and press **Save this measurement**. Measuring two or three times is recommended; the spread of the measurements shows how precise the clicks are.
+To measure, choose *Measure a length* on the *Frames* tab of the Review page, pause the player on a frame where the object is in view (or choose a calibration clip under *Measured on*), click the two ends of the object on it, enter its length under the time strip, state whose position it was, and press **Save this measurement**; the card *Pixels to centimetres* (or to the unit chosen) lists the measurements. Measuring two or three times is recommended; the spread of the measurements shows how precise the clicks are.
 
 The results remain in pixels. `macaw export` adds every pixel measure a second time in the project's unit, with `_cm`, `_m` or `_in` appended to its name, and writes a file beside the table with each recording's scale for each participant.
 

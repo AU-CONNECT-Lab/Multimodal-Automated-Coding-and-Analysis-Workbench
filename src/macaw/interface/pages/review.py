@@ -42,8 +42,14 @@ GAZE_RANDOM, GAZE_GRAPH = "gaze-random", "gaze-graph"
 SCALE_AT_WRAP = "scale-at-wrap"
 # the scale is measured where the player stands, unless a calibration clip is chosen
 PLAYING = "playing"
-# a frame's graph takes no room until there is a frame
+# a frame's graph takes no room until there is a frame; with one it fills the player it lies on
 HIDDEN = {"display": "none"}
+LAYER = {"height": "100%"}
+# the tools a paused player is clicked with: Who is who opens the first, Frames the one chosen of the rest (assets/stage.js)
+NAMES, OBJECTS, SCALE, GAZE = "names", "objects", "scale", "gaze"
+FRAME_TOOLS = ((OBJECTS, "Where things start"), (SCALE, "Measure a length"), (GAZE, "Who looks where"))
+STAGE_TOOL = "stage-chosen"
+PAUSE_HINT = "Pause the player to click on the frame."
 GAZE_T, GAZE_NOTE, GAZE_PICK = "gaze-t", "gaze-note", "gaze-pick"
 OBJECT_GRAPH, OBJECT_NOTE, OBJECT_PICK = "object-graph", "object-note", "object-pick"
 # the point clicked on a thing, and the camera and time of the frame it was clicked on
@@ -218,7 +224,8 @@ def player_box(config, rid: str, camera: str, at_s: float | None = None):
     try:
         found = playing(config, rid, camera)
     except Exception as error:   # a file that cannot be read is said, not drawn
-        return ui.note(str(error), "bad")
+        layers, under = stage_parts(config, rid, camera)
+        return html.Div([ui.note(str(error), "bad"), html.Div(layers, className="stage"), *under], className="player-wrap bare", **{"data-camera": camera})
     window = [found.own_time(t) for t in found.window] if found.window else None
     start = found.own_time(at_s) if at_s is not None else first_moment(tuple(window) if window else None, found.duration_s)
     path = current_preview(config, rid, camera)
@@ -228,6 +235,7 @@ def player_box(config, rid: str, camera: str, at_s: float | None = None):
         lanes=marks_shown(config, rid, found.own_time),
     )
     timing = dcc.Store(id=_one(TIMING), data={"offset_s": found.offset_s, "clock_scale": found.clock_scale})
+    layers, under = stage_parts(config, rid, camera)
     if path is None:
         return html.Div([
             timing,
@@ -235,30 +243,72 @@ def player_box(config, rid: str, camera: str, at_s: float | None = None):
                 ui.button("Make a copy to play here", {"type": ACT, "action": "prepare", "target": camera}, primary=True, icon_name="play"),
                 _button("Make copies of every recording", "prepare-all"),
             ], className="buttons make-copy"),
+            html.Div(layers, className="stage"),
             strip,
-        ])
+            *under,
+        ], className="player-wrap bare", **{"data-camera": camera})
     notes = [] if found.sound == camera else [f"Sound from {found.sound}."]
     if not found.aligned:
         notes.append("Not aligned yet: times are the camera's own until prep.media has run.")
     return html.Div([
         timing,
-        html.Video(src=f"{file_url(path)}?v={int(path.stat().st_mtime)}", id=PLAYER, preload="metadata", className="player"),
+        html.Div([html.Video(src=f"{file_url(path)}?v={int(path.stat().st_mtime)}", id=PLAYER, preload="metadata", className="player"), *layers], className="stage"),
         strip,
         *([ui.note(" ".join(notes))] if notes else []),
-    ], className="player-wrap")
+        *under,
+    ], className="player-wrap", **{"data-camera": camera})
+
+
+def stage_parts(config, rid: str, camera: str) -> tuple[list, list]:
+    """What each tool draws over the paused player, and what goes under its strip: the tools' controls, with a choice
+    among those of the Frames tab (assets/stage.js)."""
+    recording = build_recording(rid, config)
+    layout = layout_for(config, create=False)
+    tools = {
+        NAMES: _names_tool(config, rid, camera), OBJECTS: _objects_tool(config, recording),
+        SCALE: _scale_tool(config, layout, recording), GAZE: _gaze_tool(config, recording),
+    }
+    present = {key: parts for key, parts in tools.items() if parts is not None}
+    choices = [{"label": label, "value": key} for key, label in FRAME_TOOLS if key in present]
+    chooser = [html.Div(dcc.RadioItems(
+        choices, choices[0]["value"], id=_one(STAGE_TOOL), inline=True, persistence=True, persistence_type="session", className="on-frame",
+    ), className="stage-chooser")] if choices else []
+    return [layer for layer, _ in present.values() if layer is not None], [*chooser, *(row for _, row in present.values())]
+
+
+def _tool(key: str, graph, note, controls: list, stores: list = ()):
+    """A tool's frame over the player, and its row under the strip: what the frame says, then its controls."""
+    layer = html.Div(graph, className="stage-layer", **{"data-tool": key}) if graph is not None else None
+    hint = [html.Div(PAUSE_HINT, className="stage-hint")] if graph is not None else []
+    row = html.Div([note, *hint, *controls, *stores], className="stage-tool drawn" if graph is not None else "stage-tool", **{"data-tool": key})
+    return layer, row
+
+
+def _frame_graph(kind: str, rid: str):
+    return dcc.Graph(id={"type": kind, "key": rid}, figure=scale_figure(None, []), config={"displayModeBar": False}, responsive=True, style=HIDDEN)
+
+
+def _names_tool(config, rid: str, camera: str):
+    from macaw.interface.pages import naming
+
+    people = naming.cameras_of(config, rid)
+    if not people:
+        return None
+    if not people.get(camera):
+        return _tool(NAMES, None, html.Div(ui.note(f"Nobody is read on {camera}; play another camera to name people."), className="stage-note"), [])
+    graph, pick, stores = naming.on_player(config, rid, camera, people[camera])
+    buttons = html.Div([
+        _button("Save the names", "name-people", primary=True),
+        _button("Clear this camera's names", "clear-names"),
+        _button("Ignore this area", "ignore-area"),
+    ], className="buttons")
+    return _tool(NAMES, graph, html.Div(id=naming.NOTE, className="stage-note"), [pick, buttons], stores)
 
 
 def names_box(config, rid: str, camera: str, people: list[str]):
     from macaw.interface.pages import naming
 
-    if not people:
-        return ui.note(f"Nobody is read on {camera}; play another camera to name people.")
-    side = html.Div([
-        _button("Save the names", "name-people", primary=True),
-        _button("Clear this camera's names", "clear-names"),
-        _button("Ignore this area", "ignore-area"),
-    ], className="buttons")
-    return naming.editor(config, rid, camera, people, _take_back, _take_back_area, side=[side])
+    return naming.kept(config, rid, camera, people, _take_back, _take_back_area) if people else None
 
 
 def _people_on_camera(config, layout, results, recording, camera: str | None):
@@ -300,7 +350,8 @@ def _people_on_camera(config, layout, results, recording, camera: str | None):
         editor,
         html.Div([html.Span("Review frames", className="small-caps"), _button("Draw review frames", "render", small=True)], className="sub-head"),
         html.Div(thumbs, className="thumbs"),
-        desc="Stop the player where everyone is in view, then click each person.",
+        desc="Pause the player where everyone is in view and click each person on it.",
+        **{"data-tool": NAMES},
     )
 
 
@@ -536,13 +587,44 @@ def lines_file(config_path: Path, rid: str, picks: dict[str, str]) -> Path:
     return path
 
 
+def _scale_sources(config, layout, recording) -> tuple[list[dict], str | None]:
+    """Where a length can be measured, the camera playing or a calibration clip, and which is chosen first."""
+    videos = [item for item in recording.media if item.kind == "video"]
+    clips = calibration_clips(config)
+    clip = config.scale.calibration
+    sources = ([{"label": "the camera playing", "value": PLAYING}] if videos else []) + [{"label": f"calibration clip {name}", "value": CLIP + name} for name in clips]
+    if not sources:
+        return [], None
+    own = read_measurements(layout.scale_path(recording.recording_id))
+    return sources, CLIP + clip if not own and clip in clips else sources[0]["value"]
+
+
+def _scale_tool(config, layout, recording):
+    rid, units = recording.recording_id, config.project.units
+    sources, chosen = _scale_sources(config, layout, recording)
+    if not sources:
+        return None
+    key = {"key": rid}
+    picker = dcc.Dropdown(sources, chosen, id={"type": SCALE_VIDEO, **key}, clearable=False, searchable=False, className="picker small")
+    controls = [
+        ui.field("Measured on", picker) if len(sources) > 1 else html.Div(picker, hidden=True),
+        html.Div(ui.field("At (s) of the clip", dcc.Input(id={"type": SCALE_AT, **key}, type="number", min=0, value=0, debounce=True)),
+                 id={"type": SCALE_AT_WRAP, **key}, style=None if chosen.startswith(CLIP) else HIDDEN),
+        ui.field(f"Length ({units})", dcc.Input(id={"type": SCALE_LENGTH, **key}, type="number", min=0)),
+        ui.field("What it is", dcc.Input(id={"type": SCALE_OBJECT, **key}, placeholder="ruler")),
+        ui.field("Whose place", dcc.Dropdown([EVERYONE, *config.project.roles], EVERYONE, id={"type": SCALE_PERSON, **key}, clearable=False, className="picker small")),
+        _button("Save this measurement", "set-scale", primary=True),
+    ]
+    stores = [dcc.Store(id={"type": SCALE_POINTS, **key}, data=[]), dcc.Store(id={"type": SCALE_FRAME, **key}, data=None)]
+    return _tool(SCALE, _frame_graph(SCALE_GRAPH, rid), html.Div(id={"type": SCALE_NOTE, **key}, className="stage-note"), controls, stores)
+
+
 def _scale(config, layout, recording):
     from macaw.project.room import CM_PER_UNIT, UNIT_NAMES
 
     rid, units = recording.recording_id, config.project.units
-    videos = sorted(item.name for item in recording.media if item.kind == "video")
     clips = calibration_clips(config)
-    if not videos and not clips:
+    if not _scale_sources(config, layout, recording)[0]:
         return None
     own = read_measurements(layout.scale_path(rid))
     clip = config.scale.calibration
@@ -563,10 +645,6 @@ def _scale(config, layout, recording):
         status = ui.note(f"Exports use {scale.describe()}.", "ok")
     if clip is None and clips:
         status = [status, ui.note(f"To use a calibration clip for this recording, write scale: {{calibration: name}} in project.yaml, or in recordings/{rid}.yaml for this one.")]
-    key = {"key": rid}
-    sources = ([{"label": "the camera playing", "value": PLAYING}] if videos else []) + [{"label": f"calibration clip {name}", "value": CLIP + name} for name in clips]
-    chosen = CLIP + clip if not own and clip in clips else sources[0]["value"]
-    picker = dcc.Dropdown(sources, chosen, id={"type": SCALE_VIDEO, **key}, clearable=False, searchable=False, className="quiet")
     remove = [_button("Remove this recording's measurements", "clear-scale")] if own else []
     remove += [_button(f"Remove the measurements of {clip}", "clear-scale", CLIP + clip)] if from_clip else []
     return ui.card(
@@ -575,71 +653,54 @@ def _scale(config, layout, recording):
             ["Measured on", "At (s)", "Whose place", "What", "Length", "Pixels", f"{units} per pixel", "By"], rows,
             numeric={"At (s)", "Length", "Pixels", f"{units} per pixel"},
         ) if rows else None,
-        html.Div([
-            dcc.Graph(id={"type": SCALE_GRAPH, **key}, figure=scale_figure(None, []), config={"displayModeBar": False}, style=HIDDEN),
-            html.Div([
-                ui.note("A scale holds only at the object's distance from the camera, so measure where each person sits.", "warn"),
-                *(status if isinstance(status, list) else [status]),
-                html.Div(ui.field("At (s) of the clip", dcc.Input(id={"type": SCALE_AT, **key}, type="number", min=0, value=0, debounce=True)),
-                         id={"type": SCALE_AT_WRAP, **key}, className="toolbar", style=None if chosen.startswith(CLIP) else HIDDEN),
-                html.Div(id={"type": SCALE_NOTE, **key}),
-                html.Div(
-                    [
-                        ui.field(f"Length ({units})", dcc.Input(id={"type": SCALE_LENGTH, **key}, type="number", min=0)),
-                        ui.field("What it is", dcc.Input(id={"type": SCALE_OBJECT, **key}, placeholder="ruler")),
-                        ui.field("Whose place", dcc.Dropdown([EVERYONE, *config.project.roles], EVERYONE, id={"type": SCALE_PERSON, **key}, clearable=False, className="picker small")),
-                    ],
-                    className="toolbar",
-                ),
-                html.Div([_button("Save this measurement", "set-scale", primary=True), *remove], className="buttons"),
-            ], className="frame-controls"),
-        ], className="frame-side"),
-        dcc.Store(id={"type": SCALE_POINTS, **key}, data=[]),
-        dcc.Store(id={"type": SCALE_FRAME, **key}, data=None),
-        desc="Click the two ends of something of known length.",
-        actions=quiet_pick("on", picker) if len(sources) > 1 else html.Div(picker, hidden=True),
+        ui.note("A scale holds only at the object's distance from the camera, so measure where each person sits.", "warn"),
+        *(status if isinstance(status, list) else [status]),
+        html.Div(remove, className="buttons") if remove else None,
+        desc="On the paused player, click the two ends of something of known length.",
+        **{"data-tool": SCALE},
     )
 
 
+def _gaze_tool(config, recording):
+    from macaw.project.gaze_labels import UNSURE
+
+    rid = recording.recording_id
+    if not any(item.kind == "video" for item in recording.media):
+        return None
+    roles = list(config.project.roles)
+    key = {"key": rid}
+    choices = {person: [role for role in roles if role != person] + list(config.objects.names) + ["elsewhere", UNSURE] for person in roles}
+    controls = [
+        *(ui.field(f"{person} looks at", dcc.Dropdown(choices[person], None, id={"type": GAZE_PICK, "key": person}, className="picker small")) for person in roles),
+        _button("Save what they look at", "label-gaze", primary=True),
+        html.Button(id={"type": GAZE_RANDOM, **key}, className="icon-button icon-dice", title="Go to a moment at random"),
+    ]
+    return _tool(GAZE, _frame_graph(GAZE_GRAPH, rid), html.Div(id={"type": GAZE_NOTE, **key}, className="stage-note"), controls, [dcc.Store(id={"type": GAZE_T, **key}, data=None)])
+
+
 def _gaze(config, layout, recording):
-    from macaw.project.gaze_labels import UNSURE, read_labels
+    from macaw.project.gaze_labels import read_labels
     from macaw.qc.checks import check_gaze_labels
 
     rid = recording.recording_id
-    videos = sorted(item.name for item in recording.media if item.kind == "video")
-    if not videos:
+    if not any(item.kind == "video" for item in recording.media):
         return None
     labels = read_labels(layout.gaze_labels_path(rid))
-    roles = list(config.project.roles)
     counts = {(label.subject, label.target): 0 for label in labels}
     for label in labels:
         counts[(label.subject, label.target)] += 1
     rows = [[person, target, str(n)] for (person, target), n in sorted(counts.items())]
     checked = check_gaze_labels(recording, config, RecordingResults(layout, rid)).warnings if labels else []
-    key = {"key": rid}
-    choices = {person: [role for role in roles if role != person] + list(config.objects.names) + ["elsewhere", UNSURE] for person in roles}
     return ui.card(
         "Where people look",
-        ui.table(["Who", "Looks at", "Frames"], rows, numeric={"Frames"}, fit=True) if rows else None,
+        ui.table(["Who", "Looks at", "Frames"], rows, numeric={"Frames"}, fit=True) if rows else ui.note("Nothing said yet."),
         *[ui.note(f"{item.subject_id}: {item.message}", "warn" if item.severity == "warn" else "ok") for item in checked],
-        html.Div([
-            dcc.Graph(id={"type": GAZE_GRAPH, **key}, figure=scale_figure(None, []), config={"displayModeBar": False}, style=HIDDEN),
-            html.Div([
-                html.Div(id={"type": GAZE_NOTE, **key}),
-                html.Div(
-                    [ui.field(f"{person} looks at", dcc.Dropdown(choices[person], None, id={"type": GAZE_PICK, "key": person}, className="picker small")) for person in roles],
-                    className="toolbar",
-                ),
-                html.Div([_button("Save what they look at", "label-gaze", primary=True)], className="buttons"),
-            ], className="frame-controls"),
-        ], className="frame-side"),
-        dcc.Store(id={"type": GAZE_T, **key}, data=None),
-        desc="Say whom or what each person looks at.",
-        actions=html.Button(id={"type": GAZE_RANDOM, **key}, className="icon-button icon-dice", title="Go to a moment at random"),
+        desc="On the paused player, say whom or what each person looks at.",
+        **{"data-tool": GAZE},
     )
 
 
-def gaze_frame(config_path: Path, rid: str, video: str, at_s: float):
+def gaze_frame(config_path: Path, rid: str, video: str, at_s: float, meta: dict | None = None):
     """The frame with each person's head box and name drawn on it, and a note; or why not."""
     from macaw.extractors.prep import apply_prep_timing
     from macaw.extractors.video.gaze.heads import head_boxes
@@ -655,7 +716,7 @@ def gaze_frame(config_path: Path, rid: str, video: str, at_s: float):
     except Exception:   # before prep.media there are no people to draw anyway
         pass
     item = next(item for item in recording.media if item.name == video)
-    figure = scale_figure(uri, [])
+    figure = scale_figure(uri, [], meta)
     if keypoints.empty or not item.fps:
         return figure, ui.note("Run pose first to see whose head is whose on the frame.")
     frame = round((at_s - item.offset_s) * item.fps)
@@ -703,27 +764,33 @@ def _objects(config, layout, recording):
                 camera, name, html.Span(starts_at) if starts_at else "", entry["from"], share, gap, status,
                 _button("Forget", "object-clear", f"{camera}|{name}", small=True) if spoken else "",
             ])
-    key = {"key": rid}
     keep_all = [_button("Keep the starts found by name", "object-keep")] if found_by_name else []
     return ui.card(
         "Things followed",
         ui.table(["Camera", "Thing", "Starts at (s)", "From", "In view", "Longest out of view (s)", "Status", ""], rows, numeric={"In view", "Longest out of view (s)"})
         if rows else ui.note("Not followed yet: the next run finds them by name."),
-        html.Div([
-            dcc.Graph(id={"type": OBJECT_GRAPH, **key}, figure=scale_figure(None, []), config={"displayModeBar": False}, style=HIDDEN),
-            html.Div([
-                html.Div(id={"type": OBJECT_NOTE, **key}),
-                html.Div([ui.field("Thing", dcc.Dropdown(names, names[0] if len(names) == 1 else None, id={"type": OBJECT_PICK, **key}, className="picker small"))], className="toolbar"),
-                html.Div([_button("Start it here", "object-start", primary=True), _button("Not on this camera", "object-not-here"), *keep_all], className="buttons"),
-            ], className="frame-controls"),
-        ], className="frame-side"),
-        dcc.Store(id={"type": OBJECT_POINT, **key}, data=None),
-        dcc.Store(id={"type": OBJECT_T, **key}, data=None),
-        desc="Check where each thing starts; to start one elsewhere, click on it.",
+        html.Div(keep_all, className="buttons") if keep_all else None,
+        desc="Check where each thing starts; to start one elsewhere, pause the player on it and click it.",
+        **{"data-tool": OBJECTS},
     )
 
 
-def object_frame(config_path: Path, rid: str, camera: str, at_s: float):
+def _objects_tool(config, recording):
+    names = list(config.objects.names)
+    if not names:
+        return None
+    rid = recording.recording_id
+    key = {"key": rid}
+    controls = [
+        ui.field("Thing", dcc.Dropdown(names, names[0] if len(names) == 1 else None, id={"type": OBJECT_PICK, **key}, className="picker small")),
+        _button("Start it here", "object-start", primary=True),
+        _button("Not on this camera", "object-not-here"),
+    ]
+    stores = [dcc.Store(id={"type": OBJECT_POINT, **key}, data=None), dcc.Store(id={"type": OBJECT_T, **key}, data=None)]
+    return _tool(OBJECTS, _frame_graph(OBJECT_GRAPH, rid), html.Div(id={"type": OBJECT_NOTE, **key}, className="stage-note"), controls, stores)
+
+
+def object_frame(config_path: Path, rid: str, camera: str, at_s: float, meta: dict | None = None):
     """The frame with each thing's outline as followed there and each start found by name on it, and a note; or why not."""
     import plotly.graph_objects as go
 
@@ -741,7 +808,7 @@ def object_frame(config_path: Path, rid: str, camera: str, at_s: float):
     except Exception:   # before prep.media there is nothing followed to draw anyway
         pass
     item = next(item for item in recording.media if item.name == camera)
-    figure = scale_figure(uri, [])
+    figure = scale_figure(uri, [], meta)
     path = objects_file(config, rid)
     if not item.fps or not path.is_file():
         return figure, ui.note("Nothing followed yet. Click on a thing, pick its name and press Start it here.")
@@ -870,11 +937,19 @@ def _decoded_once(key: tuple, decode) -> str:
 
 
 def graph_style(figure):
-    return None if figure.data else HIDDEN
+    return LAYER if figure.data else HIDDEN
 
 
-def scale_figure(uri: str | None, points: list):
+def on_player(time: dict) -> dict:
+    """The player's moment a frame is drawn for, so assets/stage.js lays it over that moment alone."""
+    return {"camera": time["camera"], "own": time["own"]}
+
+
+def scale_figure(uri: str | None, points: list, meta: dict | None = None):
+    """meta: the moment the frame lies over on the player, or fixed for a calibration clip's, shown whatever plays."""
     import plotly.graph_objects as go
+
+    from macaw.interface.pages.naming import fit_frame, jpeg_size
 
     figure = go.Figure()
     if uri:
@@ -887,8 +962,10 @@ def scale_figure(uri: str | None, points: list):
     figure.update_layout(
         margin={"l": 0, "r": 0, "t": 0, "b": 0}, showlegend=False, dragmode=False,
         xaxis={"visible": False}, yaxis={"visible": False, "scaleanchor": "x"},
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=520 if uri else 40,
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
+    if uri and meta:
+        fit_frame(figure, *jpeg_size(base64.b64decode(uri.split(",", 1)[1])), meta)
     return figure
 
 
@@ -1040,8 +1117,9 @@ def body(config_path: Path, rid: str | None, camera: str | None = None):
     cards = {
         "who": [_people_on_camera(own, layout, results, recording, camera), _voices(own, layout, recording), _lines(own, layout, recording)],
         "offsets": [_offsets(config, layout, rid)],
+        # in the order the player's tools are chosen in
         "frames": [
-            _model_look(config, layout, rid), _scale(own, layout, recording), _gaze(own, layout, recording), _objects(own, layout, recording),
+            _model_look(config, layout, rid), _objects(own, layout, recording), _scale(own, layout, recording), _gaze(own, layout, recording),
         ],
         "coding": [
             _speech_acts(own, layout, recording, acts), _coding(layout, rid),
@@ -1263,7 +1341,13 @@ def register(app, config_path: Path) -> None:
             const trigger = window.dash_clientside.callback_context.triggered_id;
             const video = document.getElementById('""" + PLAYER + """');
             if (!trigger || !(clicks || []).some(Boolean)) { return window.dash_clientside.no_update; }
-            const moved = window.macawStrip && window.macawStrip.seek(parseFloat(trigger.t), !!video);
+            // a time in the card of a tool on the player stops there, for its frame to be clicked on, rather than playing on
+            const button = [...document.querySelectorAll('#review-body .seek')].find((b) => { try { return JSON.parse(b.id).t === trigger.t; } catch (e) { return false; } });
+            const tool = button && button.closest('.card[data-tool]');
+            const still = !!tool && !!video;
+            if (tool && window.macawStage) { window.macawStage.show(tool.dataset.tool); }
+            if (still) { video.pause(); }
+            const moved = window.macawStrip && window.macawStrip.seek(parseFloat(trigger.t), !!video && !still);
             if (!video) {
                 // nothing to play yet: bring back the card where the copy is made
                 const play = document.getElementById('review-play'), make = play && play.querySelector('.make-copy');
@@ -1274,7 +1358,7 @@ def register(app, config_path: Path) -> None:
             if (moved) { return parseFloat(trigger.t); }
             const t = parseFloat(trigger.t), own = timing && timing.length ? (t - timing[0].offset_s) / timing[0].clock_scale : t;
             video.currentTime = Math.max(own, 0);
-            video.play();
+            if (!still) { video.play(); }
             return t;
         }""",
         Output(SEEKED, "data"), Input({"type": SEEK, "t": ALL}, "n_clicks"), State({"type": TIMING, "key": ALL}, "data"),
@@ -1310,11 +1394,11 @@ def register(app, config_path: Path) -> None:
         State({"type": SCALE_POINTS, "key": MATCH}, "data"),
         State({"type": SCALE_FRAME, "key": MATCH}, "data"),
     )
-    def scale_frame(click, video, at, time, points, uri):
-        figure, *rest = _scale_frame(click, video, at, time, points, uri)
+    def scale_frame(click, video, at, time, points, frame):
+        figure, *rest = _scale_frame(click, video, at, time, points, frame)
         return figure, no_update if figure is no_update else graph_style(figure), *rest, None if video.startswith(CLIP) else HIDDEN
 
-    def _scale_frame(click, video, at, time, points, uri):
+    def _scale_frame(click, video, at, time, points, frame):
         trigger = ctx.triggered_id
         playing = video == PLAYING
         if trigger is not None and trigger["type"] == TIME and not playing:
@@ -1325,15 +1409,17 @@ def register(app, config_path: Path) -> None:
             source, moment = (time["camera"], time["t"]) if playing else (video, float(at or 0.0))
             uri, problem = frame_uri(config_path, ctx.outputs_list[0]["id"]["key"], source, moment)
             note = ui.note(problem, "warn") if problem else ui.note("Click one end of the object, then the other.")
-            return scale_figure(uri, []), [], uri, note
-        if not uri or not click:
+            # a calibration clip's frame is not the player's, so it is shown whatever the player stands on
+            meta = on_player(time) if playing else {"fixed": True}
+            return scale_figure(uri, [], meta), [], {"uri": uri, "meta": meta}, note
+        if not frame or not frame.get("uri") or not click:
             return no_update, no_update, no_update, no_update
         points = clicked(points, click)
         if len(points) == 1:
-            return scale_figure(uri, points), points, no_update, ui.note("Now click the other end.")
+            return scale_figure(frame["uri"], points, frame["meta"]), points, no_update, ui.note("Now click the other end.")
         (x1, y1), (x2, y2) = points
         note = ui.note(f"{((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5:.1f} pixels between the two ends. Type the length and save, or click again to start over.")
-        return scale_figure(uri, points), points, no_update, note
+        return scale_figure(frame["uri"], points, frame["meta"]), points, no_update, note
 
     @app.callback(
         Output({"type": GAZE_GRAPH, "key": MATCH}, "figure"),
@@ -1345,7 +1431,7 @@ def register(app, config_path: Path) -> None:
     def show_gaze_frame(time):
         if not time:
             return no_update, no_update, no_update, no_update
-        figure, note = gaze_frame(config_path, ctx.outputs_list[0]["id"]["key"], time["camera"], time["t"])
+        figure, note = gaze_frame(config_path, ctx.outputs_list[0]["id"]["key"], time["camera"], time["t"], on_player(time))
         return figure, graph_style(figure), time["t"], note
 
     @app.callback(
@@ -1369,7 +1455,7 @@ def register(app, config_path: Path) -> None:
             return with_point(figure, point), no_update, point, no_update, note
         if not time:
             return no_update, no_update, no_update, no_update, no_update
-        figure, note = object_frame(config_path, ctx.outputs_list[0]["id"]["key"], time["camera"], time["t"])
+        figure, note = object_frame(config_path, ctx.outputs_list[0]["id"]["key"], time["camera"], time["t"], on_player(time))
         return figure, graph_style(figure), None, {"camera": time["camera"], "t": time["t"]}, note
 
     app.clientside_callback(

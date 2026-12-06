@@ -111,29 +111,30 @@ def areas_kept(config, camera: str, take_back=None):
     ])
 
 
-def editor(config, rid: str, camera: str, people: list[str], take_back=None, take_back_area=None, side=()):
-    """The frame of the camera where the Review player stands, with whom a click names on it; side goes beside the frame."""
+def kept(config, rid: str, camera: str, people: list[str], take_back=None, take_back_area=None):
+    """The clicks and areas kept for the camera, as the card under the Review player lists them."""
+    return html.Div(
+        [saved(config, rid, camera, people, analysed(config, rid, camera), take_back), areas_kept(config, camera, take_back_area)],
+        className="naming",
+    )
+
+
+def on_player(config, rid: str, camera: str, people: list[str]):
+    """The camera's frame to click on, drawn over the paused Review player; the people to click; what the clicks keep."""
     options = [{"label": swatch(person, people), "value": person} for person in people]
     options.append({"label": html.Span([html.Span(className="swatch area"), "area to ignore"], className="person"), "value": AREA})
     part = analysed(config, rid, camera)
-    return html.Div(
-        [
-            saved(config, rid, camera, people, part, take_back),
-            areas_kept(config, camera, take_back_area),
-            html.Div([
-                html.Div(
-                    [dcc.RadioItems(options, people[0] if people else None, id=PERSON, inline=True, className="on-frame"),
-                     dcc.Graph(id=GRAPH, figure=marks_figure(None, {}, people), config={"displayModeBar": False})],
-                    className="frame-wrap",
-                ),
-                html.Div([html.Div(id=NOTE), *side], className="frame-controls"),
-            ], className="frame-side"),
-            dcc.Store(id=MARKS, data={}),
-            dcc.Store(id=CORNERS, data=[]),
-            dcc.Store(id=FRAME, data=None),
-            dcc.Store(id=WINDOW, data=list(part) if part else None),
-        ],
-        className="naming",
+    graph = dcc.Graph(id=GRAPH, figure=marks_figure(None, {}, people), config={"displayModeBar": False}, responsive=True, style={"height": "100%"})
+    pick = dcc.RadioItems(options, people[0] if people else None, id=PERSON, inline=True, className="on-frame")
+    stores = [dcc.Store(id=MARKS, data={}), dcc.Store(id=CORNERS, data=[]), dcc.Store(id=FRAME, data=None), dcc.Store(id=WINDOW, data=list(part) if part else None)]
+    return graph, pick, stores
+
+
+def fit_frame(figure, width: int, height: int, meta: dict):
+    """The axes on the picture's edges, so the frame lies on the player's picture; meta tells assets/stage.js the moment
+    it shows and its size, to set the axes again once it is shown at the player's size."""
+    return figure.update_layout(
+        meta={**meta, "width": width, "height": height}, xaxis={"range": [-0.5, width - 0.5]}, yaxis={"range": [height - 0.5, -0.5]},
     )
 
 
@@ -278,9 +279,9 @@ def marks_figure(frame: dict | None, marks: dict[str, list[float]], people: list
     figure.update_layout(
         margin={"l": 0, "r": 0, "t": 0, "b": 0}, showlegend=False, dragmode=False,
         xaxis={"visible": False}, yaxis={"visible": False, "scaleanchor": "x"},
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=520 if frame else 40,
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
     )
-    return figure
+    return fit_frame(figure, frame["width"], frame["height"], {"camera": frame["camera"], "own": frame["at"]}) if frame else figure
 
 
 def marked(marks: dict, person: str, click: dict, frame: dict) -> dict:

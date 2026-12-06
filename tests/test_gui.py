@@ -199,6 +199,37 @@ def test_a_calibration_clip_is_offered_and_measured_for_every_recording_that_nam
     assert problem is None and uri.startswith("data:image/jpeg;base64,")
 
 
+def test_each_tool_lies_on_the_player_with_its_controls_under_it_and_the_cards_keep_their_tables(project):
+    project.write_text(project_file.with_values(project.read_text(encoding="utf-8"), {"objects.names": ["ball"]}), encoding="utf-8")
+    body = review.body(project, "003")
+    player, cards = text_of(body[0]), text_of(body[1:])
+    for tool in (review.NAMES, review.OBJECTS, review.SCALE, review.GAZE):
+        assert f'"className": "stage-layer", "data-tool": "{tool}"' in player and f'"data-tool": "{tool}"' in cards
+    for part in ("names-graph", review.SCALE_GRAPH, review.GAZE_GRAPH, review.OBJECT_GRAPH, "Save the names", "Start it here", "Save this measurement", "Save what they look at"):
+        assert part in player and part not in cards
+    assert player.index("Where things start") < player.index("Measure a length") < player.index("Who looks where")
+    assert "Things followed" in cards and "Pixels to" in cards and "Where people look" in cards
+
+
+def test_a_frame_lies_on_the_picture_and_says_which_moment_it_shows():
+    import base64
+    import io
+
+    from PIL import Image
+
+    from macaw.interface.pages import naming
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (64, 48)).save(buffer, "JPEG")
+    uri = "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
+    figure = review.scale_figure(uri, [], review.on_player({"camera": "room", "own": 4.5, "t": 5.0}))
+    assert figure.layout.meta == {"camera": "room", "own": 4.5, "width": 64, "height": 48}
+    assert list(figure.layout.xaxis.range) == [-0.5, 63.5] and list(figure.layout.yaxis.range) == [47.5, -0.5]
+    assert review.scale_figure(uri, []).layout.meta is None
+    shown = {"uri": uri, "width": 64, "height": 48, "rid": "003", "camera": "room", "at": 4.5, "detected": None, "areas": []}
+    assert naming.marks_figure(shown, {}, ["parent"]).layout.meta == {"camera": "room", "own": 4.5, "width": 64, "height": 48}
+
+
 def test_two_clicks_mark_the_ends_and_a_third_starts_again():
     click = lambda x, y: {"points": [{"x": x, "y": y}]}
     first = review.clicked([], click(1, 2))
@@ -1381,7 +1412,8 @@ def test_the_naming_frame_follows_where_the_player_stands(project, monkeypatch):
 
     video = project.parent / "raw" / "003" / "room" / "a.mp4"
     run_ffmpeg(["-f", "lavfi", "-i", "color=gray:s=320x240:r=10:d=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video)])
-    shown = text_of(naming.editor(resolve_config(project, recording_id="003"), "003", "room", ["parent", "child"]))
+    graph, pick, stores = naming.on_player(resolve_config(project, recording_id="003"), "003", "room", ["parent", "child"])
+    shown = text_of([graph, pick, *stores])
     assert "on-frame" in shown and "names-timeline" not in shown and "names-at" not in shown
     frame = callback(create_app(project), "..names-graph.figure")
     options = [{"value": "parent"}, {"value": "child"}, {"value": naming.AREA}]
