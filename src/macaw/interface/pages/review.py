@@ -83,13 +83,6 @@ def layout(config_path: Path):
     return html.Div(
         [
             ui.page_head("Review", "What the software decided, for a person to check."),
-            html.Div(
-                [
-                    # kept in this browser, so a person types it once
-                    ui.field("Your name", ui.reviewer_input("review-by")),
-                ],
-                className="toolbar",
-            ),
             ui.name_banner("Type your name at the top of the page: nothing here is saved without it."),
             html.Div(id="review-message", className="page-message"),
             # the page stays in view, faded, while it is drawn again after a save
@@ -1217,7 +1210,7 @@ def register(app, config_path: Path) -> None:
 
     @app.callback(
         Output("url", "href"), Output("review-message", "children", allow_duplicate=True),
-        Input({"type": FURTHER_CUT, "key": ALL}, "n_clicks"), State("review-by", "value"),
+        Input({"type": FURTHER_CUT, "key": ALL}, "n_clicks"), State(ui.REVIEWER, "value"),
         prevent_initial_call=True,
     )
     def cut_further(clicks, by):
@@ -1394,7 +1387,7 @@ def register(app, config_path: Path) -> None:
         Input({"type": UPLOAD, "kind": ALL}, "contents"),
         Input({"type": LINE_AT, "key": ALL}, "data"),
         State({"type": UPLOAD, "kind": ALL}, "filename"),
-        State("review-by", "value"),
+        State(ui.REVIEWER, "value"),
         State({"type": "voice-pick", "label": ALL}, "value"),
         State({"type": "voice-pick", "label": ALL}, "id"),
         State({"type": PICK, "key": ALL}, "value"),

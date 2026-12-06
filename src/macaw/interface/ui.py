@@ -51,9 +51,9 @@ def page_head(title: str, summary=None, actions=None):
     )
 
 
-def reviewer_input(id: str):
-    """The reviewer's name, kept in this browser and the same on every page that asks for it (assets/reviewer.js)."""
-    return dcc.Input(id=id, value="", placeholder="needed to save", persistence=True, persistence_type="local", className="reviewer-name")
+def reviewer_input():
+    """The reviewer's name in the top bar, kept in this browser; the pages that save a decision read it (assets/reviewer.js)."""
+    return dcc.Input(id=REVIEWER, value="", placeholder="needed to save", persistence=True, persistence_type="local", className="reviewer-name")
 
 
 def name_banner(text: str):
@@ -110,6 +110,7 @@ def command_text(argv: list[str]) -> str:
 
 # the recording the one-recording pages show, picked in the header
 RECORDING, PREVIOUS, NEXT = "recording", "recording-previous", "recording-next"
+REVIEWER = "app-reviewer"
 # each recording's checks waiting for a person and the coded units waiting, worked out once per change of page
 WAITING = "people-waiting"
 ONE_RECORDING_PAGES = ("setup", "review", "segments", "signals", "results")

@@ -372,7 +372,7 @@ Coding done by people, in ELAN or another program, can be imported beside the ma
 
 ### Importing
 
-On the Review page, enter a name under *Your name*, select the recording and press **Import your coding (.eaf, .csv, .xlsx)** on the *Your coding* card. Many files can be imported at once from the command line, each file name starting with its recording (for example `dyad01_anna.eaf`):
+Enter a name under *Your name* at the top of the workbench, select the recording on the Review page and press **Import your coding (.eaf, .csv, .xlsx)** on the *Your coding* card. Many files can be imported at once from the command line, each file name starting with its recording (for example `dyad01_anna.eaf`):
 
 ```bash
 macaw import-codes coding/anna --coder anna

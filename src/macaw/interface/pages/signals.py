@@ -25,7 +25,7 @@ from macaw.project.previews import current_recording_preview, loudness, make_rec
 LABEL = "Signals"
 PATH = "/signals"
 PLAYER, STRIP, EDITS, SHOWN = "signals-player", "signals-strip", "signals-edits", "signals-shown"
-ACT, OFFSET, BY = "signals-act", "signals-offset", "signals-by"
+ACT, OFFSET = "signals-act", "signals-offset"
 CHANNELS, MEASURES, CODING = "signals-channels", "signals-measures", "signals-coding"
 COHERENT, STAGE = "signals-coherence", "signals-level"
 STRIP_BOX, OFFSETS_BOX = "signals-strip-box", "signals-offsets-box"
@@ -53,10 +53,6 @@ def layout(config_path: Path):
     return html.Div(
         [
             ui.page_head("Signals", "Other signals, such as fNIRS, under the video: check where each file sits, and mark stretches."),
-            html.Div(
-                [ui.field("Your name", ui.reviewer_input(BY))],
-                className="toolbar",
-            ),
             ui.name_banner("Type your name at the top of the page: offsets and marks are saved with it."),
             html.Div(id="signals-message", className="page-message"),
             dcc.Loading(html.Div(id="signals-body"), delay_show=300, target_components={"signals-body": "children"},
@@ -453,7 +449,7 @@ def register(app, config_path: Path) -> None:
     @app.callback(
         Output("signals-body", "children"), Output("signals-message", "children"),
         Input(ui.SHOWN["signals"], "data"), Input({"type": ACT, "action": ALL, "files": ALL}, "n_clicks"),
-        Input({"type": OFFSET, "files": ALL}, "value"), State(BY, "value"),
+        Input({"type": OFFSET, "files": ALL}, "value"), State(ui.REVIEWER, "value"),
     )
     def update(rid, _acted, _offsets, by):
         trigger = ctx.triggered_id
@@ -495,7 +491,7 @@ def register(app, config_path: Path) -> None:
         Output(OFFSETS_BOX, "children", allow_duplicate=True), Output(STRIP_BOX, "children", allow_duplicate=True),
         Input(EDITS, "data"), State(ui.SHOWN["signals"], "data"),
         State(CHANNELS, "value"), State(MEASURES, "value"), State(CODING, "value"), State(COHERENT, "value"), State(STAGE, "value"),
-        State(BY, "value"),
+        State(ui.REVIEWER, "value"),
         prevent_initial_call=True,
     )
     def edited(edit, rid, pairs, measures, tiers, coherent, stage, by):

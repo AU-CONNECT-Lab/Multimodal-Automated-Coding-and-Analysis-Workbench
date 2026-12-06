@@ -531,11 +531,11 @@ def props_of(component, identity):
 
 def test_your_name_is_taken_as_typed_without_leaving_the_box(project):
     """A file dropped on Import your coding does not move the focus, so a name waiting for it would be lost."""
-    assert not props_of(review.layout(project), "review-by").get("debounce")
+    assert not props_of(build_layout(project), ui.REVIEWER).get("debounce")
 
 
 def test_your_name_starts_blank_is_kept_in_the_browser_and_is_needed_for_a_decision(project, monkeypatch):
-    name = props_of(review.layout(project), "review-by")
+    name = props_of(build_layout(project), ui.REVIEWER)
     assert name["value"] == "" and name["persistence"] is True and name["persistence_type"] == "local"
     update = review_update(create_app(project))
     pressed = {"type": review.ACT, "action": "accept-offset", "target": "mic"}
@@ -1687,7 +1687,12 @@ def test_the_pages_that_keep_a_name_with_what_they_save_ask_for_it_alike(project
 
     for page in (review, segments, signals):
         shown = text_of(page.layout(project))
-        assert '"className": "named-page"' in shown and "name-banner" in shown and "reviewer-name" in shown and "page-message" in shown
+        assert '"className": "named-page"' in shown and "name-banner" in shown and "page-message" in shown
+        assert "reviewer-name" not in shown
+    # one box in the top bar for them all, and the project's path only where the pointer rests on its name
+    whole = text_of(build_layout(project.resolve()))
+    assert whole.count("reviewer-name") == 1 and f'"title": {json.dumps(str(project.resolve()))}' in whole
+    assert f"recordings · {project.resolve()}" not in whole and f"recording · {project.resolve()}" not in whole
     # what changes no decision is all a page does without a name
     assert review.UNNAMED == {"render", "look", "transcript-check", "transcript-export", "prepare", "prepare-all"}
 

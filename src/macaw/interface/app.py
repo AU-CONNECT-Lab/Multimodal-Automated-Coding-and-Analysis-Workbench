@@ -86,14 +86,16 @@ def _picker(recordings: list[str]):
     )
 
 
-def _header(title: str, subtitle: str, *, folder: Path | None = None, tabs=TABS, recordings: list[str] | None = None):
+def _header(title: str, subtitle: str, *, path: Path, folder: Path | None = None, tabs=TABS, recordings: list[str] | None = None, reviewer: bool = False):
     return html.Header(
         [
             html.Div(
                 [
-                    html.Span(title, className="title"),
+                    html.Span(title, className="title", title=str(path)),
                     html.Span(subtitle, className="subtitle"),
                     _picker(recordings or []),
+                    # one name for every page that saves a decision with it
+                    *([html.Div(ui.field("Your name", ui.reviewer_input()), className="reviewer-box")] if reviewer else []),
                     html.Div(
                         [
                             *([ui.button("Open folder", "app-open-folder", icon_name="open", title=str(folder))] if folder else []),
@@ -128,7 +130,7 @@ def build_layout(config_path: Path, *, local: bool = True):
         return html.Div(
             [
                 dcc.Location(id="url"),
-                _header(config_path.parent.name, str(config_path), folder=config_path.parent if local else None),
+                _header(config_path.parent.name, "", path=config_path, folder=config_path.parent if local else None),
                 html.Main([ui.note(str(error), "bad"), html.Div(settings.layout(config_path), id="page-settings", className="page shown")]),
             ]
         )
@@ -137,8 +139,8 @@ def build_layout(config_path: Path, *, local: bool = True):
     return html.Div(
         [
             dcc.Location(id="url"),
-            _header(config.project.name, f"{count} recording{'s' if count != 1 else ''} · {config_path}",
-                    folder=config_path.parent if local else None, tabs=shown_tabs(config), recordings=recordings),
+            _header(config.project.name, f"{count} recording{'s' if count != 1 else ''}", path=config_path,
+                    folder=config_path.parent if local else None, tabs=shown_tabs(config), recordings=recordings, reviewer=True),
             html.Main([html.Div(page.layout(config_path), id=f"page-{page.LABEL.lower()}", className="page") for page in PAGES]),
             *[dcc.Store(id=store) for store in ui.SHOWN.values()],
             dcc.Store(id=ui.WAITING),

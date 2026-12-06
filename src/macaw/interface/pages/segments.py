@@ -20,7 +20,6 @@ from macaw.project.segments import Segment, remove_segment, seconds_text, segmen
 LABEL = "Segments"
 PLAYER = "segments-player"
 ACT, STRIP, EDITS, SHOWN, TABLE = "segments-act", "segments-strip", "segments-edits", "segments-shown", "segments-table"
-BY = "segments-by"
 CUTS = "segments-cuts"
 # the lanes a person edits on the strip, named in each change sent back
 SEGMENTS, MARKS = "segs", "marks"
@@ -32,10 +31,6 @@ def layout(config_path: Path):
             ui.page_head(
                 "Segments",
                 "Name parts of a recording, such as free play, to have every measure within each, and mark moments to export.",
-            ),
-            html.Div(
-                [ui.field("Your name", ui.reviewer_input(BY))],
-                className="toolbar",
             ),
             ui.name_banner("Type your name at the top of the page: marks are saved with it."),
             html.Div(id="segments-message", className="page-message"),
@@ -320,7 +315,7 @@ def register(app, config_path: Path) -> None:
     @app.callback(
         Output(TABLE, "children"), Output(CUTS, "children"), Output(SHOWN, "data"),
         Output("segments-message", "children", allow_duplicate=True),
-        Input(EDITS, "data"), State(ui.SHOWN["segments"], "data"), State(BY, "value"),
+        Input(EDITS, "data"), State(ui.SHOWN["segments"], "data"), State(ui.REVIEWER, "value"),
         prevent_initial_call=True,
     )
     def edited(edit, rid, by):
