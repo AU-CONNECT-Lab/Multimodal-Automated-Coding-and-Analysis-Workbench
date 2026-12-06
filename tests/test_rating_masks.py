@@ -334,3 +334,8 @@ class TestReports:
         assert [shot["caption"] for shot in other["shots"]] == [f"{t:.1f} s: child kept by the range, parent outlined" for t in (10, 15, 20)]
         assert outlined["reason"] == "rating seen: everyone outlined, 2 of 2" and len(outlined["shots"]) == 2
         assert all((page.parent / shot["href"]).is_file() for shot in other["shots"] + outlined["shots"])
+        # frames lent by another recording are told at its time, named
+        crop = __import__("json").loads((folder / "frames_crop.json").read_text(encoding="utf-8")) | {"from_recording": "r9"}
+        (folder / "frames_crop.json").write_text(__import__("json").dumps(crop), encoding="utf-8")
+        other, _ = _kept_frames(config, layout_for(config), "r1", page)
+        assert other["shots"][0]["caption"] == "r9 at 10.0 s: child kept by the range, parent outlined"

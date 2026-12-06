@@ -795,6 +795,7 @@ def _kept_frames(config: MacawConfig, layout, recording_id: str, page: Path) -> 
     """For each rating that keeps the people, as the model was shown them: the frames where someone was kept by a box or
     a range rather than an outline, and a few outlined."""
     from macaw.coding.llm.rate import RATE_STEP
+    from macaw.coding.llm.rating_frames import CROP_NAME
     from macaw.coding.llm.rating_masks import BOX, KEPT_FRAMES, KEPT_NAME, NOT_SEEN, OUTLINE, OUTSIDE, RANGE
 
     said = {OUTLINE: "outlined", BOX: "kept by the widened box", RANGE: "kept by the range", NOT_SEEN: "not seen", OUTSIDE: "outside the picture"}
@@ -804,10 +805,13 @@ def _kept_frames(config: MacawConfig, layout, recording_id: str, page: Path) -> 
         if not (folder / KEPT_NAME).is_file() or not (folder / KEPT_FRAMES).is_dir():
             continue
         frames = list(pd.read_parquet(folder / KEPT_NAME).groupby("file", sort=False))
+        # frames lent by another recording are of its time, not this one's
+        lender = json.loads((folder / CROP_NAME).read_text(encoding="utf-8")).get("from_recording") if (folder / CROP_NAME).is_file() else None
+        whose = f"{lender} at " if lender else ""
 
         def shown(file, rows):
             people = ", ".join(f"{row.subject_id} {said.get(row.kept, row.kept)}" for row in rows.itertuples())
-            return {"href": _href(folder / KEPT_FRAMES / file, page), "caption": f"{rows['t'].iloc[0]:.1f} s: {people}"}
+            return {"href": _href(folder / KEPT_FRAMES / file, page), "caption": f"{whose}{rows['t'].iloc[0]:.1f} s: {people}"}
 
         other = [shown(*frame) for frame in frames if frame[1]["kept"].isin([BOX, RANGE]).any()]
         outlined = [frame for frame in frames if (frame[1]["kept"] == OUTLINE).all()]
