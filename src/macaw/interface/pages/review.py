@@ -1163,10 +1163,11 @@ def _tabs(rid: str, cards: dict[str, list], waiting: list[tuple[str, str]], unit
         if not present and not held:
             continue
         if held:
-            # in plain words: the cards below hold the buttons the commands in a check's message stand for
+            # in plain words: the cards below hold the buttons the commands in a check's message stand for;
+            # with no card to act on, as before the files are aligned, the commands are the way on
             present.insert(0, ui.card("Waiting for a person", html.Ul([
                 html.Li([ui.pill("waiting", "warn"), html.Span([
-                    html.B(step_labels.label(gate)), html.Span(ui.with_code(getattr(message, "plain", message)), className="value"),
+                    html.B(step_labels.label(gate)), html.Span(ui.with_code(getattr(message, "plain", message) if present else str(message)), className="value"),
                 ], className="what")], title=gate)
                 for gate, message in held
             ], className="status-list")))
