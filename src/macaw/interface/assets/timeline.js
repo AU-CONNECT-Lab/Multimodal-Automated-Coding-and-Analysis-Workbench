@@ -647,25 +647,59 @@
     pin();
   }
 
-  // a player slot whose video is mostly under the tabs pins its card small there, keeping its height in the page
+  // the corner window's distance from the right and bottom of the window, kept between visits
+  const SPOT = 'macaw-player-spot', EDGE = 8;
+  const tabsBottom = () => { const bar = document.getElementById('topbar'); return bar ? bar.getBoundingClientRect().bottom : 0; };
+  function savedSpot() { try { return JSON.parse(localStorage.getItem(SPOT)) || { right: 16, bottom: 16 }; } catch { return { right: 16, bottom: 16 }; } }
+  // where the window may stand: inside the page's window and below the tabs
+  function placeAt(card, right, bottom) {
+    const view = document.documentElement, r = card.getBoundingClientRect();
+    right = clamp(right, EDGE, Math.max(EDGE, view.clientWidth - r.width - EDGE));
+    bottom = clamp(bottom, EDGE, Math.max(EDGE, view.clientHeight - r.height - tabsBottom() - EDGE));
+    Object.assign(card.style, { right: `${right}px`, bottom: `${bottom}px` });
+    return { right, bottom };
+  }
+
+  // a player slot wholly under the tabs puts its card in a window in a corner, keeping its height in the page unseen
   function pin() {
     const bar = document.getElementById('topbar');
-    const top = bar ? bar.getBoundingClientRect().bottom : 0;
+    const top = tabsBottom();
     // where a video held under the tabs sticks, as the tabs' height differs between styles
     if (bar) document.documentElement.style.setProperty('--topbar-bottom', `${bar.offsetHeight}px`);
     document.querySelectorAll('.player-slot').forEach((slot) => {
       const card = slot.firstElementChild, was = slot.classList.contains('away');
       if (!card) return;
-      if (!was) slot.dataset.full = slot.offsetHeight;
+      if (!was) { slot.dataset.full = slot.offsetHeight; slot.dataset.card = card.offsetHeight; }
       const full = +slot.dataset.full || 0, r = slot.getBoundingClientRect();
-      const away = !!slot.querySelector('video.player') && slot.offsetParent !== null && r.top + full * 0.6 < top;
+      const away = !!slot.querySelector('video.player') && slot.offsetParent !== null && r.top + (+slot.dataset.card || full) < top;
       if (away !== was) { slot.classList.toggle('away', away); slot.style.height = away ? `${full}px` : ''; }
-      if (away) Object.assign(card.style, { top: `${top}px`, left: `${r.left}px`, width: `${r.width}px` });
-      else if (was) Object.assign(card.style, { top: '', left: '', width: '' });
+      if (away) { const spot = savedSpot(); placeAt(card, spot.right, spot.bottom); }
+      else if (was) Object.assign(card.style, { right: '', bottom: '' });
     });
   }
   addEventListener('scroll', pin, { passive: true });
   addEventListener('resize', pin);
+
+  // the corner window moves by its head, the camera picker in it aside
+  document.addEventListener('pointerdown', (e) => {
+    const head = e.target.closest('.player-slot.away > .card > .card-head');
+    if (!head || e.button !== 0 || e.target.closest('.actions')) return;
+    const card = head.parentElement, r = card.getBoundingClientRect(), view = document.documentElement;
+    const dx = e.clientX - r.left, dy = e.clientY - r.top;
+    let spot = null;
+    e.preventDefault();
+    head.setPointerCapture(e.pointerId);
+    const move = (m) => { spot = placeAt(card, view.clientWidth - (m.clientX - dx) - r.width, view.clientHeight - (m.clientY - dy) - r.height); };
+    const end = () => {
+      head.removeEventListener('pointermove', move);
+      head.removeEventListener('pointerup', end);
+      head.removeEventListener('pointercancel', end);
+      if (spot) try { localStorage.setItem(SPOT, JSON.stringify(spot)); } catch { /* the window stays where it is for this visit */ }
+    };
+    head.addEventListener('pointermove', move);
+    head.addEventListener('pointerup', end);
+    head.addEventListener('pointercancel', end);
+  });
 
   // every page stays in the document, so the strip meant is the first on the page showing
   const first = () => [...strips.values()].find((api) => api.root.isConnected && api.root.offsetParent !== null);

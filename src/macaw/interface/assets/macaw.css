@@ -553,14 +553,18 @@ table.standing .cell { width: var(--cell); height: var(--cell); }
 /* Review page: a wide recording picker, the player that stays in view, times that play from there */
 .picker.wide { min-width: 22rem; }
 #review-play .player { max-height: 28vh; }
-/* scrolled past its place, the player shrinks to its strip and a small picture under the tabs */
+/* scrolled past its place, the player becomes a window in a corner, moved by its head (assets/timeline.js) */
 .player-slot { display: flow-root; }
-.player-slot.away > .card { position: fixed; z-index: 5; margin: 0; border-radius: 0 0 var(--radius-card) var(--radius-card); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3); }
-.player-slot.away .card-head, .player-slot.away .player-wrap > .note { display: none; }
-.player-slot.away .card-body { padding-top: 0.6rem; padding-bottom: 0.6rem; }
-.player-slot.away .player-wrap { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 0 1.1rem; align-items: center; }
-.player-slot.away .player-wrap .player { width: 11rem; height: 6.2rem; max-height: none; object-fit: contain; background: #000; border-radius: 8px; }
-.player-slot.away .time-strip { margin: 0; }
+.player-slot.away > .card { position: fixed; z-index: 5; margin: 0; width: min(28rem, calc(100vw - 2rem)); box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35); }
+.player-slot.away .card-head { padding: 0.35rem 0.9rem; cursor: move; touch-action: none; }
+.player-slot.away .card-head h2 { font-size: 0.9rem; }
+.player-slot.away .card-head p, .player-slot.away .player-wrap > .note { display: none; }
+.player-slot.away .card-body { padding: 0.6rem 0.9rem; }
+.player-slot.away .player-wrap .player { width: 100%; max-height: 40vh; object-fit: contain; background: #000; border-radius: 8px; }
+.player-slot.away .time-strip { margin: 0.3rem 0 0; }
+.player-slot.away .strip-lanes { margin: 0 0.5rem; }
+.player-slot.away .strip-lane { grid-template-columns: 0 minmax(0, 1fr); }
+.player-slot.away .strip-name { visibility: hidden; }
 /* Results In 3D: the recording's copy beside the 3D, the time strip under both */
 .three-d { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 1.5rem; align-items: center; }
 .three-d:not(:has(.time-strip)) { display: block; }
