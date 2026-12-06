@@ -719,7 +719,9 @@
   };
 
   let pending = 0;
-  new MutationObserver(() => { clearTimeout(pending); pending = setTimeout(scan, 60); })
+  // a strip's own drawing inside it changes nothing a scan reads, and scanning draws it again, so it is passed over
+  const drawn = (m) => m.type === 'childList' && m.target.nodeType === 1 && m.target.closest('.time-strip');
+  new MutationObserver((list) => { if (list.every(drawn)) return; clearTimeout(pending); pending = setTimeout(scan, 60); })
     .observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-strip', 'open'] });
   document.addEventListener('toggle', () => { clearTimeout(pending); pending = setTimeout(scan, 60); }, true);
   document.addEventListener('keydown', (e) => {
