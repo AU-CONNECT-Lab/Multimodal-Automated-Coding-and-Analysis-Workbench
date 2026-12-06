@@ -4,6 +4,7 @@ Every button stands for a `macaw` command, shown next to it."""
 from __future__ import annotations
 
 import base64
+import json
 import math
 import os
 import tempfile
@@ -24,6 +25,7 @@ from macaw.interop.coding_files import SUFFIXES as CODING_SUFFIXES
 from macaw.project.layout import layout_for
 from macaw.project.recording import build_recording
 from macaw.project.scale import HAND, calibration_clips, clip_frame, read_measurements, recording_scale
+from macaw.project.status import SPEECH_ACTS
 from macaw.qc.checks import RecordingResults
 from macaw.qc.look import RIGHT, WRONG, describe, read_checks, read_look, summary, to_check, verdict
 from macaw.store.annotations import read_annotations
@@ -1141,7 +1143,7 @@ TABS = (
     ("who", "Who is who", ("pose.review", "text.review", "text.lines")),
     ("offsets", "Offsets", ("align.review", "signals.review")),
     ("frames", "Frames", ("objects.review",)),
-    ("coding", "Coding", ()),
+    ("coding", "Coding", (SPEECH_ACTS,)),
     ("notes", "Notes", ()),
 )
 # a check of the project's own, with no card here, waits under the last tab
@@ -1168,13 +1170,15 @@ def _tabs(rid: str, cards: dict[str, list], waiting: list[tuple[str, str]], unit
                 ], className="what")], title=gate)
                 for gate, message in held
             ], className="status-list")))
-        shown.append((key, name, gates, len(held) + (units if key == "coding" else 0), present))
+        # a check of the project's own is named here too, so a link to it finds this tab
+        checks = [*gates, *sorted({gate for gate, _ in held} - set(gates))]
+        shown.append((key, name, checks, len(held) + (units if key == "coding" else 0), present))
     if not shown:
         return []
     first = next((key for key, _, _, count, _ in shown if count), shown[0][0])
     bar = html.Div([
         html.Button([name, html.Span(str(count) if count else "", className="badge")], className="on" if key == first else None,
-                    **{"data-tab": key, "data-count": count, "data-checks": " ".join(gates)})
+                    **{"data-tab": key, "data-count": count, "data-checks": json.dumps(gates)})
         for key, name, gates, count, _ in shown
     ], className="tab-bar", **{"data-rid": rid})
     panels = [html.Div(present, className="tab-panel open" if key == first else "tab-panel", **{"data-tab": key}) for key, _, _, _, present in shown]

@@ -1803,6 +1803,19 @@ def test_review_tabs_open_the_first_that_waits_and_leave_out_empty_groups():
     assert review._tabs("003", {key: [None] for key in cards}, [], 0) == []
 
 
+def test_a_tab_names_every_check_a_link_may_ask_it_for():
+    import json
+
+    from macaw.project.status import SPEECH_ACTS
+
+    cards = {key: [review.ui.card(key, "x")] for key, _, _ in review.TABS}
+    bar, *_ = review._tabs("003", cards, [("lab.extra check", "look at it")], 3)
+    named = {button.to_plotly_json()["props"]["data-tab"]: json.loads(button.to_plotly_json()["props"]["data-checks"]) for button in bar.children}
+    # the speech acts square and a check of the project's own, whose names may hold a space
+    assert SPEECH_ACTS in named["coding"] and named["notes"] == ["lab.extra check"]
+    assert overview.check_href(SPEECH_ACTS, "003") == "/review?recording=003&check=speech+acts"
+
+
 def test_what_waits_is_listed_in_plain_words_without_the_commands():
     from macaw.extractors.base import Pending
 
