@@ -429,24 +429,24 @@ class TestFindingAgain:
         return json.loads(result.artifacts["starts.json"].read_text(encoding="utf-8"))["front.mp4"]["ball"]
 
     def test_a_thing_out_of_view_a_while_is_looked_for_by_name_and_started_where_one_is_found(self, run):
-        # out of view from frame 10, looked for each second from 1.9 s, found by name at 2.9 s only
-        boxes = [(6, "ball", (30, 30, 40, 40), 0.9), (29, "ball", (50, 10, 60, 20), 0.8)]
+        # out of view from frame 10, looked for once out of view a second (frames 10 to 19) and each second after, found by name at 3 s only
+        boxes = [(6, "ball", (30, 30, 40, 40), 0.9), (30, "ball", (50, 10, 60, 20), 0.8)]
         finder, tracker, result = run(["ball"], boxes, gone=(10, 41))
-        assert finder.looked == [(19, ("ball",)), (29, ("ball",))]
-        assert tracker.given == [TrackStart("ball", 29, box=(50.0, 10.0, 60.0, 20.0))]
+        assert finder.looked == [(20, ("ball",)), (30, ("ball",))]
+        assert tracker.given == [TrackStart("ball", 30, box=(50.0, 10.0, 60.0, 20.0))]
         rows = pd.read_parquet(result.artifacts["objects.parquet"])
-        assert set(rows.loc[rows["in_view"], "frame"]) == set(range(10)) | set(range(29, 41))
+        assert set(rows.loc[rows["in_view"], "frame"]) == set(range(10)) | set(range(30, 41))
         ball = self.entry(result)
-        assert ball["again"] == [{"frame": 29, "why": "out of view", "box": [50.0, 10.0, 60.0, 20.0], "score": 0.8, "candidates": 1, "followed": True, "t": 2.9}]
+        assert ball["again"] == [{"frame": 30, "why": "out of view", "box": [50.0, 10.0, 60.0, 20.0], "score": 0.8, "candidates": 1, "followed": True, "t": 3.0}]
         assert not any("could be it" in doubt for doubt in ball["doubts"])
 
     def test_several_things_of_its_name_start_none_and_are_left_to_a_person_once(self, run):
-        boxes = [(6, "ball", (30, 30, 40, 40), 0.9), *[(frame, "ball", box, 0.8) for frame in (19, 29) for box in ((50, 10, 60, 20), (5, 40, 15, 50))]]
+        boxes = [(6, "ball", (30, 30, 40, 40), 0.9), *[(frame, "ball", box, 0.8) for frame in (20, 30) for box in ((50, 10, 60, 20), (5, 40, 15, 50))]]
         finder, tracker, result = run(["ball"], boxes, gone=(10, 41), review="flagged")
-        assert tracker.given == [] and [frame for frame, _ in finder.looked] == [19, 29, 39]
+        assert tracker.given == [] and [frame for frame, _ in finder.looked] == [20, 30, 40]
         ball = self.entry(result)
-        assert [(again["frame"], again["candidates"], again["followed"]) for again in ball["again"]] == [(19, 2, False)]
-        assert "2 things could be it where it was looked for again at 1.9 s, after it was out of view" in ball["doubts"]
+        assert [(again["frame"], again["candidates"], again["followed"]) for again in ball["again"]] == [(20, 2, False)]
+        assert "2 things could be it where it was looked for again at 2 s, after it was out of view" in ball["doubts"]
 
     def test_a_thing_found_elsewhere_by_two_checks_in_a_row_is_started_there(self, run):
         # in view throughout; looked at every half second: not found says nothing, found where it is clears, elsewhere twice moves it
@@ -460,19 +460,58 @@ class TestFindingAgain:
         finder, tracker, result = run(["ball"], [(6, "ball", (30, 30, 40, 40), 0.9)], gone=(10, 41), refind_after_s=None)
         assert not hasattr(finder, "looked") and tracker.given == [] and "again" not in self.entry(result)
 
-    def test_following_back_then_on_forgets_what_was_lost_going_back(self):
+    @staticmethod
+    def drive(frames, *, lost_after_s=1.0, check_every_s=None, found=lambda frame: [], started=lambda frame: ()):
+        """Feeds a Refinder at 10 fps: frames are (frame, in view, anew); found gives the boxes the name finds there."""
         from macaw.extractors.video.objects.refind import Refinder
 
-        looked = []
-        nothing = pd.DataFrame(columns=["frame", "label", "x0", "y0", "x1", "y1", "score"])
-        looker = Refinder(lambda picture, names: looked.append(names) or nothing, 10.0, 1.0, None)
-        on, off = np.ones((4, 4), dtype=bool), np.zeros((4, 4), dtype=bool)
-        for frame in [*range(20, -1, -1), *range(20, 41)]:
-            looker.more(frame, None)
-            seen = frame == 20 or frame > 30
-            looker.seen(frame, {"ball": (on if seen else off, 0.9 if seen else 0.1)}, 0.5)
-        # going back it is lost from 19 and looked for at 10 and 0; going on it is in view at 20, lost from 21 and looked for at 30
-        assert looked == [["ball"], ["ball"], ["ball"]]
+        looked, now, given = [], [None], []
+
+        def look(picture, names):
+            looked.append(now[0])
+            return pd.DataFrame([{"frame": 0, "label": "ball", "x0": x0, "y0": y0, "x1": x1, "y1": y1, "score": 0.9}
+                                 for x0, y0, x1, y1 in found(now[0])], columns=["frame", "label", "x0", "y0", "x1", "y1", "score"])
+
+        looker = Refinder(look, 10.0, lost_after_s, check_every_s)
+        mask = np.zeros((40, 40), dtype=bool)
+        mask[0:10, 0:10] = True
+        for frame, shown, anew in frames:
+            now[0] = frame
+            given += [start.frame for start in looker.more(frame, None, anew=anew, started=started(frame))]
+            looker.seen(frame, {"ball": (mask if shown else np.zeros_like(mask), 0.9 if shown else 0.1)}, 0.5)
+        return looked, given, looker.events
+
+    def test_following_back_then_on_forgets_what_was_lost_going_back(self):
+        frames = [(frame, frame == 20, frame == 20) for frame in range(20, -1, -1)] + [(frame, frame == 20 or frame > 30, frame == 20) for frame in range(20, 41)]
+        looked, _, _ = self.drive(frames)
+        # going back it is out of view from 19 and looked for once 10 frames are, at 9; going on, out of view from 21, at 31
+        assert looked == [9, 31]
+
+    def test_a_new_pass_starting_on_the_frame_the_last_one_ended_on_starts_afresh(self):
+        # following back ends on frame 0 with the ball out of view the 10 frames that call for a look; following on starts
+        # there, from its own start, with nothing to look for
+        frames = [(frame, frame == 9, frame == 9) for frame in range(9, -1, -1)] + [(0, True, True)]
+        looked, _, _ = self.drive(frames, lost_after_s=1.0)
+        assert looked == []
+
+    def test_a_thing_in_view_every_frame_is_never_looked_for_however_short_the_wait(self):
+        looked, given, events = self.drive([(frame, True, frame == 0) for frame in range(30)], lost_after_s=0.1)
+        assert looked == [] and given == [] and events == []
+
+    def test_a_thing_given_a_start_on_a_frame_is_not_looked_for_there(self):
+        # out of view from 5 and due a look at 15, where a person's start puts it back in view: their start stands alone
+        frames = [(frame, frame < 5 or frame >= 15, frame == 0) for frame in range(30)]
+        looked, given, _ = self.drive(frames, found=lambda frame: [(20, 20, 30, 30)], started=lambda frame: {"ball"} if frame == 15 else ())
+        assert looked == [] and given == []
+
+    def test_a_check_elsewhere_counts_toward_two_in_a_row_only_while_the_thing_stays_in_view(self):
+        elsewhere = lambda frame: [(20, 20, 30, 30)]
+        # checked from frame 1, once seen, every 5 frames: elsewhere at 1, out of view at 3, elsewhere at 6: not two in a row
+        frames = [(frame, frame != 3, frame == 0) for frame in range(8)]
+        _, given, _ = self.drive(frames, lost_after_s=None, check_every_s=0.5, found=elsewhere)
+        assert given == []
+        _, given, _ = self.drive([(frame, True, frame == 0) for frame in range(8)], lost_after_s=None, check_every_s=0.5, found=elsewhere)
+        assert given == [6]
 
 
 class TestFollowingBack:

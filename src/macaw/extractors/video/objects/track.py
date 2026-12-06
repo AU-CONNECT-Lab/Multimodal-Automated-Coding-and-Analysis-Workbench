@@ -82,7 +82,8 @@ class ObjectTracker(Backend):
         """(frame, {name: (boolean mask the frame's size, 0-1 that it is in view)}) for frames from first to stop - 1, each
         thing followed back from its first start to first and on from there to stop - 1, in any order of frames and with
         a frame at most once per thing; a later start of a thing puts it back where it says. more, where given, is asked
-        with (frame, BGR picture) before each frame is followed for further starts there."""
+        before each frame is followed for further starts there, with (frame, BGR picture, anew=True on the first frame of
+        each pass of following, started=names given a start of their own there)."""
         raise NotImplementedError
 
     def outline_picture(
@@ -387,7 +388,9 @@ class _SamTracker(ObjectTracker):
             started = by_frame.get(index, [])
             if step == 0 and not started:
                 continue
-            started = [*started, *(more(index, image) if more is not None else [])]
+            if more is not None:
+                # a start given for this frame stands: one found by name the same frame would take its place
+                started = [*started, *more(index, image, anew=step == 0, started={start.name for start in started})]
             pixels = processor(images=cv2.cvtColor(image, cv2.COLOR_BGR2RGB), device=device, return_tensors="pt")
             for start in (start for start in started if start.name in ids):
                 prompt = (
@@ -672,7 +675,7 @@ def doubts(entry: dict) -> list[str]:
 @register_extractor
 class ObjectTrackExtractor(Extractor):
     name = "objects.track"
-    version = "0.5.0"
+    version = "0.5.1"
     scale = Scale.FRAME
     group = "objects"
     config_sections = (
@@ -797,6 +800,9 @@ class ObjectTrackExtractor(Extractor):
                     entry.update(followed(seen_at, first, stop, fps, hidden))
                     after = followed(seen_at[seen_at >= entry["frame"]], entry["frame"], stop, fps, hidden)
                     entry["share_after_start"] = round(after["found"] / after["frames"], 3) if after["frames"] else 0.0
+                if "again" in entry:
+                    # looks beside a stretch cut out come first, and following back lists its own last first
+                    entry["again"].sort(key=lambda again: again["frame"])
                 entry["doubts"] = doubts(entry)
                 entry.update(finder=models.finder, tracker=models.tracker)
                 if entry["from"] == NOT_FOUND:
