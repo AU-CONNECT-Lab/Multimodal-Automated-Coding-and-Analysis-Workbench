@@ -137,6 +137,21 @@ class Shot(NamedTuple):
         self.table.loc[unasked, "number"] = pd.NA
         return int(len(self.table.loc[self.table["shown"].astype(bool), ["segment", "t"]].drop_duplicates()))
 
+    def sent_only(self, folder: Path) -> None:
+        """With the people kept: the frames no prompt went out with leave the folder and the table, and each part is told
+        of by those sent; a part or scale left unrated has its frames taken all the same."""
+        sent = self.table[self.table["shown"].astype(bool)]
+        files = set(sent["frame"].dropna())
+        for path in folder.iterdir():
+            if path.name not in files:
+                path.unlink()
+        self.kept.drop(self.kept.index[~self.kept["file"].isin(files)], inplace=True)
+        self.kept.reset_index(drop=True, inplace=True)
+        # each moment is told of under the first part it falls in, as when it was taken
+        parts = dict(sent.sort_values(["segment", "from_t"]).drop_duplicates("from_t")[["from_t", "segment"]].itertuples(index=False))
+        told = kept_told(self.kept, parts, self.crop["kept"]["model"])
+        self.crop["kept"]["parts"] = [{"segment": segment, "said": text} for segment, text in told]
+
     def moments_told(self, asked: set[tuple[str, str]]) -> list[tuple[str, str, str]]:
         """(check, severity, message) on the moments of the (segment, scale) a prompt went out for that show no frame or
         were taken again from the start of the lending recording's part."""
@@ -501,6 +516,8 @@ class RatingExtractor(Extractor):
         if shot is not None:
             asked = {(prompt.segment, prompt.scale.scale if marked is not None else "") for prompt in prompts}
             shown = shot.asked_only(asked)
+            if shot.kept is not None:
+                shot.sent_only(workspace / FRAMES_DIR)
             if shot.told:
                 note("rating_frames", "info", f"{shown} {shot.told}")
             for check, severity, message in shot.moments_told(asked):

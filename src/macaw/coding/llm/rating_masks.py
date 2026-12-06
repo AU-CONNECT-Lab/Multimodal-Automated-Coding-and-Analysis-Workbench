@@ -19,8 +19,8 @@ KEPT_NAME = "frames_kept.parquet"
 # the frames as the model was shown them, named as the file column of KEPT_NAME and the frame column of frames.parquet give
 KEPT_FRAMES = "frames_kept"
 GREY = 128
-# raised when how the outlines are found changes, so the versions that keep people take their frames again
-MASK_VERSION = "3"
+# raised when how the outlines are found or what is kept of them changes, so the versions that keep people run again
+MASK_VERSION = "4"
 # share each side of a body's joint box is widened by before the model is given it
 WIDEN = {"sam3": 0.3, "sam2": 0.1, "edgetam": 0.3}
 # share of a body's height an outline is grown by, so that hair and the edges of clothes stay

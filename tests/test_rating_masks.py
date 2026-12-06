@@ -265,6 +265,23 @@ class TestRun:
         ratings = pd.read_parquet(result.artifacts["ratings.parquet"])
         assert ratings["score"].isna().all() and not server.requests and tracker.asked == [] and tracker.released == 0
 
+    def test_only_frames_sent_to_the_model_are_kept_and_told_of(self, monkeypatch, tmp_path, server):
+        config, _ = self.kept(monkeypatch, tmp_path, server)
+        # flow's stretch has frames but no line, so no prompt goes out with them
+        marked = [("r1", "warmth", 0.0, 8.0), ("r1", "flow", 10.0, 18.0)]
+        pd.DataFrame(marked, columns=["recording", "scale", "start_s", "end_s"]).to_csv(tmp_path / "excerpts.csv", index=False)
+        version = config.coding.ratings["seen"].model_copy(update={"excerpts": tmp_path / "excerpts.csv"})
+        config = config.model_copy(update={"coding": config.coding.model_copy(update={"ratings": {"seen": version}})})
+        result = rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        frames = pd.read_parquet(result.artifacts["frames.parquet"])
+        sent = frames[frames["shown"]]
+        assert set(sent["scale"]) == {"warmth"} and set(frames.loc[~frames["shown"], "scale"]) == {"flow"}
+        table = pd.read_parquet(result.artifacts["frames_kept.parquet"])
+        assert set(table["file"]) == set(sent["frame"]) and set(table["t"]) == set(sent["from_t"])
+        assert sorted(path.name for path in result.artifacts["frames_kept"].iterdir()) == sorted(set(sent["frame"]))
+        [told] = [warning.message for warning in result.warnings if warning.check == "rating_frames_kept"]
+        assert told.startswith(f"the analysed window: {sent['from_t'].nunique()} frames of 2 people")
+
     def test_no_one_named_on_the_camera_stops_the_frames_from_being_all_grey(self, monkeypatch, tmp_path, server):
         from macaw.exceptions import InputNotFoundError
 
