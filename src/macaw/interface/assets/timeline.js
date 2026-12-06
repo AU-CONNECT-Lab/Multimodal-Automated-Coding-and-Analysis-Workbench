@@ -420,7 +420,7 @@
       if (!cfg.ticks) return;
       const found = [];
       document.querySelectorAll(cfg.ticks).forEach((button) => {
-        if (button.closest('details:not([open])')) return;
+        if (button.closest('details:not([open]), .tab-panel:not(.open)')) return;
         let id;
         try { id = JSON.parse(button.id); } catch (e) { return; }
         const card = button.closest('.card'), row = button.closest('tr, figure, .clip');
@@ -707,6 +707,7 @@
     seek: (t, play) => { const api = first(); if (api) api.seekRecording(t, play); return !!api; },
     random: () => { const api = first(); if (api) api.random(); },
     shown: (id, data) => { for (const api of strips.values()) if (api.root.id === id) api.shown(data); },
+    rescan: () => scan(),
   };
 
   let pending = 0;

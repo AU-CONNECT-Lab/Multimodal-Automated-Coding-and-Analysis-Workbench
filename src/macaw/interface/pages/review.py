@@ -905,14 +905,22 @@ def _waiting_acts(config, rid) -> pd.DataFrame:
     return export_review(config, [rid])
 
 
-def _speech_acts(config, layout, recording):
+def _acts_queue(config, layout, rid: str) -> pd.DataFrame | None:
+    """The coded units waiting for a person, or None when nothing was coded by a model."""
+    from macaw.coding.llm.judge import JudgementExtractor
+
+    if not layout.step_annotations_path(rid, JudgementExtractor.name).is_file():
+        return None
+    return _waiting_acts(config, rid)
+
+
+def _speech_acts(config, layout, recording, queue: pd.DataFrame | None):
     from macaw.coding.codebook import read_codebook
     from macaw.coding.llm.judge import NO_USABLE_ANSWER, SAMPLES_NAME, JudgementExtractor, coding_units
 
     rid = recording.recording_id
-    if not layout.step_annotations_path(rid, JudgementExtractor.name).is_file():
+    if queue is None:
         return None
-    queue = _waiting_acts(config, rid)
     desc = "Pick the right code for each unit; the model's is kept beside yours."
     if queue.empty:
         return ui.card("Speech acts", ui.note("No coded unit is waiting for a person.", "ok"), desc=desc)
@@ -998,32 +1006,63 @@ def body(config_path: Path, rid: str | None, camera: str | None = None):
     # the recording as its own settings make it: its setup's devices, its checks and its codebook
     recording = build_recording(rid, own)
     results = RecordingResults(layout, rid)
-    waiting = _waiting(own, recording)
-    parts = [
-        _player(own, build_recording(rid, own), camera),
-        # two short cards side by side rather than each across the page
-        html.Div([
-            ui.card(
-                "Waiting for a person",
-                html.Ul([html.Li([ui.pill("waiting", "warn"), html.Span([html.B(gate), html.Span(ui.with_code(message), className="value")], className="what")]) for gate, message in waiting], className="status-list")
-                if waiting else ui.note("Nothing is waiting on this recording.", "ok"),
-            ),
-            _notes(config, layout, rid),
-        ], className="card-pair"),
-        _offsets(config, layout, rid),
-        _people_on_camera(own, layout, results, recording, camera),
-        _model_look(config, layout, rid),
-        _voices(own, layout, recording),
-        _lines(own, layout, recording),
-        _speech_acts(own, layout, recording),
-        _coding(layout, rid),
-        _scale(resolve_config(config_path, recording_id=rid), layout, recording),
-        _gaze(resolve_config(config_path, recording_id=rid), layout, recording),
-        _objects(own, layout, recording),
-    ]
-    if results.artifact("text.asr", "transcript.parquet") is not None:
-        parts.append(_transcript(config, layout, rid, results.artifact("text.asr", "transcript.parquet")))
-    return [part for part in parts if part is not None]
+    acts = _acts_queue(own, layout, rid)
+    transcript = results.artifact("text.asr", "transcript.parquet")
+    cards = {
+        "who": [_people_on_camera(own, layout, results, recording, camera), _voices(own, layout, recording), _lines(own, layout, recording)],
+        "offsets": [_offsets(config, layout, rid)],
+        "frames": [
+            _model_look(config, layout, rid), _scale(own, layout, recording), _gaze(own, layout, recording), _objects(own, layout, recording),
+        ],
+        "coding": [
+            _speech_acts(own, layout, recording, acts), _coding(layout, rid),
+            _transcript(config, layout, rid, transcript) if transcript is not None else None,
+        ],
+        "notes": [_notes(config, layout, rid)],
+    }
+    return [_player(own, build_recording(rid, own), camera), *_tabs(rid, cards, _waiting(own, recording), 0 if acts is None else len(acts))]
+
+
+# the cards in groups a person takes one at a time: the tab's key, its name, and the checks whose cards it holds
+TABS = (
+    ("who", "Who is who", ("pose.review", "text.review", "text.lines")),
+    ("offsets", "Offsets", ("align.review", "signals.review")),
+    ("frames", "Frames", ("objects.review",)),
+    ("coding", "Coding", ()),
+    ("notes", "Notes", ()),
+)
+# a check of the project's own, with no card here, waits under the last tab
+_ELSEWHERE = TABS[-1][0]
+
+
+def tab_of(gate: str) -> str:
+    return next((key for key, _, gates in TABS if gate in gates), _ELSEWHERE)
+
+
+def _tabs(rid: str, cards: dict[str, list], waiting: list[tuple[str, str]], units: int) -> list:
+    """A bar of tabs, each named with how much waits in it, and a panel of cards for each; the first with something waiting is open (assets/tabs.js)."""
+    shown = []
+    for key, name, gates in TABS:
+        held = [(gate, message) for gate, message in waiting if tab_of(gate) == key]
+        present = [card for card in cards[key] if card is not None]
+        if not present and not held:
+            continue
+        if held:
+            present.insert(0, ui.card("Waiting for a person", html.Ul([
+                html.Li([ui.pill("waiting", "warn"), html.Span([html.B(gate), html.Span(ui.with_code(message), className="value")], className="what")])
+                for gate, message in held
+            ], className="status-list")))
+        shown.append((key, name, gates, len(held) + (units if key == "coding" else 0), present))
+    if not shown:
+        return []
+    first = next((key for key, _, _, count, _ in shown if count), shown[0][0])
+    bar = html.Div([
+        html.Button([name, html.Span(str(count) if count else "", className="badge")], className="on" if key == first else None,
+                    **{"data-tab": key, "data-count": count, "data-checks": " ".join(gates)})
+        for key, name, gates, count, _ in shown
+    ], className="tab-bar", **{"data-rid": rid})
+    panels = [html.Div(present, className="tab-panel open" if key == first else "tab-panel", **{"data-tab": key}) for key, _, _, _, present in shown]
+    return [bar, *panels]
 
 
 def _coding(layout, rid: str):

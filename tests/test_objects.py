@@ -604,7 +604,7 @@ class TestReview:
         assert waiting(project.resolved(), "003") == []
         listed = macaw(project).output
         assert "kept by ann" not in listed and "[clear; kept as found by name by ann, but objects.track ran again" in listed
-        shown = json.dumps(review.body(project.config, "003")[-1].to_plotly_json(), default=lambda item: item.to_plotly_json())
+        shown = json.dumps(review.body(project.config, "003"), default=lambda item: item.to_plotly_json())
         assert "kept by ann" not in shown and "it is elsewhere on the frame kept at 0.6 s" in shown
 
     def test_keeping_leaves_a_start_a_person_changed_before_the_next_run(self, project):
@@ -665,7 +665,7 @@ class TestReviewPage:
         from macaw.interface.pages import review
 
         project.starts({"ball": BALL, "cup": {"from": NOT_FOUND}})
-        shown = json.dumps(review.body(project.config, "003")[-1].to_plotly_json(), default=lambda item: item.to_plotly_json())
+        shown = json.dumps(review.body(project.config, "003"), default=lambda item: item.to_plotly_json())
         assert "Things followed" in shown and "found by name, not looked at yet" in shown and "Keep the starts found by name" in shown
         assert '"t": "0.60"' in shown and "86%" in shown
         frame = {"camera": "room", "t": 1.5}
@@ -677,7 +677,7 @@ class TestReviewPage:
         macaw(project, "--keep")
         macaw(project, "--not-here", "cup", "--camera", "room")
         project.starts({"ball": BALL, "cup": {"from": NOT_HERE}})
-        shown = json.dumps(review.body(project.config, "003")[-1].to_plotly_json(), default=lambda item: item.to_plotly_json())
+        shown = json.dumps(review.body(project.config, "003"), default=lambda item: item.to_plotly_json())
         assert "kept by" in shown and "Forget" in shown and "Keep the starts found by name" not in shown
 
     def test_a_click_puts_one_point_on_the_frame(self):

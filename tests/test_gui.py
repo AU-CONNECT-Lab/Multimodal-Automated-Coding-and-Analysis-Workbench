@@ -1422,7 +1422,7 @@ def test_the_workflow_draws_each_step_after_what_it_needs_and_links_to_it():
     assert flow["lanes"] == ["Prepare", "Speech", "Body"]
     assert [nodes[name]["depth"] for name in steps] == [1, 0, 2, 2]
     assert [nodes[name]["state"] for name in ("prep.media", "pose.detect", "text.asr")] == ["current", "failed", "stale"]
-    assert nodes["align.review"]["check"] and nodes["align.review"]["state"] == "waiting" and nodes["align.review"]["href"] == "/review"
+    assert nodes["align.review"]["check"] and nodes["align.review"]["state"] == "waiting" and nodes["align.review"]["href"] == "/review?check=align.review"
     assert nodes["align.review"]["issue"] == [1, "waiting"] and nodes["pose.detect"]["issue"] == [1, "failed"]
     assert nodes["pose.detect"]["href"] == "/run?step=pose.detect" and nodes["pose.detect"]["label"] == "Find people"
     assert sorted(flow["edges"]) == [["align.review", "prep.media"], ["prep.media", "pose.detect"], ["prep.media", "text.asr"]]
@@ -1704,3 +1704,33 @@ def test_every_pages_message_is_one_a_warning_in_it_stays_in_view_for(project):
         assert all('"className": "page-message"' in box for box in boxes), (page.__name__, boxes)
         found += len(boxes)
     assert found >= 10
+
+
+def test_every_check_has_a_tab_of_its_own_on_the_review_page():
+    from macaw.extractors import get_extractor, list_extractors
+    from macaw.extractors.base import Gate
+
+    gates = [name for name in list_extractors() if isinstance(get_extractor(name), type) and issubclass(get_extractor(name), Gate)]
+    assert gates and all(review.tab_of(name) != review._ELSEWHERE for name in gates)
+    assert review.tab_of("project.own_check") == review._ELSEWHERE
+
+
+def test_review_tabs_open_the_first_that_waits_and_leave_out_empty_groups():
+    card = lambda title: review.ui.card(title, "x")
+    cards = {"who": [card("Who is on camera"), None], "offsets": [None], "frames": [card("Pixels to centimetres")],
+             "coding": [card("Speech acts")], "notes": [card("Notes")]}
+    bar, *panels = review._tabs("003", cards, [("objects.review", "start the cup"), ("lab.extra", "look at it")], 3)
+    buttons = bar.children
+    assert [button.to_plotly_json()["props"]["data-tab"] for button in buttons] == ["who", "frames", "coding", "notes"]
+    assert [button.to_plotly_json()["props"]["data-count"] for button in buttons] == [0, 1, 3, 1]
+    assert [button.className for button in buttons] == [None, "on", None, None]
+    assert [panel.className for panel in panels] == ["tab-panel", "tab-panel open", "tab-panel", "tab-panel"]
+    # what waits is listed at the top of its tab; a check of the project's own waits under Notes
+    assert "start the cup" in text_of(panels[1].children[0]) and "look at it" in text_of(panels[3].children[0])
+    assert review._tabs("003", {key: [None] for key in cards}, [], 0) == []
+
+
+def test_a_check_on_the_overview_opens_its_tab_on_the_review_page():
+    assert overview.check_href("pose.review", "003") == "/review?recording=003&check=pose.review"
+    assert overview.check_href("align.review") == "/review?check=align.review"
+    assert overview.check_href("signals.review", "003") == "/signals?recording=003"

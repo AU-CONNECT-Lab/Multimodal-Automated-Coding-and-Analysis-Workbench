@@ -206,7 +206,7 @@ def workflow_data(found: Standing) -> dict:
             nodes.append({
                 "id": name, "label": column_label(name), "lane": lane, "depth": level[name], "check": is_check, "state": worst,
                 "issue": [stuck, "failed" if counts["failed"] else "waiting"] if stuck else None,
-                "href": check_page(name)[0] if is_check else f"{run.PATH}?{urlencode({'step': name})}",
+                "href": check_href(name) if is_check else f"{run.PATH}?{urlencode({'step': name})}",
                 "tip": f"{column_label(name)} ({name})\n" + "\n".join(
                     f"{count} {(CHECK_TEXT if is_check else run.STATE_TEXT)[state]}" for state, count in counts.most_common()),
             })
@@ -218,6 +218,15 @@ def check_page(step: str) -> tuple[str, str]:
     """The path and name of the page a person makes this check on."""
     page = CHECK_PAGES.get(step, review)
     return f"/{page.LABEL.lower()}", page.LABEL
+
+
+def check_href(step: str, rid: str | None = None) -> str:
+    """The page of a check, on the Review page at the tab holding it."""
+    path = check_page(step)[0]
+    query = {"recording": rid} if rid else {}
+    if path == REVIEW_PATH:
+        query["check"] = step
+    return f"{path}?{urlencode(query)}" if query else path
 
 
 def cell_link(rid: str, step: str, state: str) -> tuple[str, str]:
@@ -232,8 +241,8 @@ def cell_link(rid: str, step: str, state: str) -> tuple[str, str]:
 def _cell(found: Standing, rid: str, name: str, done: bool):
     state = _state(found, rid, name)
     if _is_check(found, name):
-        path, page = check_page(name)
-        href, text, kind = f"{path}?{urlencode({'recording': rid})}", CHECK_TEXT[state], f"cell check {state}"
+        page = check_page(name)[1]
+        href, text, kind = check_href(name, rid), CHECK_TEXT[state], f"cell check {state}"
     else:
         (href, page), text, kind = cell_link(rid, name, state), run.STATE_TEXT[state], f"cell {state}"
     return html.Td(dcc.Link(html.Span(className=kind), href=href), className="c done" if done else "c",

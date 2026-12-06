@@ -565,6 +565,13 @@ table.standing .cell { width: var(--cell); height: var(--cell); }
 .player-slot.away .strip-lanes { margin: 0 0.5rem; }
 .player-slot.away .strip-lane { grid-template-columns: 0 minmax(0, 1fr); }
 .player-slot.away .strip-name { visibility: hidden; }
+/* the cards under the player in tabs, the bar staying under the page's tabs (assets/tabs.js) */
+.tab-bar { position: sticky; top: var(--topbar-bottom, 0); z-index: 4; display: flex; flex-wrap: wrap; gap: 0.2rem; margin: 0 0 1rem; border-bottom: 1px solid var(--rule); background: var(--surface); }
+.tab-bar button { padding: 0.55rem 1rem; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.tab-bar button:hover { color: var(--ink); }
+.tab-bar button.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+.tab-bar .badge { font-weight: 500; }
+.tab-panel:not(.open) { display: none; }
 /* Results In 3D: the recording's copy beside the 3D, the time strip under both */
 .three-d { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 1.5rem; align-items: center; }
 .three-d:not(:has(.time-strip)) { display: block; }
