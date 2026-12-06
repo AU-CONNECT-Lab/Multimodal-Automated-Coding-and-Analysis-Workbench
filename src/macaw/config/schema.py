@@ -555,6 +555,8 @@ class ObjectsSection(_Section):
     tracker_model: str | None = added(default=None)
     device: str = added(default="auto")
     review: Literal["always", "flagged", "skip"] = added(default="always")
+    refind_after_s: float | None = added(default=1.0, gt=0)
+    check_every_s: float | None = added(default=None, gt=0)
     # px of the picture, so each project sets it for its own videos; unset leaves objects.touch out
     touch_px: float | None = added(default=None, ge=0)
 

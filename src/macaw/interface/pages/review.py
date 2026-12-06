@@ -766,8 +766,8 @@ def _objects(config, layout, recording):
                 status = ui.pill(f"kept by {kept.by.split(' ')[0]}" if kept else "clear", "ok")
             share = f"{entry['found'] / entry['frames']:.0%}" if entry.get("frames") else ""
             gap = f"{entry['longest_gap_s']:g}" if entry.get("frames") else ""
-            # where it was looked for again by name beside a stretch cut out, each a time of its own
-            starts_at = [seek(entry["t"]), *[part for again in entry.get("again", []) for part in (" ", seek(again["t"]))]] if "t" in entry else ""
+            # where it was looked for again by name, each a time of its own saying why
+            starts_at = [seek(entry["t"]), *[part for again in entry.get("again", []) for part in (" ", _again(again))]] if "t" in entry else ""
             rows.append([
                 camera, name, html.Span(starts_at) if starts_at else "", entry["from"], share, gap, status,
                 _button("Forget", "object-clear", f"{camera}|{name}", small=True) if spoken else "",
@@ -781,6 +781,13 @@ def _objects(config, layout, recording):
         actions=keep_all or None,
         **{"data-tool": OBJECTS},
     )
+
+
+def _again(again: dict):
+    said = f"looked for again by name: {again['why']}; " + (
+        "followed from here" if again["followed"] else f"{again['candidates']} things could be it, so it was not moved"
+    )
+    return html.Span(seek(again["t"]), title=said)
 
 
 def _objects_tool(config, recording):

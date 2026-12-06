@@ -1650,13 +1650,26 @@ def _followed_things(config) -> str:
         ),
         "skip": "The starting points found by name were used without a person checking them.",
     }[cfg.review]
+    again = ""
+    if cfg.refind_after_s is not None:
+        again += (
+            f" An object out of view for {cfg.refind_after_s:g} s was looked for again by name, every {cfg.refind_after_s:g} s "
+            "until it was back in view, and followed from where it was found when exactly one candidate box was found."
+        )
+    if cfg.check_every_s is not None:
+        again += (
+            f" Every {cfg.check_every_s:g} s an object in view was also looked for by name, and where two looks in a row found "
+            "it elsewhere than the outline followed, in exactly one candidate box, it was followed from there."
+        )
+    if again:
+        again += " Where several candidate boxes were found, the object was not moved and the moment was listed for a person to check."
     return (
         f"Objects named {', '.join(cfg.names)} were located by name with {finder}, taking the highest-scoring "
         f"box (at least {cfg.finder_score:g}) in the first ten seconds in which the object was found, five frames per second "
         "being searched, unless a person clicked on the object at a moment of their choosing. From there each object was "
         f"followed frame by frame as an outline with {tracker}, back to the beginning of the analysed part and on to its end, and "
         f"counted as out of view in frames where the tracker gave "
-        f"it less than an even chance of being visible. {checked}"
+        f"it less than an even chance of being visible.{again} {checked}"
     )
 
 

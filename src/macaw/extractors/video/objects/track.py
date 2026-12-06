@@ -21,6 +21,7 @@ from macaw.extractors.hub import check_hub_model
 from macaw.extractors.prep import MediaPrepExtractor, VideoPrepExtractor, apply_prep_timing
 from macaw.extractors.video.objects.decisions import ABSENT, STARTS, read_decisions, tracking_key
 from macaw.extractors.video.objects.outline import mask_outline, outlined
+from macaw.extractors.video.objects.refind import CHECK, CUT, LOST, Refinder
 from macaw.project.cuts import in_cuts, kept_spans
 from macaw.project.layout import layout_for
 from macaw.project.recording import MediaFile, Recording
@@ -54,11 +55,20 @@ class TrackStart:
 
 class ObjectFinder(Backend):
     default_model: str | None = None
+    batch_size = 1
+
+    def look(self, pictures: list, *, names: list[str], device: str, model: str | None, min_score: float) -> pd.DataFrame:
+        """frame, label, x0, y0, x1, y1, score in each (frame, RGB picture) given."""
+        raise NotImplementedError
 
     def infer(self, video_path, *, frames: tuple[int, int], step: int, names: list[str], device: str, model: str | None,
               min_score: float) -> pd.DataFrame:
         """frame, label, x0, y0, x1, y1, score for every step-th frame from first to stop - 1 of the file, its own frame numbers."""
-        raise NotImplementedError
+        found = [
+            self.look(batch, names=names, device=device, model=model, min_score=min_score)
+            for batch in _batches(_every_step(video_path, frames, step), self.batch_size)
+        ]
+        return pd.concat(found, ignore_index=True) if found else pd.DataFrame(columns=list(FOUND_COLUMNS))
 
     def prefetch(self, *, model: str | None) -> None:
         return None
@@ -68,10 +78,11 @@ class ObjectTracker(Backend):
     default_model: str | None = None
 
     def track(self, video_path, *, frames: tuple[int, int], starts: list[TrackStart], device: str,
-              model: str | None) -> Iterator[tuple[int, dict[str, tuple[np.ndarray, float]]]]:
+              model: str | None, more=None) -> Iterator[tuple[int, dict[str, tuple[np.ndarray, float]]]]:
         """(frame, {name: (boolean mask the frame's size, 0-1 that it is in view)}) for frames from first to stop - 1, each
         thing followed back from its first start to first and on from there to stop - 1, in any order of frames and with
-        a frame at most once per thing; a later start of a thing puts it back where it says."""
+        a frame at most once per thing; a later start of a thing puts it back where it says. more, where given, is asked
+        with (frame, BGR picture) before each frame is followed for further starts there."""
         raise NotImplementedError
 
     def outline_picture(
@@ -135,26 +146,25 @@ class GroundingDinoFinder(ObjectFinder):
             loaded[name, device] = (AutoProcessor.from_pretrained(name), AutoModelForZeroShotObjectDetection.from_pretrained(name).eval().to(device))
         return loaded[name, device]
 
-    def infer(self, video_path, *, frames, step, names, device, model, min_score):
+    def look(self, pictures, *, names, device, model, min_score):
         import torch
 
         device = _device(device)
         processor, net = self.network(model, device)
         rows: list[dict] = []
-        for batch in _batches(_every_step(video_path, frames, step), self.batch_size):
-            images = [image for _, image in batch]
-            inputs = processor(images=images, text=[list(names)] * len(images), return_tensors="pt").to(device)
-            with torch.inference_mode():
-                found = net(**inputs)
-            results = processor.post_process_grounded_object_detection(
-                found, inputs.input_ids, threshold=min_score, text_threshold=self.text_threshold,
-                target_sizes=[image.size[::-1] for image in images],
-            )
-            for (frame, _), result in zip(batch, results):
-                for box, score, label in zip(result["boxes"].tolist(), result["scores"].tolist(), result["text_labels"]):
-                    name = _given_name(label, names)
-                    if name is not None:
-                        rows.append({"frame": frame, "label": name, "x0": box[0], "y0": box[1], "x1": box[2], "y1": box[3], "score": score})
+        images = [image for _, image in pictures]
+        inputs = processor(images=images, text=[list(names)] * len(images), return_tensors="pt").to(device)
+        with torch.inference_mode():
+            found = net(**inputs)
+        results = processor.post_process_grounded_object_detection(
+            found, inputs.input_ids, threshold=min_score, text_threshold=self.text_threshold,
+            target_sizes=[image.size[::-1] for image in images],
+        )
+        for (frame, _), result in zip(pictures, results):
+            for box, score, label in zip(result["boxes"].tolist(), result["scores"].tolist(), result["text_labels"]):
+                name = _given_name(label, names)
+                if name is not None:
+                    rows.append({"frame": frame, "label": name, "x0": box[0], "y0": box[1], "x1": box[2], "y1": box[3], "score": score})
         return pd.DataFrame(rows, columns=list(FOUND_COLUMNS))
 
 
@@ -206,29 +216,28 @@ class Sam3Finder(ObjectFinder):
             loaded[name, device] = (Sam3Processor.from_pretrained(name), Sam3Model.from_pretrained(name).to(device, dtype=dtype).eval(), dtype)
         return loaded[name, device]
 
-    def infer(self, video_path, *, frames, step, names, device, model, min_score):
+    def look(self, pictures, *, names, device, model, min_score):
         import torch
 
         device = _device(device)
         processor, net, dtype = self.network(model, device)
-        words = {name: processor(text=name, return_tensors="pt").to(device) for name in names}
         rows: list[dict] = []
-        for batch in _batches(_every_step(video_path, frames, step), self.batch_size):
-            images = [image for _, image in batch]
-            sizes = [image.size[::-1] for image in images]
-            pixels = processor(images=images, return_tensors="pt").to(device)
-            with torch.inference_mode():
-                # the picture is read once and asked for each name in turn
-                seen = net.get_vision_features(pixel_values=pixels.pixel_values.to(dtype))
-                for name, word in words.items():
-                    found = net(
-                        vision_embeds=seen, input_ids=word["input_ids"].expand(len(images), -1),
-                        attention_mask=word["attention_mask"].expand(len(images), -1),
-                    )
-                    results = processor.post_process_object_detection(found, threshold=min_score, target_sizes=sizes)
-                    for (frame, _), result in zip(batch, results):
-                        for box, score in zip(result["boxes"].float().tolist(), result["scores"].float().tolist()):
-                            rows.append({"frame": frame, "label": name, "x0": box[0], "y0": box[1], "x1": box[2], "y1": box[3], "score": score})
+        images = [image for _, image in pictures]
+        sizes = [image.size[::-1] for image in images]
+        pixels = processor(images=images, return_tensors="pt").to(device)
+        with torch.inference_mode():
+            # the picture is read once and asked for each name in turn
+            seen = net.get_vision_features(pixel_values=pixels.pixel_values.to(dtype))
+            for name in names:
+                word = processor(text=name, return_tensors="pt").to(device)
+                found = net(
+                    vision_embeds=seen, input_ids=word["input_ids"].expand(len(images), -1),
+                    attention_mask=word["attention_mask"].expand(len(images), -1),
+                )
+                results = processor.post_process_object_detection(found, threshold=min_score, target_sizes=sizes)
+                for (frame, _), result in zip(pictures, results):
+                    for box, score in zip(result["boxes"].float().tolist(), result["scores"].float().tolist()):
+                        rows.append({"frame": frame, "label": name, "x0": box[0], "y0": box[1], "x1": box[2], "y1": box[3], "score": score})
         return pd.DataFrame(rows, columns=list(FOUND_COLUMNS))
 
 
@@ -340,7 +349,7 @@ class _SamTracker(ObjectTracker):
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-    def track(self, video_path, *, frames, starts, device, model):
+    def track(self, video_path, *, frames, starts, device, model, more=None):
         if not starts:
             return
         device = _device(device)
@@ -352,14 +361,14 @@ class _SamTracker(ObjectTracker):
         if back:
             # a thing is followed back only over the frames before its own first start
             before = {start.name: start.frame for start in back}
-            for index, seen in self._follow(_pictures_back(video_path, max(before.values()), first), back, device, model):
+            for index, seen in self._follow(_pictures_back(video_path, max(before.values()), first), back, device, model, more):
                 mine = {name: found for name, found in seen.items() if index < before[name]}
                 if mine:
                     yield index, mine
         on = min(start.frame for start in earliest.values())
-        yield from self._follow(_pictures_on(video_path, on, stop), starts, device, model)
+        yield from self._follow(_pictures_on(video_path, on, stop), starts, device, model, more)
 
-    def _follow(self, pictures, starts: list[TrackStart], device: str, model: str | None):
+    def _follow(self, pictures, starts: list[TrackStart], device: str, model: str | None, more=None):
         """(frame, {name: (mask, 0-1 in view)}) for each (frame, picture) in the order given, a thing from its start on."""
         import cv2
         import torch
@@ -378,8 +387,9 @@ class _SamTracker(ObjectTracker):
             started = by_frame.get(index, [])
             if step == 0 and not started:
                 continue
+            started = [*started, *(more(index, image) if more is not None else [])]
             pixels = processor(images=cv2.cvtColor(image, cv2.COLOR_BGR2RGB), device=device, return_tensors="pt")
-            for start in started:
+            for start in (start for start in started if start.name in ids):
                 prompt = (
                     {"input_boxes": [[list(start.box)]]} if start.box is not None
                     else {"input_points": [[[list(start.point)]]], "input_labels": [[[1]]]}
@@ -651,8 +661,9 @@ def doubts(entry: dict) -> list[str]:
         said.append(f"{entry['candidates']} things in the start frame could be it")
     if entry.get("frames") and entry["share_after_start"] < _FOUND_SHARE:
         said.append(f"in view in {entry['share_after_start']:.0%} of the frames after its start")
+    where = {CUT: "beside a stretch cut out", LOST: "after it was out of view", CHECK: "as what was followed was not it"}
     said += [
-        f"{again['candidates']} things could be it where it was looked for again at {again['t']:g} s, beside a stretch cut out"
+        f"{again['candidates']} things could be it where it was looked for again at {again['t']:g} s, {where[again['why']]}"
         for again in entry.get("again", []) if again["candidates"] > 1
     ]
     return said
@@ -661,12 +672,12 @@ def doubts(entry: dict) -> list[str]:
 @register_extractor
 class ObjectTrackExtractor(Extractor):
     name = "objects.track"
-    version = "0.4.0"
+    version = "0.5.0"
     scale = Scale.FRAME
     group = "objects"
     config_sections = (
         "objects.names", "objects.finder", "objects.finder_model", "objects.finder_score", "objects.tracker", "objects.tracker_model",
-        "segment", "video", "setup.cameras",
+        "objects.refind_after_s", "objects.check_every_s", "segment", "video", "setup.cameras",
     )
     requires = (MediaPrepExtractor.name, VideoPrepExtractor.name)
     resource_profile = "gpu_standard"
@@ -766,8 +777,16 @@ class ObjectTrackExtractor(Extractor):
             # each part kept is followed on its own, from its own starts, as a recording of its own would be
             for _, _, low, high in self._pieces(item, prep, first, stop):
                 inside = [start for start in starts if low <= start.frame < high]
-                for frame, seen in tracker.track(item.frames_path, frames=(low, high), starts=inside, device=cfg.device, model=models.tracker_model):
+                looker = self._refinder(finder, models.finder_model, fps)
+                for frame, seen in tracker.track(
+                    item.frames_path, frames=(low, high), starts=inside, device=cfg.device, model=models.tracker_model,
+                    more=looker.more if looker else None,
+                ):
+                    if looker:
+                        looker.seen(frame, seen, IN_VIEW)
                     mine += outline_rows(item.name, frame, seen)
+                for event in looker.events if looker else []:
+                    entries[event.pop("name")].setdefault("again", []).append({**event, "t": round(event["frame"] / fps + item.offset_s, 3)})
             shown = pd.DataFrame(mine, columns=list(OBJECT_COLUMNS))
             frames_by_name = shown[shown["in_view"].astype(bool)].groupby("label")["frame"]
             hidden = in_cuts(np.arange(first, stop) / fps + item.offset_s, prep.cuts)
@@ -819,8 +838,25 @@ class ObjectTrackExtractor(Extractor):
                     ))
                     continue
                 starts.append(TrackStart(name, found[name]["frame"], box=tuple(found[name]["box"])))
-                entries[name].setdefault("again", []).append({**found[name], "t": round(found[name]["frame"] / fps + item.offset_s, 3)})
+                entries[name].setdefault("again", []).append(
+                    {**found[name], "why": CUT, "followed": True, "t": round(found[name]["frame"] / fps + item.offset_s, 3)}
+                )
         return warnings
+
+    def _refinder(self, finder: ObjectFinder, model: str | None, fps: float) -> Refinder | None:
+        """What looks for a thing by name again while it is followed, where the settings ask for it."""
+        cfg = self.config.objects
+        if cfg.refind_after_s is None and cfg.check_every_s is None:
+            return None
+
+        def look(picture: np.ndarray, names: list[str]) -> pd.DataFrame:
+            import cv2
+            from PIL import Image
+
+            image = Image.fromarray(cv2.cvtColor(picture, cv2.COLOR_BGR2RGB))
+            return finder.look([(0, image)], names=names, device=cfg.device, model=model, min_score=cfg.finder_score)
+
+        return Refinder(look, fps, cfg.refind_after_s, cfg.check_every_s)
 
     @staticmethod
     def _pieces(item: MediaFile, prep, first: int, stop: int) -> list[tuple[float, float, int, int]]:

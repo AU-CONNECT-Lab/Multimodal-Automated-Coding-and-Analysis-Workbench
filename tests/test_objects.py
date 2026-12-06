@@ -28,6 +28,7 @@ from macaw.extractors.video.objects.track import (
     NOT_HERE,
     PERSON,
     ObjectTrackExtractor,
+    TrackStart,
     doubts,
     followed,
     outline_rows,
@@ -135,20 +136,27 @@ class FakeFinder:
                 for frame, name, (x0, y0, x1, y1), score in self.boxes if frames[0] <= frame < frames[1] and name in names and (frame - frames[0]) % step == 0]
         return pd.DataFrame(rows, columns=["frame", "label", "x0", "y0", "x1", "y1", "score"])
 
+    def look(self, pictures, *, names, model, **kwargs):
+        # the fake tracker writes the frame's number into its picture
+        frame = int(np.asarray(pictures[0][1])[0, 0, 0])
+        self.looked = [*getattr(self, "looked", []), (frame, tuple(names))]
+        return self.infer(None, frames=(frame, frame + 1), step=1, names=names, model=model)
+
 
 class FakeTracker:
-    """Each thing stays where it started, and where it first started before that; the ball is out of view in frames 25 to 29."""
+    """Each thing stays where it started, and where it first started before that; the ball is out of view in frames 25 to 29,
+    or those gone gives, until a start the run gives there puts it back."""
 
     name, version, default_model = "fake_tracker", "1", None
 
     def __init__(self):
-        self.starts = None
+        self.starts, self.gone, self.given = None, (25, 30), []
 
     def named(self, name):
         self.used = name
         return self
 
-    def track(self, video_path, *, frames, starts, device, model):
+    def track(self, video_path, *, frames, starts, device, model, more=None):
         # every call's starts, as a recording with stretches cut out is followed a part at a time
         self.starts, self.model = [*(self.starts or []), *starts], model
         self.calls = [*getattr(self, "calls", []), (frames, sorted((start.name, start.frame) for start in starts))]
@@ -159,17 +167,25 @@ class FakeTracker:
             return square(int(x), int(y), int(x) + 10, int(y) + 10)
 
         where = {start.name: at(start) for start in sorted(starts, key=lambda start: -start.frame)}
+        back = set()
         for frame in range(frames[0], frames[1]):
-            for start in starts:
-                if start.frame == frame:
-                    where[start.name] = at(start)
-            yield frame, {name: (mask, 0.1 if name == "ball" and 25 <= frame < 30 else 0.9) for name, mask in where.items()}
+            given = [start for start in starts if start.frame == frame]
+            if more is not None:
+                found = more(frame, np.full((4, 4, 3), frame, dtype=np.uint8))
+                self.given += found
+                back |= {start.name for start in found}
+                given += found
+            for start in given:
+                where[start.name] = at(start)
+            gone = lambda name: name == "ball" and name not in back and self.gone[0] <= frame < self.gone[1]
+            yield frame, {name: (mask, 0.1 if gone(name) else 0.9) for name, mask in where.items()}
 
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
-    def build(names, boxes, said=None, cameras=("front.mp4",), sam3_missing="", cuts=()):
+    def build(names, boxes, said=None, cameras=("front.mp4",), sam3_missing="", cuts=(), gone=(25, 30), **objects):
         finder, tracker = FakeFinder(boxes), FakeTracker()
+        tracker.gone = gone
         monkeypatch.setattr(track_module, "_CHOSEN", {})
         monkeypatch.setattr(track_module, "_sam3_missing", lambda model: sam3_missing)
         decisions = tmp_path / "objects.json"
@@ -181,7 +197,7 @@ def run(tmp_path, monkeypatch):
         monkeypatch.setattr(track_module, "layout_for", lambda config, create=False: SimpleNamespace(objects_path=lambda rid: decisions))
         files = [video_file(name, fps=FPS, offset_s=0.0) for name in cameras]
         recording = recording_of(files, recording_id="r1")
-        step = ObjectTrackExtractor(SimpleNamespace(objects=ObjectsSection(names=list(names))))
+        step = ObjectTrackExtractor(SimpleNamespace(objects=ObjectsSection(names=list(names), **objects)))
         return finder, tracker, step.run(recording, tmp_path)
 
     return build
@@ -222,7 +238,7 @@ class TestExtractor:
         rows = pd.read_parquet(result.artifacts["objects.parquet"])
         assert rows.loc[rows["label"] == "cup", "frame"].min() == 20
         ball = json.loads(result.artifacts["starts.json"].read_text(encoding="utf-8"))["front.mp4"]["ball"]
-        assert ball["again"] == [{"frame": 22, "box": [50.0, 50.0, 60.0, 60.0], "score": 0.8, "candidates": 2, "t": 2.2}]
+        assert ball["again"] == [{"frame": 22, "box": [50.0, 50.0, 60.0, 60.0], "score": 0.8, "candidates": 2, "why": "cut out", "followed": True, "t": 2.2}]
         assert "2 things could be it where it was looked for again at 2.2 s, beside a stretch cut out" in ball["doubts"]
         assert any("cup was not found by name on front.mp4 in the part kept from 0 to 1 s" in warning.message for warning in result.warnings)
         # the ten frames cut out count for neither in view nor out of view
@@ -408,6 +424,57 @@ class TestFinders:
         assert get_backend(track_module.FINDERS, "sam3") is track_module.Sam3Finder
 
 
+class TestFindingAgain:
+    def entry(self, result):
+        return json.loads(result.artifacts["starts.json"].read_text(encoding="utf-8"))["front.mp4"]["ball"]
+
+    def test_a_thing_out_of_view_a_while_is_looked_for_by_name_and_started_where_one_is_found(self, run):
+        # out of view from frame 10, looked for each second from 1.9 s, found by name at 2.9 s only
+        boxes = [(6, "ball", (30, 30, 40, 40), 0.9), (29, "ball", (50, 10, 60, 20), 0.8)]
+        finder, tracker, result = run(["ball"], boxes, gone=(10, 41))
+        assert finder.looked == [(19, ("ball",)), (29, ("ball",))]
+        assert tracker.given == [TrackStart("ball", 29, box=(50.0, 10.0, 60.0, 20.0))]
+        rows = pd.read_parquet(result.artifacts["objects.parquet"])
+        assert set(rows.loc[rows["in_view"], "frame"]) == set(range(10)) | set(range(29, 41))
+        ball = self.entry(result)
+        assert ball["again"] == [{"frame": 29, "why": "out of view", "box": [50.0, 10.0, 60.0, 20.0], "score": 0.8, "candidates": 1, "followed": True, "t": 2.9}]
+        assert not any("could be it" in doubt for doubt in ball["doubts"])
+
+    def test_several_things_of_its_name_start_none_and_are_left_to_a_person_once(self, run):
+        boxes = [(6, "ball", (30, 30, 40, 40), 0.9), *[(frame, "ball", box, 0.8) for frame in (19, 29) for box in ((50, 10, 60, 20), (5, 40, 15, 50))]]
+        finder, tracker, result = run(["ball"], boxes, gone=(10, 41), review="flagged")
+        assert tracker.given == [] and [frame for frame, _ in finder.looked] == [19, 29, 39]
+        ball = self.entry(result)
+        assert [(again["frame"], again["candidates"], again["followed"]) for again in ball["again"]] == [(19, 2, False)]
+        assert "2 things could be it where it was looked for again at 1.9 s, after it was out of view" in ball["doubts"]
+
+    def test_a_thing_found_elsewhere_by_two_checks_in_a_row_is_started_there(self, run):
+        # in view throughout; looked at every half second: not found says nothing, found where it is clears, elsewhere twice moves it
+        boxes = [(6, "ball", (30, 30, 40, 40), 0.9), (11, "ball", (50, 10, 60, 20), 0.8), (16, "ball", (50, 10, 60, 20), 0.8)]
+        finder, tracker, result = run(["ball"], boxes, gone=(0, 0), refind_after_s=None, check_every_s=0.5)
+        assert [frame for frame, _ in finder.looked][:4] == [1, 6, 11, 16]
+        assert tracker.given == [TrackStart("ball", 16, box=(50.0, 10.0, 60.0, 20.0))]
+        assert [(again["frame"], again["why"], again["followed"]) for again in self.entry(result)["again"]] == [(16, "checked", True)]
+
+    def test_without_either_setting_nothing_is_looked_for_while_following(self, run):
+        finder, tracker, result = run(["ball"], [(6, "ball", (30, 30, 40, 40), 0.9)], gone=(10, 41), refind_after_s=None)
+        assert not hasattr(finder, "looked") and tracker.given == [] and "again" not in self.entry(result)
+
+    def test_following_back_then_on_forgets_what_was_lost_going_back(self):
+        from macaw.extractors.video.objects.refind import Refinder
+
+        looked = []
+        nothing = pd.DataFrame(columns=["frame", "label", "x0", "y0", "x1", "y1", "score"])
+        looker = Refinder(lambda picture, names: looked.append(names) or nothing, 10.0, 1.0, None)
+        on, off = np.ones((4, 4), dtype=bool), np.zeros((4, 4), dtype=bool)
+        for frame in [*range(20, -1, -1), *range(20, 41)]:
+            looker.more(frame, None)
+            seen = frame == 20 or frame > 30
+            looker.seen(frame, {"ball": (on if seen else off, 0.9 if seen else 0.1)}, 0.5)
+        # going back it is lost from 19 and looked for at 10 and 0; going on it is in view at 20, lost from 21 and looked for at 30
+        assert looked == [["ball"], ["ball"], ["ball"]]
+
+
 class TestFollowingBack:
     def test_frames_are_handed_out_backward_a_stretch_at_a_time(self, tmp_path, monkeypatch):
         cv2 = pytest.importorskip("cv2")
@@ -428,7 +495,7 @@ class TestFollowingBack:
 
         calls = []
 
-        def follow(self, pictures, starts, device, model):
+        def follow(self, pictures, starts, device, model, more=None):
             pictures = list(pictures)
             calls.append(([index for index, _ in pictures], sorted((start.name, start.frame) for start in starts)))
             for index, _ in pictures:

@@ -402,8 +402,16 @@ def _object_starts(config: MacawConfig, layout, recording_id: str) -> dict | Non
     parts += [f"{count[PERSON]} started by a person"] if count[PERSON] else []
     parts += [f"{count[NOT_HERE]} said not to be on a camera"] if count[NOT_HERE] else []
     parts += [f"{count[NOT_FOUND]} not found and not followed"] if count[NOT_FOUND] else []
+    from macaw.extractors.video.objects.refind import CHECK, LOST
+
+    again = [item for _, _, entry in entries for item in entry.get("again", []) if item.get("why") in (LOST, CHECK)]
+    moved = {why: sum(1 for item in again if item["why"] == why and item["followed"]) for why in (LOST, CHECK)}
+    left = sum(1 for item in again if not item["followed"])
+    parts += [f"found again by name {moved[LOST]} time(s) after being out of view"] if moved[LOST] else []
+    parts += [f"moved {moved[CHECK]} time(s) where a check found it elsewhere"] if moved[CHECK] else []
+    parts += [f"{left} time(s) several things could be it, left for a person"] if left else []
     open_items = waiting(config, recording_id)
-    by = "waiting" if open_items else "software" if count[FINDER] > looked else "person"
+    by = "waiting" if open_items else "software" if count[FINDER] > looked or moved[LOST] or moved[CHECK] else "person"
     return {
         "what": "Where each thing starts",
         "decided": f"{len(entries)} thing(s) on the cameras: " + ", ".join(parts) + f"; check on the Review page or with macaw objects -r {recording_id}",

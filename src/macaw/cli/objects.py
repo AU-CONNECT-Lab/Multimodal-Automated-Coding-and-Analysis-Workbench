@@ -29,7 +29,14 @@ def describe_start(entry: dict) -> str:
             f"in view {entry['found'] / entry['frames']:.0%} of the recording ({entry['share_after_start']:.0%} after the start), "
             f"at most {entry['longest_gap_s']:g} s out of view at once"
         )
+    if entry.get("again"):
+        said.append("looked for again by name at " + ", ".join(_looked_again(item) for item in entry["again"]))
     return "; ".join(said)
+
+
+def _looked_again(item: dict) -> str:
+    left = "" if item["followed"] else f", {item['candidates']} candidates, not moved"
+    return f"{item['t']:.1f} s ({item['why']}{left})"
 
 
 def _point(text: str) -> tuple[float, float]:
