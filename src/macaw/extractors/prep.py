@@ -359,15 +359,16 @@ class AlignReviewGate(Gate):
         layout = layout_for(self.config, create=False)
         in_sync = "or set align.method: none if the files were recorded in sync"
         table = self.inputs_for(recording)
+        # no button on the workbench aligns the files or sets an offset, so these come with their commands there too
         if not table:
             if cfg.method == "manual":
-                return Pending(f"no offsets yet: set each file's with `macaw set-offset`, {in_sync}", "no offsets set yet")
-            return Pending(f"no offset table yet: run `macaw align -r {rid}`, {in_sync}", "the files are not aligned yet")
+                return f"no offsets yet: set each file's with `macaw set-offset`, {in_sync}"
+            return f"no offset table yet: run `macaw align -r {rid}`, {in_sync}"
 
         by_name = {result.target: result for result in read_offset_table(table[0])}
         missing = [item.name for item in recording.media if item.name not in by_name]
         if missing:
-            return Pending(f"{', '.join(missing)} came after aligning: run `macaw align -r {rid}` again", f"{', '.join(missing)} came after aligning, so the files are to be aligned again")
+            return f"{', '.join(missing)} came after aligning: run `macaw align -r {rid}` again"
         flagged = [
             f"{item.name} ({reason})"
             for item in recording.media

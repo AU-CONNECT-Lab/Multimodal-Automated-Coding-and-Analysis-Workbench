@@ -1857,11 +1857,11 @@ def test_what_waits_is_listed_in_plain_words_without_the_commands():
     shown, own = text_of(frames.children[0]), text_of(notes.children[0])
     assert "Check: where each thing starts" in shown and "cup on room: not found" in shown and "macaw objects" not in shown
     assert '"title": "objects.review"' in shown and "lab.extra" in own and "look at it" in own
-    # with no card to act on, as before the files are aligned, the commands in the message are the way on
-    unaligned = Pending("no offset table yet: run `macaw align -r 003`, or set align.method: none if the files were recorded in sync", "the files are not aligned yet")
-    _, offsets = review._tabs("003", {"offsets": [None]} | {key: [None] for key in ("who", "frames", "coding", "notes")}, [("align.review", unaligned)], 0)
-    shown = text_of(offsets.children[0])
-    assert "macaw align -r 003" in shown and "align.method: none" in shown
+    # where no button on the page moves it on, as for files to be aligned again, the commands are the way on, with a card in the tab or not
+    again = "room came after aligning: run `macaw align -r 003` again"
+    for offsets_cards in ([None], [review.ui.card("Offsets between files", "x")]):
+        _, offsets = review._tabs("003", {"offsets": offsets_cards} | {key: [None] for key in ("who", "frames", "coding", "notes")}, [("align.review", again)], 0)
+        assert "macaw align -r 003" in text_of(offsets.children[0])
 
 
 def test_a_check_on_the_overview_opens_its_tab_on_the_review_page():
@@ -1898,3 +1898,12 @@ def test_cards_asking_for_the_same_frame_at_once_decode_it_once():
     with pytest.raises(RuntimeError):
         review._decoded_once(("decode-once.mp4", 10, 20, 9.0), broken)
     assert review._decoded_once(("decode-once.mp4", 10, 20, 9.0), lambda: "found later") == "found later"
+
+
+def test_files_not_yet_aligned_wait_with_their_command_on_the_page(project):
+    from macaw.extractors import get_extractor
+    from macaw.project.recording import build_recording
+
+    config = resolve_config(project)
+    said = get_extractor("align.review")(config).pending(build_recording("003", config))
+    assert "`macaw align -r 003`" in said and not hasattr(said, "plain")
