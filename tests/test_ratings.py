@@ -267,10 +267,10 @@ class TestPrompt:
         assert "start on the recording's clock" in system
 
     def test_reasons_come_after_the_score_and_notes_go_in_as_written(self):
-        system, _ = build_rating_prompt(
+        system, user = build_rating_prompt(
             read_scales_from(SCALES).get("flow"), self.lines(), people=["parent", "child"], minutes=1.0, notes="They plan a party.", reasons=True,
         )
-        assert '{"score": <score>, "reason": "<what it rests on>"}' in system and "Notes from the researchers: They plan a party." in system
+        assert '{"score": <score>, "reason": "<what it rests on>"}' in user and system.endswith("Notes from the researchers: They plan a party.")
 
 
 def read_scales_from(data) -> ScaleSet:
@@ -815,8 +815,8 @@ class TestNotesBy:
         for rid in ("f1_task_a", "f1_task_b"):
             rate(monkeypatch, transcribed(path, rid=rid), "k1", rid=rid)
         systems = [request["messages"][0]["content"] for request in server.requests]
-        assert "Notes from the researchers: A is the parent.\nThey build a tower.\nAnswer with" in systems[0]
-        assert "Notes from the researchers: A is the parent.\nAnswer with" in systems[-1]
+        assert systems[0].endswith("Notes from the researchers: A is the parent.\nThey build a tower.")
+        assert systems[-1].endswith("Notes from the researchers: A is the parent.")
 
     def test_a_changed_note_for_one_task_asks_again_only_for_that_task(self, tmp_path):
         from macaw.execution.runner import task_key
@@ -943,12 +943,12 @@ class TestEvidence:
         scales = read_scales_from(SCALES)
         system, user = build_rating_prompt(scales.get("warmth"), lines, people=["parent", "child"], minutes=1.0, evidence=True, reasons=True)
         assert "parent: How was school today? [line 1]" in user and "child: We had a test. [line 4]" in user
-        assert "cite only the numbered lines given" in system and '{"evidence": [{"line": <number>' in system and '"reason"' in system
+        assert "cite only the numbered lines given" in user and '{"evidence": [{"line": <number>' in user and '"reason"' in user
         assert user.rstrip().endswith("Cite lines said by the parent.\nAnswer with the JSON object.")
         _, flow = build_rating_prompt(scales.get("flow"), lines, people=["parent", "child"], minutes=1.0, evidence=True)
         assert "Cite lines said by" not in flow
-        other, _ = build_rating_prompt(scales.get("flow"), lines, people=["parent", "child"], minutes=1.0, evidence=True)
-        assert other == system.replace(', "reason": "<what it rests on>"', "").replace(
+        other, bare = build_rating_prompt(scales.get("warmth"), lines, people=["parent", "child"], minutes=1.0, evidence=True)
+        assert other == system and bare == user.replace(', "reason": "<what it rests on>"', "").replace(
             "\nThe reason names in a few words what the score rests on: what was said, the timing or the voice.", ""
         )
 
@@ -1106,7 +1106,7 @@ class TestExamples:
         lines = TestPrompt().lines()
         _, warmth = build_rating_prompt(scales.get("warmth"), lines, people=["parent", "child"], minutes=1.0, examples=examples["warmth"])
         _, flow = build_rating_prompt(scales.get("flow"), lines, people=["parent", "child"], minutes=1.0)
-        assert warmth.index("Rules:") < warmth.index("Examples people rated in other conversations, not this one:") < warmth.index("Answer with")
+        assert warmth.index("Rules:") < warmth.index("Examples people rated in other conversations, not this one:") < warmth.rindex("Answer with")
         assert "Example 1, scored 4:\nparent: Did you have fun?\nchild: Yes.\nWhy: Warm interest.\nExample 2, scored 2:\nThe parent answers" in warmth
         transcript = warmth.split("\n\nRate the conversation")[0]
         assert flow.startswith(transcript)

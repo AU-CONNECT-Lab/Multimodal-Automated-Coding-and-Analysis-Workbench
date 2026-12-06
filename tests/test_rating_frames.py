@@ -163,6 +163,25 @@ def framed_prompts(build=build_rating_prompt) -> dict[str, list[str]]:
 
 
 class TestPrompt:
+    @pytest.mark.parametrize("transcript", [True, False])
+    def test_how_to_answer_stands_after_the_last_frame_the_same_for_every_scale(self, transcript):
+        frames = [(0.0, "f1.jpg"), (2.0, "f2.jpg"), (20.0, "f3.jpg")]
+        asked = [
+            build_rating_prompt(
+                scale, shown_lines(), people=["parent", "child"], minutes=1.0, show=["timing"], start=0.0, end=60.0, frames=frames,
+                every_s=2.0, evidence=True, reasons=True, transcript=transcript,
+            )
+            for scale in read_scales_from(SCALES).scales
+        ]
+        shared = [user[: user.index("\n\nRate the conversation")] for _, user in asked]
+        assert len({system for system, _ in asked}) == 1 and len(set(shared)) == 1
+        # nothing on how to answer is left before the frames, and it all follows the last of them
+        assert "Answer with" not in asked[0][0] and "Rate only from" not in asked[0][0]
+        after = shared[0][shared[0].index("<frame f3.jpg>") :]
+        assert ("\n\nEach line ends with its number. Rate only from" if transcript else "\n\nRate only from") in after and after.endswith("The reason names in a few words what the score rests on: " + (
+            "what was said, the timing, the voice or what was seen." if transcript else "what was seen."
+        ))
+
     def test_frames_and_lines_alternate_in_time_and_every_scale_starts_the_same(self):
         frames = [(0.0, "f00001.jpg"), (2.0, "f00002.jpg"), (4.0, "f00003.jpg")]
         asked = [
@@ -213,9 +232,12 @@ class TestPrompt:
             assert said not in system + user
         assert "You see only frames of the video, in time order, with no sound and no transcript, so do not guess what anyone said." in system
         assert "The frames come one every 2 s, cropped to the people. Each follows a line giving its number and its time" in system
-        assert "Notes from the researchers: Mind the toys." in system and "cite only the numbered frames given" in system
-        assert '{"evidence": [{"frame": <number>, "seen": "<a few words on what the frame shows>"}], "score": <score>, "reason"' in system
-        assert system.endswith("The reason names in a few words what the score rests on: what was seen.")
+        assert system.endswith("Notes from the researchers: Mind the toys.")
+        # how to answer stands between the last frame and the scale
+        answer = user[user.index("<frame f3.jpg>\n\n") : user.index("\n\nRate the conversation")]
+        assert "cite only the numbered frames given" in answer
+        assert '{"evidence": [{"frame": <number>, "seen": "<a few words on what the frame shows>"}], "score": <score>, "reason"' in answer
+        assert answer.endswith("The reason names in a few words what the score rests on: what was seen.")
         assert user.startswith("Frames of the video (1.0 minutes, 0.0 s to 60.0 s on the recording's clock):\n[frame 1, t=0.0 s]\n<frame f1.jpg>\n")
         assert "Who is rated: the parent" in user and "Cite frames showing the parent.\nAnswer with the JSON object." in user
         # every scale about one part starts the same, and the examples people rated stay as they are
@@ -263,9 +285,9 @@ class TestPrompt:
         )
         assert [(int(number), float(moment)) for number, moment in re.findall(r"\[frame (\d+), t=([\d.]+) s\]", user)] == [(1, 0.0), (2, 2.0), (3, 4.0)]
         assert "a line giving its number and its time" in system
-        assert "Rate only from the transcript and the frames, and cite only the numbered lines and frames given." in system
-        assert '{"frame": <number>, "seen": "<a few words on what the frame shows>"}' in system
-        assert "what was said, the timing, the voice or what was seen." in system
+        assert "Rate only from the transcript and the frames, and cite only the numbered lines and frames given." in user
+        assert '{"frame": <number>, "seen": "<a few words on what the frame shows>"}' in user
+        assert "what was said, the timing, the voice or what was seen." in user
         assert "Cite lines said by the parent or frames showing the parent." in user
         _, flow = build_rating_prompt(
             scales.get("flow"), shown_lines(), people=["parent", "child"], minutes=1.0, frames=frames, every_s=2.0, evidence=True,

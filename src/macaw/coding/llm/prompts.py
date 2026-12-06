@@ -172,7 +172,9 @@ def build_rating_prompt(
     Without transcript the frames are all it shows, and lines and show are not read. sides names the people left to right
     in the frames, kept those the frames show with everything else painted grey.
     Only the end of the user part names the scale, so every scale asked about one conversation starts the same and a
-    server can reuse what it read; examples follow the scale."""
+    server can reuse what it read; how to answer stands between what was said or seen and the scale, so the last frame
+    is not all that lies before the scale for a server that resumes only from text near a prompt's end; examples follow
+    the scale."""
     if not transcript:
         return _frames_only_prompt(
             scale, people=people, minutes=minutes, notes=notes, reasons=reasons, evidence=evidence, examples=examples,
@@ -209,34 +211,35 @@ def build_rating_prompt(
         system += _painted(kept)
     if notes.strip():
         system.append(f"Notes from the researchers: {notes.strip()}")
+    answer = []
     reason = ', "reason": "<what it rests on>"' if reasons else ""
     # a number after the words is cited for its own line; one in front was often taken for the line below
     line_entry = '{"line": <number>, "quote": "<a few words copied exactly from that line>"}'
     if evidence and frames:
-        system.append(
+        answer.append(
             "Each line ends with its number. Rate only from the transcript and the frames, and cite only the numbered lines and "
             "frames given."
         )
         entry = f'{{"evidence": [{line_entry}, {_FRAME_ENTRY}], "score": <score>{reason}}}'
-        system.append(
+        answer.append(
             f"Answer with one JSON object and nothing else: {entry}. First list every line and frame the score rests on, a line by "
             "its number with a few words copied exactly from it and a frame by its number with a few words on what it shows, or "
             "an empty list where none bears on the scale; then the score, a whole number in the scale's range."
         )
     elif evidence:
-        system.append("Each line ends with its number. Rate only from the transcript, and cite only the numbered lines given.")
+        answer.append("Each line ends with its number. Rate only from the transcript, and cite only the numbered lines given.")
         entry = f'{{"evidence": [{line_entry}], "score": <score>{reason}}}'
-        system.append(
+        answer.append(
             f"Answer with one JSON object and nothing else: {entry}. First list every line the score rests on, each by its number "
             "with a few words copied exactly from it, or an empty list where no line bears on the scale; then the score, a whole "
             "number in the scale's range."
         )
     else:
         entry = "{" + '"score": <score>' + reason + "}"
-        system.append(f"Answer with one JSON object and nothing else: {entry}, the score a whole number in the scale's range.")
+        answer.append(f"Answer with one JSON object and nothing else: {entry}, the score a whole number in the scale's range.")
     if reasons:
         grounds = "what was said, the timing, the voice or what was seen" if frames else "what was said, the timing or the voice"
-        system.append(f"The reason names in a few words what the score rests on: {grounds}.")
+        answer.append(f"The reason names in a few words what the score rests on: {grounds}.")
 
     clocked = "timing" in show or bool(frames)
     span = f", {start:.1f} s to {end:.1f} s on the recording's clock" if clocked and end is not None else ""
@@ -260,6 +263,7 @@ def build_rating_prompt(
                 user.append("...")
             user.append(text)
     cite = f"Cite lines said by the {scale.person}" + (f" or frames showing the {scale.person}." if frames else ".")
+    user += ["", *answer]
     user += _scale_part(scale, people, examples, cite if evidence and scale.person != ALL else "")
     return "\n".join(system), "\n".join(user)
 
@@ -283,19 +287,20 @@ def _frames_only_prompt(
     ]
     if notes.strip():
         system.append(f"Notes from the researchers: {notes.strip()}")
+    answer = []
     reason = ', "reason": "<what it rests on>"' if reasons else ""
     if evidence:
-        system.append("Rate only from the frames, and cite only the numbered frames given.")
-        system.append(
+        answer.append("Rate only from the frames, and cite only the numbered frames given.")
+        answer.append(
             f'Answer with one JSON object and nothing else: {{"evidence": [{_FRAME_ENTRY}], "score": <score>{reason}}}. First list '
             "every frame the score rests on, each by its number with a few words on what it shows, or an empty list where no frame "
             "bears on the scale; then the score, a whole number in the scale's range."
         )
     else:
         entry = "{" + '"score": <score>' + reason + "}"
-        system.append(f"Answer with one JSON object and nothing else: {entry}, the score a whole number in the scale's range.")
+        answer.append(f"Answer with one JSON object and nothing else: {entry}, the score a whole number in the scale's range.")
     if reasons:
-        system.append("The reason names in a few words what the score rests on: what was seen.")
+        answer.append("The reason names in a few words what the score rests on: what was seen.")
     span = f", {start:.1f} s to {end:.1f} s on the recording's clock" if end is not None else ""
     if excerpts:
         user = [
@@ -305,6 +310,7 @@ def _frames_only_prompt(
     else:
         user = [f"Frames of the video ({minutes:.1f} minutes{span}):"]
     user += _with_frames(_NO_LINES, [], frames, spans if excerpts else None, numbered=evidence)
+    user += ["", *answer]
     user += _scale_part(scale, people, examples, f"Cite frames showing the {scale.person}." if evidence and scale.person != ALL else "")
     return "\n".join(system), "\n".join(user)
 
