@@ -186,7 +186,9 @@
       clearTimeout(S.tell);
       S.tell = setTimeout(() => {
         const own = Math.round(now() * 100) / 100;
-        send(cfg.timeStore, { camera: cfg.camera, own, t: Math.round(rec(own) * 100) / 100 });
+        // on the Review player, the tool shown over it, the only one to draw a frame for the moment
+        const tool = window.macawStage ? window.macawStage.tool(root) : undefined;
+        send(cfg.timeStore, { camera: cfg.camera, own, t: Math.round(rec(own) * 100) / 100, ...(tool === undefined ? {} : { tool }) });
       }, 120);
     }
 
@@ -613,7 +615,7 @@
     if (tickTrack) tickTrack.addEventListener('click', (e) => { const k = e.target.closest('.strip-tick'); if (k) seek(+k.dataset.t, true); });
 
     const api = {
-      root, seek, draw, readTicks, markHere,
+      root, seek, draw, readTicks, markHere, now, tell,
       seekRecording: (t, play) => seek(ownOf(t), play),
       random: () => { const [a, b] = S.win || [0, length]; seek(a + Math.random() * (b - a)); },
       // what the page saved, by lane: the lanes it gives are drawn again, the one chosen kept chosen
@@ -703,11 +705,15 @@
 
   // every page stays in the document, so the strip meant is the first on the page showing
   const first = () => [...strips.values()].find((api) => api.root.isConnected && api.root.offsetParent !== null);
+  const inside = (within) => [...strips.values()].find((api) => within.contains(api.root));
   window.macawStrip = {
     seek: (t, play) => { const api = first(); if (api) api.seekRecording(t, play); return !!api; },
     random: () => { const api = first(); if (api) api.random(); },
     shown: (id, data) => { for (const api of strips.values()) if (api.root.id === id) api.shown(data); },
     rescan: () => scan(),
+    // the strip within a part of the page: the moment it stands on, and that moment told to the page again
+    now: (within) => { const api = inside(within); return api ? api.now() : null; },
+    tell: (within) => { const api = inside(within); if (api) api.tell(); },
   };
 
   let pending = 0;

@@ -911,7 +911,7 @@ def frame_uri(config_path: Path, rid: str, video: str, at_s: float) -> tuple[str
         return None, f"No frame at {at_s:g} s: {error}"
 
 
-# the scale, gaze and object cards ask for the same frame at once, each in a thread of its own: it is decoded once
+# the scale, gaze and object tools ask for the same frame when switched at one moment: it is decoded once
 _FRAMES: OrderedDict[tuple, str] = OrderedDict()
 _FRAMES_KEPT = 12
 _FRAMES_LOCK = threading.Lock()
@@ -1286,7 +1286,7 @@ def clicked(points: list, click: dict) -> list:
 def register(app, config_path: Path) -> None:
     from macaw.interface.pages import naming
 
-    naming.register(app, config_path, RECORDING, {"type": TIME, "key": ALL})
+    naming.register(app, config_path, RECORDING, {"type": TIME, "key": ALL}, NAMES)
 
     @app.callback(Output(RECORDING, "options"), Input(ui.WAITING, "data"))
     def recordings(waiting):
@@ -1410,7 +1410,7 @@ def register(app, config_path: Path) -> None:
     def _scale_frame(click, video, at, time, points, frame):
         trigger = ctx.triggered_id
         playing = video == PLAYING
-        if trigger is not None and trigger["type"] == TIME and not playing:
+        if trigger is not None and trigger["type"] == TIME and not (playing and naming.for_tool(time, SCALE)):
             return no_update, no_update, no_update, no_update
         if trigger is None or trigger["type"] in (SCALE_VIDEO, SCALE_AT, TIME):
             if playing and not time:
@@ -1438,7 +1438,7 @@ def register(app, config_path: Path) -> None:
         Input({"type": TIME, "key": MATCH}, "data"),
     )
     def show_gaze_frame(time):
-        if not time:
+        if not naming.for_tool(time, GAZE):
             return no_update, no_update, no_update, no_update
         figure, note = gaze_frame(config_path, ctx.outputs_list[0]["id"]["key"], time["camera"], time["t"], on_player(time))
         return figure, graph_style(figure), time["t"], note
@@ -1462,7 +1462,7 @@ def register(app, config_path: Path) -> None:
             point = [round(float(click["points"][0]["x"]), 1), round(float(click["points"][0]["y"]), 1)]
             note = ui.note(f"Clicked at {point[0]:g}, {point[1]:g} on the frame at {shown['t']:.2f} s. Pick the thing and press Start it here.")
             return with_point(figure, point), no_update, point, no_update, note
-        if not time:
+        if not naming.for_tool(time, OBJECTS):
             return no_update, no_update, no_update, no_update, no_update
         figure, note = object_frame(config_path, ctx.outputs_list[0]["id"]["key"], time["camera"], time["t"], on_player(time))
         return figure, graph_style(figure), None, {"camera": time["camera"], "t": time["t"]}, note

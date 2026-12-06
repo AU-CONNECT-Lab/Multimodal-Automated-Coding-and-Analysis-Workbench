@@ -211,6 +211,35 @@ def test_each_tool_lies_on_the_player_with_its_controls_under_it_and_the_cards_k
     assert "Things followed" in cards and "Pixels to" in cards and "Where people look" in cards
 
 
+def test_only_the_tool_shown_over_the_player_draws_a_frame_for_its_moment(project, monkeypatch):
+    from macaw.interface.pages import naming
+
+    app, drawn = create_app(project), []
+    find = lambda graph: app.callback_map[next(key for key in app.callback_map if f'"type":"{graph}"}}.figure' in key)]["callback"].__wrapped__
+    gaze, objects, scale = find(review.GAZE_GRAPH), find(review.OBJECT_GRAPH), find(review.SCALE_GRAPH)
+    names = callback(app, "..names-graph.figure")
+    blank = lambda tool, shown: lambda *args: (drawn.append(tool), shown)[1]
+    monkeypatch.setattr(review, "gaze_frame", blank(review.GAZE, (review.scale_figure(None, []), None)))
+    monkeypatch.setattr(review, "object_frame", blank(review.OBJECTS, (review.scale_figure(None, []), None)))
+    monkeypatch.setattr(review, "frame_uri", blank(review.SCALE, (None, "no frame")))
+    monkeypatch.setattr(naming, "frame_of", blank(review.NAMES, (None, "no frame")))
+    time = lambda tool: {"camera": "room", "own": 4.5, "t": 5.0, **({} if tool is None else {"tool": tool})}
+    states = ("003", "parent", [{"value": "parent"}], {}, None, None, [])
+
+    def draw(tool):
+        drawn.clear()
+        trigger = {"type": review.TIME, "key": "003"}
+        monkeypatch.setattr(review, "ctx", SimpleNamespace(triggered_id=trigger, outputs_list=[{"id": {"key": "003"}}]))
+        monkeypatch.setattr(naming, "ctx", SimpleNamespace(triggered_id=trigger))
+        gaze(time(tool)), objects(time(tool), None, None, None), scale(None, review.PLAYING, 0, time(tool), [], None), names([time(tool)], None, *states)
+        return drawn[:]
+
+    for tool in (review.GAZE, review.OBJECTS, review.SCALE, review.NAMES):
+        assert draw(tool) == [tool]
+    # with no tool shown, as on the Coding tab or with the player in its corner, none draws; a moment naming none is for all
+    assert draw("") == [] and sorted(draw(None)) == sorted([review.GAZE, review.OBJECTS, review.SCALE, review.NAMES])
+
+
 def test_a_frame_lies_on_the_picture_and_says_which_moment_it_shows():
     import base64
     import io

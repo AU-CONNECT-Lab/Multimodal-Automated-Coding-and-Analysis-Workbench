@@ -130,6 +130,11 @@ def on_player(config, rid: str, camera: str, people: list[str]):
     return graph, pick, stores
 
 
+def for_tool(time: dict | None, tool: str) -> bool:
+    """Whether a tool draws its frame for the player's moment: only the one shown over the player, all where none is named."""
+    return bool(time) and time.get("tool", tool) == tool
+
+
 def fit_frame(figure, width: int, height: int, meta: dict):
     """The axes on the picture's edges, so the frame lies on the player's picture; meta tells assets/stage.js the moment
     it shows and its size, to set the axes again once it is shown at the player's size."""
@@ -326,7 +331,7 @@ def clear_command(config_path: Path, rid: str, camera: str) -> list[str]:
     return cli_bridge.build_command(["name-people"], config_path=config_path, recordings=[rid], extra_flags=["--camera", camera, "--clear"])
 
 
-def register(app, config_path: Path, recording: str, time: dict) -> None:
+def register(app, config_path: Path, recording: str, time: dict, tool: str) -> None:
     @app.callback(
         Output(GRAPH, "figure"), Output(MARKS, "data"), Output(FRAME, "data"), Output(NOTE, "children"), Output(CORNERS, "data"),
         Input(time, "data"), Input(GRAPH, "clickData"),
@@ -338,7 +343,7 @@ def register(app, config_path: Path, recording: str, time: dict) -> None:
         people = [option["value"] for option in options or [] if option["value"] != AREA]
         if ctx.triggered_id != GRAPH:
             at = (times or [None])[0]
-            if not at or not rid:
+            if not for_tool(at, tool) or not rid:
                 return (no_update,) * 5
             found, problem = frame_of(config_path, rid, at["camera"], float(at["own"]))
             if problem:

@@ -23,17 +23,32 @@
   function fits(layer, wrap, video) {
     const graph = layer.querySelector('.js-plotly-plot'), meta = graph && graph.layout && graph.layout.meta;
     if (!meta) return false;
-    if (meta.fixed || !video) return true;
-    return meta.camera === wrap.dataset.camera && Math.abs(meta.own - video.currentTime) <= NEAR;
+    if (meta.fixed) return true;
+    // with no copy to play, the moment chosen on the strip
+    const at = video ? video.currentTime : window.macawStrip && window.macawStrip.now(wrap);
+    if (at == null) return true;
+    return meta.camera === wrap.dataset.camera && Math.abs(meta.own - at) <= NEAR;
   }
 
-  // a figure drawn while hidden, or on a player since grown, takes the player's size; Plotly keeps an axis widened to
-  // the picture's shape at the size it was drawn at, so both are set back to the picture's edges
+  // the tool named when the player's moment was last told to the page: only that tool drew a frame for it
+  const told = new WeakMap();
+  const wrapOf = (inner) => inner.closest('#review-body .player-wrap');
+  const shownTool = (wrap) => (wrap.closest('.player-slot.away') ? '' : toolOf(wrap, tabOf(wrap)));
+
+  // a figure drawn while hidden, or on a player since grown, takes the player's size once shown; Plotly keeps an axis
+  // widened to the picture's shape at the size it was drawn at, so both are set back to the picture's edges
+  const fitting = new WeakSet();
   const fit = (layer) => {
     const graph = layer.querySelector('.js-plotly-plot'), meta = graph && graph.layout && graph.layout.meta;
-    if (!meta || !window.Plotly) return;
+    if (!meta || !window.Plotly || fitting.has(graph)) return;
+    fitting.add(graph);
     const edges = { 'xaxis.range': [-0.5, meta.width - 0.5], 'yaxis.range': [meta.height - 0.5, -0.5] };
-    requestAnimationFrame(() => window.Plotly.Plots.resize(graph).then(() => window.Plotly.relayout(graph, edges)).catch(() => {}));
+    window.Plotly.Plots.resize(graph).then(() => window.Plotly.relayout(graph, edges)).catch(() => {}).finally(() => fitting.delete(graph));
+  };
+  // a figure begun while hidden may finish drawing after its layer was shown and fitted, at Plotly's own size
+  const misfit = (layer) => {
+    const full = (layer.querySelector('.js-plotly-plot') || {})._fullLayout;
+    return !!full && layer.clientWidth > 0 && (Math.abs(full.width - layer.clientWidth) > 2 || Math.abs(full.height - layer.clientHeight) > 2);
   };
   const watched = new WeakSet();
   const sized = new ResizeObserver((entries) => entries.forEach((entry) => entry.target.querySelectorAll('.stage-layer.on').forEach(fit)));
@@ -43,16 +58,22 @@
       const video = wrap.querySelector('video.player'), stage = wrap.querySelector(':scope > .stage');
       if (stage && !watched.has(stage)) { watched.add(stage); sized.observe(stage); }
       const away = !!wrap.closest('.player-slot.away');
-      const tab = tabOf(wrap), tool = away ? '' : toolOf(wrap, tab);
+      const tab = tabOf(wrap), tool = shownTool(wrap);
       const paused = !video || video.paused;
       const layer = tool ? wrap.querySelector(`.stage-layer[data-tool="${tool}"]`) : null;
+      // a tool opened on a moment told for another draws its frame now
+      if (layer && paused && told.get(wrap) !== tool && !fits(layer, wrap, video) && window.macawStrip) {
+        told.set(wrap, tool);
+        window.macawStrip.tell(wrap);
+      }
       const grown = wrap.classList.contains('tooled') !== !!layer;
       wrap.classList.toggle('tooled', !!layer);
       wrap.classList.toggle('paused', paused);
       wrap.querySelectorAll('.stage-layer').forEach((each) => {
         const on = each === layer && paused && fits(each, wrap, video);
-        if (on && (grown || !each.classList.contains('on'))) fit(each);
+        const again = on && (grown || !each.classList.contains('on') || misfit(each));
         each.classList.toggle('on', on);
+        if (again) fit(each);
       });
       wrap.querySelectorAll(':scope > .stage-tool').forEach((row) => row.classList.toggle('on', row.dataset.tool === tool));
       const chooser = wrap.querySelector(':scope > .stage-chooser');
@@ -61,6 +82,14 @@
   }
 
   window.macawStage = {
+    // the tool shown over the player a strip stands under, as its moment is told; none off the Review player
+    tool: (inner) => {
+      const wrap = wrapOf(inner);
+      if (!wrap) return undefined;
+      const tool = shownTool(wrap);
+      told.set(wrap, tool);
+      return tool;
+    },
     // a time clicked in a tool's card: that tool on the player, and the player in view
     show: (tool) => {
       const wrap = document.querySelector('#review-body .player-wrap');

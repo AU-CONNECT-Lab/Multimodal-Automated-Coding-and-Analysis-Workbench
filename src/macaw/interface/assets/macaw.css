@@ -597,7 +597,10 @@ table.standing .cell { width: var(--cell); height: var(--cell); }
 /* paused, the open tab's tool lays its frame over the player, its controls in a row under the strip (assets/stage.js) */
 .stage { position: relative; border-radius: 8px; overflow: hidden; }
 .stage-layer { position: absolute; inset: 0; z-index: 1; }
-.stage-layer:not(.on), .stage-tool:not(.on), .stage-chooser:not(.on) { display: none; }
+/* a layer not shown keeps the player's size, so a frame arriving for it is drawn at that size and not Plotly's own */
+.stage-layer:not(.on) { visibility: hidden; }
+.stage-layer:not(.on), .stage-layer:not(.on) * { pointer-events: none !important; }
+.stage-tool:not(.on), .stage-chooser:not(.on) { display: none; }
 .player-slot:not(.away) > #review-play .player-wrap.tooled .player { max-height: 55vh; }
 .player-wrap.bare .stage { display: none; }
 .player-wrap.bare .stage:has(> .stage-layer.on) { display: block; height: 55vh; background: #000; }
