@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
+from PIL import Image
 from test_rating_frames import TestRun as FramedRun, sent_pictures, tiny_video
 from test_ratings import project, rate, server  # noqa: F401
 
@@ -196,6 +197,13 @@ class TestRun:
         assert "everything but the child and the parent is painted over in plain grey" in server.requests[0]["messages"][0]["content"]
         crop_said = __import__("json").loads(result.artifacts["frames_crop.json"].read_text(encoding="utf-8"))
         assert crop_said["kept"]["people"] == ["child", "parent"] and result.artifacts["frames_crop.jpg"].is_file()
+        # each frame kept as the model was shown it, named in both tables
+        folder = result.artifacts["frames_kept"]
+        files = table.reset_index().groupby("t")["file"].first()
+        assert sorted(path.name for path in folder.iterdir()) == sorted(files)
+        shown = pd.read_parquet(result.artifacts["frames.parquet"])
+        assert set(shown.loc[shown["shown"], "frame"]) == set(files)
+        assert (np.asarray(Image.open(folder / files[0.0]).convert("RGB"), dtype=int) == pixels).all()
 
     def test_scaled_frames_are_cut_and_scaled_as_unpainted_ones_so_the_people_look_the_same(self, monkeypatch, tmp_path, server):
         config, _ = self.kept(monkeypatch, tmp_path, server, long_side=160)
@@ -286,7 +294,7 @@ class TestReports:
 
     def test_the_quality_report_gives_how_the_people_of_each_part_were_kept(self, monkeypatch, tmp_path, server):
         from macaw.project.layout import layout_for
-        from macaw.qc.report import _rating_frames
+        from macaw.qc.report import _kept_frames, _rating_frames
 
         import shutil
 
@@ -297,6 +305,15 @@ class TestReports:
         folder.mkdir(parents=True, exist_ok=True)
         for name in ("frames_crop.json", "frames_crop.jpg", "frames_kept.parquet"):
             shutil.copy(result.artifacts[name], folder / name)
+        shutil.copytree(result.artifacts["frames_kept"], folder / "frames_kept")
         [row] = [row for row in _rating_frames(config, layout_for(config), "r1") if row["what"].startswith("People kept")]
         assert row["decided"].startswith("child, parent, outlined by sam3 (facebook/sam3); 5 frames of 2 people, 10 in all")
-        assert "frames_kept.parquet" in row["decided"] and "frames_crop.jpg" in row["decided"]
+        assert "frames_kept.parquet" in row["decided"] and "frames_crop.jpg" in row["decided"] and "frames_kept," in row["decided"]
+        assert row["href"] == "#Frames"
+        # the frames where the child was kept by its range, and the two where everyone was outlined
+        page = layout_for(config).qc_report_path("r1")
+        other, outlined = _kept_frames(config, layout_for(config), "r1", page)
+        assert other["reason"] == "rating seen: someone kept by a box or a range, not an outline"
+        assert [shot["caption"] for shot in other["shots"]] == [f"{t:.1f} s: child kept by the range, parent outlined" for t in (10, 15, 20)]
+        assert outlined["reason"] == "rating seen: everyone outlined, 2 of 2" and len(outlined["shots"]) == 2
+        assert all((page.parent / shot["href"]).is_file() for shot in other["shots"] + outlined["shots"])

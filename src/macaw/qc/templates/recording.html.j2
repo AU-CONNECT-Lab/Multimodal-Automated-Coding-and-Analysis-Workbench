@@ -227,7 +227,7 @@
 
 {% if frames %}
 <h2 id="Frames">Review frames</h2>
-<p class="desc">Frames drawn by <code>macaw qc --render</code>: where a check found something worth a look, and a baseline sample from the whole task. Each box is labelled with the person it was given to and its track id. With <code>--look</code>, the frames a model flagged and a few it passed come first, with what it said and whether a person agreed. Click a frame for full size.</p>
+<p class="desc">Frames drawn by <code>macaw qc --render</code>: where a check found something worth a look, and a baseline sample from the whole task. Each box is labelled with the person it was given to and its track id. With <code>--look</code>, the frames a model flagged and a few it passed come first, with what it said and whether a person agreed. For a rating that keeps only the people, the frames as the model was shown them where someone was kept by a box or a range rather than an outline, and a few outlined. Click a frame for full size.</p>
 {% for group in frames %}
 <details{% if loop.index <= 2 %} open{% endif %}>
   <summary>{{ group.reason }} <span class="hint">{{ group.shots | length }} frame(s)</span></summary>

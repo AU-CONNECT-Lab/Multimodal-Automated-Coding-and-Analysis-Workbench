@@ -16,9 +16,11 @@ from macaw.project.layout import layout_for
 from macaw.project.recording import MediaFile, Recording
 
 KEPT_NAME = "frames_kept.parquet"
+# the frames as the model was shown them, named as the file column of KEPT_NAME and the frame column of frames.parquet give
+KEPT_FRAMES = "frames_kept"
 GREY = 128
 # raised when how the outlines are found changes, so the versions that keep people take their frames again
-MASK_VERSION = "2"
+MASK_VERSION = "3"
 # share each side of a body's joint box is widened by before the model is given it
 WIDEN = {"sam3": 0.3, "sam2": 0.1, "edgetam": 0.3}
 # share of a body's height an outline is grown by, so that hair and the edges of clothes stay
@@ -28,7 +30,7 @@ _MISSED = 0.5
 # s either side of a frame within which a person's body box is borrowed from the nearest frame that has one
 BORROW_S = 1.0
 OUTLINE, BOX, RANGE, NOT_SEEN, OUTSIDE = "outline", "box", "range", "not seen", "outside the picture"
-KEPT_COLUMNS = ["t", "video", "frame", "subject_id", "kept", "box_frame", "x0", "y0", "x1", "y1"]
+KEPT_COLUMNS = ["t", "video", "frame", "file", "subject_id", "kept", "box_frame", "x0", "y0", "x1", "y1"]
 
 
 @dataclass
@@ -227,7 +229,7 @@ class PeopleKept:
             kept, how = kept_area(picture, crop.box[:2], bodies, self.outliner, self.widen, scale)
             taken[moment] = write_picture(painted(picture, kept), directory / f"f{index:05d}.jpg", encoded)
             for body, said in zip(bodies, how):
-                rows.append((moment, self.camera.name, frame, body.subject, said, body.box_frame, *(body.box or (np.nan,) * 4)))
+                rows.append((moment, self.camera.name, frame, taken[moment].name, body.subject, said, body.box_frame, *(body.box or (np.nan,) * 4)))
         table = pd.DataFrame(rows, columns=KEPT_COLUMNS).astype({"box_frame": "Int64"})
         return taken, table
 

@@ -26,7 +26,7 @@ from macaw.coding.llm.rating_frames import (
     CROP_NAME, FRAME_COLUMNS, FRAMES_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME, body_boxes, borrowed_moment, crop_for,
     frame_camera, frame_times, nearest_frame_cut, on_kept_frames, picture_size, read_borrowed, sides_of, take_frames, write_preview,
 )
-from macaw.coding.llm.rating_masks import KEPT_NAME, MASK_VERSION, WIDEN, PeopleKept, kept_told
+from macaw.coding.llm.rating_masks import KEPT_FRAMES, KEPT_NAME, MASK_VERSION, WIDEN, PeopleKept, kept_told
 from macaw.coding.scales import RatingScale, ScaleExample, ScaleSet, read_examples, read_scales, validate_scales
 from macaw.config.hashing import canonical
 from macaw.config.schema import NO_TRANSCRIPT, RUN_ONLY_KEYS, LLMSection, MacawConfig, RatingFrames, RatingVersion
@@ -59,6 +59,8 @@ POSE_REVIEW = "pose.review"
 RATINGS_NAME = "ratings.parquet"
 ANSWERS_NAME = "answers.parquet"
 PROMPTS_NAME = "prompts.parquet"
+# where the frames are taken to in the workspace
+FRAMES_DIR = "frames"
 # the segment column of a rating of the whole analysed window
 WHOLE = ""
 CUT_OFF = "cut off"
@@ -532,6 +534,8 @@ class RatingExtractor(Extractor):
             if shot.kept is not None:
                 paths[KEPT_NAME] = workspace / KEPT_NAME
                 shot.kept.to_parquet(paths[KEPT_NAME], index=False)
+                # painted by the software, so a person can see what the model was shown
+                paths[KEPT_FRAMES] = workspace / FRAMES_DIR
         ratings.to_parquet(paths[RATINGS_NAME], index=False)
         answers[ANSWER_COLUMNS].to_parquet(paths[ANSWERS_NAME], index=False)
         prompt_table(prompts, self.rating, rid).to_parquet(paths[PROMPTS_NAME], index=False)
@@ -582,7 +586,7 @@ class RatingExtractor(Extractor):
         if settings.keep and moments:
             taken, kept, kept_said = self._keep_people(source, camera, crop, cut.margin, moments, at, where, workspace, length)
         else:
-            taken = take_frames(camera, moments, crop, settings.long_side, workspace / "frames", length)
+            taken = take_frames(camera, moments, crop, settings.long_side, workspace / FRAMES_DIR, length)
             write_preview(camera, (low + high) / 2.0, crop, workspace / PREVIEW_NAME, length)
         names = {key: taken[taken_at].name for key, (taken_at, _) in at.items() if taken.get(taken_at) is not None}
         pictures = {path.name: path.read_bytes() for path in taken.values() if path is not None}
@@ -641,7 +645,7 @@ class RatingExtractor(Extractor):
         )
         low, high = min(span[0] for span in where.values()), max(span[1] for span in where.values())
         try:
-            taken, kept = keeper.take(crop, moments, parts, self.settings(self.config)[0].frames.long_side, workspace / "frames", length)
+            taken, kept = keeper.take(crop, moments, parts, self.settings(self.config)[0].frames.long_side, workspace / FRAMES_DIR, length)
             keeper.preview((low + high) / 2.0, (low, high), crop, workspace / PREVIEW_NAME, length, PREVIEW_SIDE)
         finally:
             tracker.let_go()

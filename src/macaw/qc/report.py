@@ -416,7 +416,7 @@ def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]
     prompts say is where in them."""
     from macaw.coding.llm.rate import RATE_STEP
     from macaw.coding.llm.rating_frames import CROP_NAME, GIVEN, NO_POSE, PEOPLE, PREVIEW_NAME
-    from macaw.coding.llm.rating_masks import KEPT_NAME
+    from macaw.coding.llm.rating_masks import KEPT_FRAMES, KEPT_NAME
     from macaw.config.schema import NO_TRANSCRIPT
 
     said = {PEOPLE: "cut to the bodies of {people}", GIVEN: "cut to the box set for it", NO_POSE: "the whole picture, as no one was named on the camera"}
@@ -457,8 +457,9 @@ def _rating_frames(config: MacawConfig, layout, recording_id: str) -> list[dict]
                 "what": f"People kept in the frames of rating {version}, the rest painted grey",
                 "decided": f"{', '.join(kept['people'])}, outlined by {kept['model']}; " + "; ".join(parts)
                            + f"; each moment and person in {folder / KEPT_NAME}"
+                           + (f", each frame as shown in {folder / KEPT_FRAMES}" if (folder / KEPT_FRAMES).is_dir() else "")
                            + (f", the look in {folder / PREVIEW_NAME}" if (folder / PREVIEW_NAME).is_file() else ""),
-                "by": "software", "href": None,
+                "by": "software", "href": "#Frames" if (folder / KEPT_FRAMES).is_dir() else None,
             })
     return rows
 
@@ -786,6 +787,40 @@ def _frames(layout, recording_id: str, page: Path) -> list[dict]:
     return sorted(groups, key=lambda group: group["reason"] == "baseline")
 
 
+# outlined frames shown beside those kept otherwise, for what an outline looks like there
+_OUTLINED_SHOWN = 6
+
+
+def _kept_frames(config: MacawConfig, layout, recording_id: str, page: Path) -> list[dict]:
+    """For each rating that keeps the people, as the model was shown them: the frames where someone was kept by a box or
+    a range rather than an outline, and a few outlined."""
+    from macaw.coding.llm.rate import RATE_STEP
+    from macaw.coding.llm.rating_masks import BOX, KEPT_FRAMES, KEPT_NAME, NOT_SEEN, OUTLINE, OUTSIDE, RANGE
+
+    said = {OUTLINE: "outlined", BOX: "kept by the widened box", RANGE: "kept by the range", NOT_SEEN: "not seen", OUTSIDE: "outside the picture"}
+    groups = []
+    for version in config.coding.ratings:
+        folder = layout.artifacts_dir(recording_id, f"{RATE_STEP}{version}")
+        if not (folder / KEPT_NAME).is_file() or not (folder / KEPT_FRAMES).is_dir():
+            continue
+        frames = list(pd.read_parquet(folder / KEPT_NAME).groupby("file", sort=False))
+
+        def shown(file, rows):
+            people = ", ".join(f"{row.subject_id} {said.get(row.kept, row.kept)}" for row in rows.itertuples())
+            return {"href": _href(folder / KEPT_FRAMES / file, page), "caption": f"{rows['t'].iloc[0]:.1f} s: {people}"}
+
+        other = [shown(*frame) for frame in frames if frame[1]["kept"].isin([BOX, RANGE]).any()]
+        outlined = [frame for frame in frames if (frame[1]["kept"] == OUTLINE).all()]
+        if other:
+            groups.append({"reason": f"rating {version}: someone kept by a box or a range, not an outline", "shots": other})
+        if outlined:
+            count = min(_OUTLINED_SHOWN, len(outlined))
+            # spread evenly from the first to the last
+            picks = sorted({round(index * (len(outlined) - 1) / max(count - 1, 1)) for index in range(count)})
+            groups.append({"reason": f"rating {version}: everyone outlined, {len(picks)} of {len(outlined)}", "shots": [shown(*outlined[index]) for index in picks]})
+    return groups
+
+
 def _looked_at(layout, recording_id: str, page: Path) -> list[dict]:
     """The frames the model flagged and those it passed that a person is to check, each with what it said and the verdict."""
     look = read_look(layout, recording_id)
@@ -977,7 +1012,7 @@ def write_recording_report(config: MacawConfig, recording_id: str) -> tuple[Path
         "over_time": _over_time(config, layout, results, recording_id, [subject.subject_id for subject in recording.subjects], page),
         "measures": _measures(layout, results, recording_id, notes),
         "segments": _segments(config, layout, recording_id, notes, warnings),
-        "frames": frames,
+        "frames": frames + _kept_frames(config, layout, recording_id, page),
         "warnings": [
             {**asdict(warning), "when": f"{warning.t_start:.1f}" if warning.t_start is not None else ""}
             for warning in warnings
