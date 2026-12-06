@@ -185,6 +185,8 @@
     function tell() {
       clearTimeout(S.tell);
       S.tell = setTimeout(() => {
+        // a strip taken away meanwhile, as with another camera chosen, tells nothing more
+        if (!root.isConnected) return;
         const own = Math.round(now() * 100) / 100;
         // on the Review player, the tool shown over it, the only one to draw a frame for the moment
         const tool = window.macawStage ? window.macawStage.tool(root) : undefined;

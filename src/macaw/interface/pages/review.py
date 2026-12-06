@@ -1334,6 +1334,7 @@ def register(app, config_path: Path) -> None:
 
     @app.callback(
         Output({"type": PLAYER_BOX, "key": ALL}, "children"), Output({"type": NAMES_BOX, "key": ALL}, "children"),
+        Output({"type": TIME, "key": ALL}, "data"),
         Input({"type": CAMERA, "key": ALL}, "value"), State(RECORDING, "value"),
         State({"type": PLAYER_BOX, "key": ALL}, "id"), State({"type": NAMES_BOX, "key": ALL}, "id"), State({"type": TIME, "key": ALL}, "data"),
         prevent_initial_call=True,
@@ -1341,13 +1342,16 @@ def register(app, config_path: Path) -> None:
     def camera_chosen(cameras, rid, players, boxes, times):
         # the picker appearing with the page fires this too, with nothing chosen by hand
         if not cameras or not any(item["value"] is not None for item in ctx.triggered) or len(ctx.triggered) != 1:
-            return [no_update] * len(players), [no_update] * len(boxes)
+            return [no_update] * len(players), [no_update] * len(boxes), [no_update] * len(times)
         own = resolve_config(config_path, recording_id=rid)
         camera = cameras[0]
         people = naming.cameras_of(own, rid)
         at = (times or [None])[0]
-        # the new camera opens at the moment the last one stood
-        return [player_box(own, rid, camera, at["t"] if at else None) for _ in players], [names_box(own, rid, camera, people.get(camera, [])) for _ in boxes]
+        # the new camera opens at the moment the last one stood; until its strip tells that moment, no tool draws or acts on the last camera's
+        return (
+            [player_box(own, rid, camera, at["t"] if at else None) for _ in players], [names_box(own, rid, camera, people.get(camera, [])) for _ in boxes],
+            [None for _ in times],
+        )
 
     app.clientside_callback(
         """function (clicks, timing) {

@@ -240,6 +240,17 @@ def test_only_the_tool_shown_over_the_player_draws_a_frame_for_its_moment(projec
     assert draw("") == [] and sorted(draw(None)) == sorted([review.GAZE, review.OBJECTS, review.SCALE, review.NAMES])
 
 
+def test_another_camera_chosen_leaves_the_tools_no_moment_of_the_last_one(project, monkeypatch):
+    app = create_app(project)
+    chosen = callback(app, next(key for key in app.callback_map if review.PLAYER_BOX in key and review.TIME in key))
+    monkeypatch.setattr(review, "ctx", SimpleNamespace(triggered=[{"prop_id": "x.value", "value": "room"}]))
+    one = [{"type": "x", "key": "003"}]
+    players, boxes, times = chosen(["room"], "003", one, one, [{"camera": "wide", "own": 4.5, "t": 5.0}])
+    # it opens at the last camera's moment, but until its own strip tells one, "Not on this camera" has no camera to name
+    assert len(players) == 1 and times == [None]
+    assert "Play or seek" in review.object_command(project, "003", "object-not-here", "", "ann", "ball", None, None)
+
+
 def test_a_frame_lies_on_the_picture_and_says_which_moment_it_shows():
     import base64
     import io
