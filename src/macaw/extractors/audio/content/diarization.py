@@ -936,7 +936,8 @@ def turns_fingerprint(turns: pd.DataFrame) -> str:
     return hashlib.sha256(json.dumps(rows).encode("utf-8")).hexdigest()[:16]
 
 
-@functools.lru_cache(maxsize=64)
+# one per recording, so every look at the project finds them all
+@functools.lru_cache(maxsize=4096)
 def _fingerprint_of(path: str, stamp: tuple[int, int]) -> str:
     return turns_fingerprint(pd.read_parquet(path))
 
@@ -995,7 +996,8 @@ def carried_voices(config, recording_id: str, fingerprint: str | None) -> Carrie
     return _carried(str(copy), str(now), _stamp(now), least, tuple(cuts))
 
 
-@functools.lru_cache(maxsize=64)
+# one per recording, so every look at the project finds them all
+@functools.lru_cache(maxsize=4096)
 def _carried(copy: str, now: str, stamp: tuple[int, int], least: float, cuts: tuple) -> Carried | None:
     return matched_voices(pd.read_parquet(copy), pd.read_parquet(now), least, unscored=list(cuts))
 

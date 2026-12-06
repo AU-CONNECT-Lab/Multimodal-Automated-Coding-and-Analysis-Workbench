@@ -131,7 +131,8 @@ def _judged(config, recording_id: str, entry: dict, owner: dict, camera: str, ke
     return Kept(entry["by"], alike, differ_s, given, renumbered=not same)
 
 
-@functools.lru_cache(maxsize=32)
+# one per camera kept in the project, so every look at the project finds them all; each is a few numbers
+@functools.lru_cache(maxsize=4096)
 def _compared(stored: str, keypoints: str, stamp: tuple[int, int], camera: str, window: tuple, cuts: tuple) -> tuple:
     """For each person in either run, on the frames analysed now: frames either has them in, frames boxed alike, frames
     whose box the other run gives someone else, and frames per second."""
