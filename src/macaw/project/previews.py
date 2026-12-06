@@ -13,6 +13,7 @@ from macaw.media.ffmpeg import make_preview
 from macaw.media.probe import picture_lead, probe
 from macaw.project.layout import layout_for
 from macaw.project.recording import MediaFile, Recording, build_recording
+from macaw.store.cache import hash_file
 
 
 @dataclass
@@ -102,7 +103,11 @@ def _made_for(config, rid: str, camera: str | None) -> dict:
     sound = item if camera is None else heard_with(recording, item)
     start = first_picture_at(config, rid, item, window is not None)
     shift = 0.0 if sound is item else round((sound.offset_s - start) / item.clock_scale, 3)
-    return {"source": str(item.path), "sound": str(sound.path), "sound_at_s": shift, "time_0": "first picture"}
+    # a file replaced by another of the same name makes the copy out of date
+    return {
+        "source": str(item.path), "source_hash": hash_file(item.path), "sound": str(sound.path), "sound_hash": hash_file(sound.path),
+        "sound_at_s": shift, "time_0": "first picture",
+    }
 
 
 def _current(config, rid: str, camera: str | None, path: Path) -> Path | None:
@@ -159,7 +164,8 @@ def make_missing(config, rid: str) -> tuple[list[tuple[str, Path]], list[str]]:
                 made.append(("recording", make_recording_preview(config, rid)))
             elif camera is not None and current_preview(config, rid, camera) is None:
                 made.append((camera, make_camera_preview(config, rid, camera)))
-        except MacawError as error:
+        # a copy that cannot be written, as one the workbench is playing on Windows, leaves the others to be made
+        except (MacawError, OSError) as error:
             problems.append(f"{camera or 'recording'}: {error}")
     return made, problems
 

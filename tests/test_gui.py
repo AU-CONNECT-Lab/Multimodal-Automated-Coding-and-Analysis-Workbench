@@ -932,8 +932,15 @@ def test_a_run_makes_the_copies_to_play_once_and_says_when_it_cannot(project, mo
     # one camera with its own sound: the recording's copy is the camera's, not encoded again
     assert len(encoded) == 1 and previews.current_preview(own, "003", "room") and previews.current_recording_preview(own, "003")
     assert previews.make_missing(own, "003") == ([], [])
+    # the camera's file replaced by another of the same name: both copies are out of date
+    run_ffmpeg(["-y", "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=10:duration=2", "-f", "lavfi", "-i", "sine=duration=2",
+                "-pix_fmt", "yuv420p", "-shortest", str(video)])
+    assert previews.current_preview(own, "003", "room") is None and previews.current_recording_preview(own, "003") is None
     # a file that cannot be read leaves out its own copy, not the others
     (previews.preview_path(own, "003", "room")).unlink()
+    monkeypatch.setattr(previews, "make_camera_preview", lambda *args: (_ for _ in ()).throw(PermissionError("in use")))
+    made, problems = previews.make_missing(own, "003")
+    assert problems == ["room: in use"] and [name for name, _ in made] == ["recording"]
     monkeypatch.setattr(previews, "make_camera_preview", lambda *args: (_ for _ in ()).throw(ExternalToolError("ffprobe failed")))
     run_cli.make_copies(own, ["003"])
     assert "no copy to play made for 003 (room: ffprobe failed)" in capsys.readouterr().err

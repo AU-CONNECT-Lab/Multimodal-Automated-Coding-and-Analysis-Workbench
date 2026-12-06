@@ -22,7 +22,7 @@ def previews_command(
     for rid in resolve_recordings(resolved, ",".join(recordings) if recordings else None):
         try:
             made, problems = make_missing(resolve_config(config, recording_id=rid), rid)
-        except MacawError as error:
+        except (MacawError, OSError) as error:
             typer.echo(f"{rid}: {error}")
             continue
         for name, path in made:
