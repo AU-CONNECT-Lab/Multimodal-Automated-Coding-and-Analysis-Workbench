@@ -737,3 +737,8 @@ button.link { border: none; background: none; padding: 0; color: var(--accent); 
 .name-missing #review-body .player-slot .card { pointer-events: auto; opacity: 1; }
 /* a warning or a failure stays in view wherever the page is scrolled */
 .page-message:has(.warn-note, .bad-note, .pill.bad) { position: fixed; bottom: 1rem; right: 1rem; z-index: 1100; max-width: min(34rem, calc(100vw - 2rem)); max-height: 40vh; overflow: auto; padding: 0.3rem 0.9rem; border: 1px solid var(--border); border-radius: var(--radius-box); background: var(--panel); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25); }
+
+/* a time clicked with no copy to play brings the Play card back, its first button ringed */
+#review-play { scroll-margin-top: calc(var(--topbar-bottom, 8.5rem) + 1rem); }
+.make-copy.flash > :first-child { animation: copy-ring 0.9s ease-in-out 3; }
+@keyframes copy-ring { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 45%, transparent); } }

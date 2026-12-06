@@ -239,7 +239,7 @@ def player_box(config, rid: str, camera: str, at_s: float | None = None):
             html.Div([
                 ui.button("Make a copy to play here", {"type": ACT, "action": "prepare", "target": camera}, primary=True, icon_name="play"),
                 _button("Make copies of every recording", "prepare-all"),
-            ], className="buttons"),
+            ], className="buttons make-copy"),
             strip,
         ])
     notes = [] if found.sound == camera else [f"Sound from {found.sound}."]
@@ -1195,8 +1195,15 @@ def register(app, config_path: Path) -> None:
             const trigger = window.dash_clientside.callback_context.triggered_id;
             const video = document.getElementById('""" + PLAYER + """');
             if (!trigger || !(clicks || []).some(Boolean)) { return window.dash_clientside.no_update; }
-            if (window.macawStrip && window.macawStrip.seek(parseFloat(trigger.t), !!video)) { return parseFloat(trigger.t); }
-            if (!video) { return window.dash_clientside.no_update; }
+            const moved = window.macawStrip && window.macawStrip.seek(parseFloat(trigger.t), !!video);
+            if (!video) {
+                // nothing to play yet: bring back the card where the copy is made
+                const play = document.getElementById('review-play'), make = play && play.querySelector('.make-copy');
+                if (play) { play.scrollIntoView({behavior: 'smooth', block: 'start'}); }
+                if (make) { make.classList.remove('flash'); void make.offsetWidth; make.classList.add('flash'); }
+                return moved ? parseFloat(trigger.t) : window.dash_clientside.no_update;
+            }
+            if (moved) { return parseFloat(trigger.t); }
             const t = parseFloat(trigger.t), own = timing && timing.length ? (t - timing[0].offset_s) / timing[0].clock_scale : t;
             video.currentTime = Math.max(own, 0);
             video.play();
