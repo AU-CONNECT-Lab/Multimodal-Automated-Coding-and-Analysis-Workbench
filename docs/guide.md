@@ -78,7 +78,7 @@ macaw gui
 
 The first command creates a project folder containing a settings file (`project.yaml`) and a results folder. `--roles` names the people in each recording, one name per person; without it they are `subject_1` and `subject_2`. Roles are best settled before the first run, since cameras and voices are named by them. The last command opens the workbench. In later sessions the last two commands suffice. `macaw gui --browser` opens the workbench in a browser tab instead of a separate window. Most steps can also be taken from the command line; the {doc}`commands` lists the commands with their options.
 
-The workbench has seven pages and a settings page behind the gear icon. **Open folder** opens the project folder on the computer.
+The workbench has seven pages and a settings page behind the gear icon. **Open folder** opens the project folder on the computer. A warning or a failure from a button stays in view at the bottom of the window, clear of the small player window on the Review page, until the next action on that page replaces it or its close button puts it away.
 
 ```{figure} screens/overview.png
 :width: 100%

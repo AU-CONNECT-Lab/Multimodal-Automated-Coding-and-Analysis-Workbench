@@ -75,7 +75,7 @@ def layout(config_path: Path):
     return html.Div(
         [
             head,
-            html.Div(id="cameras-message", className="page-message"),
+            ui.page_message("cameras-message"),
             ui.card(
                 "Board",
                 html.Div(id="cameras-board"),

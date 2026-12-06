@@ -52,7 +52,7 @@ def card(config):
     started = any(place.at is not None for kind in KINDS for place in getattr(room, kind).values())
     return ui.card(
         "The setup",
-        html.Div(id="room-message", className="page-message"),
+        ui.page_message("room-message"),
         html.Div(
             [
                 html.Div([html.Div(id="room-list"), add_box()], className="room-side room-left"),

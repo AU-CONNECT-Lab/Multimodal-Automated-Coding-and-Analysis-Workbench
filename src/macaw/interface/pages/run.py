@@ -87,7 +87,7 @@ def layout(config_path: Path):
                 ],
             ),
             *_unsaved_setup(config_path),
-            html.Div(id="run-message", className="page-message"),
+            ui.page_message("run-message"),
             # what to run on the left, how it goes on the right, so a wide window is used
             html.Div([
                 html.Div([

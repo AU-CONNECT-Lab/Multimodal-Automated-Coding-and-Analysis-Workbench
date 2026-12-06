@@ -1784,10 +1784,14 @@ def test_every_pages_message_is_one_a_warning_in_it_stays_in_view_for(project):
     found = 0
     for page in PAGES:
         shown = text_of(page.layout(project))
-        boxes = re.findall(r'"id": "[a-z0-9-]+-message"[^}]*', shown)
-        assert all('"className": "page-message"' in box for box in boxes), (page.__name__, boxes)
+        boxes = re.findall(r'"id": "([a-z0-9-]+-message)"', shown)
+        # each with the button that puts it away, which empties that box
+        closes = re.findall(r'"data-for": "([a-z0-9-]+-message)"', shown)
+        assert sorted(boxes) == sorted(closes) and shown.count('"className": "page-message"') == len(boxes), page.__name__
         found += len(boxes)
     assert found >= 10
+    box = ui.page_message("x-message").to_plotly_json()["props"]
+    assert box["className"] == "page-message" and box["children"][1].id == "x-message"
 
 
 def test_every_check_has_a_tab_of_its_own_on_the_review_page():

@@ -328,7 +328,7 @@ def layout(config_path: Path):
     return html.Div(
         [
             ui.page_head("Overview", html.Span(id="overview-summary")),
-            html.Div(id="overview-message", className="page-message"),
+            ui.page_message("overview-message"),
             dcc.Store(id=FLOW_DATA),
             dcc.Loading(html.Div(id="overview-tiles", className="tiles"), delay_show=300),
             ui.card("Workflow", html.Div(id=FLOW, className="flow-canvas"),

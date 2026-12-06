@@ -185,7 +185,7 @@ def layout(config_path: Path):
                                         ],
                                         className="buttons",
                                     ),
-                                    html.Div(id="settings-message", className="page-message"),
+                                    ui.page_message("settings-message"),
                                 ),
                                 className="sticky",
                             ),

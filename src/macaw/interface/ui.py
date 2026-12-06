@@ -25,6 +25,12 @@ def button(label: str, id=None, *, icon_name: str | None = None, primary: bool =
     return html.Button(children, className=classes, **({"id": id} if id is not None else {}), **kwargs)
 
 
+def page_message(id: str):
+    """Where a page says how an action went; a warning or a failure in it stays in view until put away (assets/messages.js)."""
+    close = html.Button(icon("close"), className="message-close", title="Put this message away", **{"data-for": id, "aria-label": "Close"})
+    return html.Div([close, html.Div(id=id)], className="page-message")
+
+
 def pill(text: str, kind: str = "info"):
     return html.Span(text, className=f"pill {PILL_CLASS.get(kind, 'info')}")
 

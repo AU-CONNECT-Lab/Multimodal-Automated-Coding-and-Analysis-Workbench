@@ -92,7 +92,7 @@ def layout(config_path: Path):
         [
             ui.page_head("Review", "What the software decided, for a person to check."),
             ui.name_banner("Type your name at the top of the page: nothing here is saved without it."),
-            html.Div(id="review-message", className="page-message"),
+            ui.page_message("review-message"),
             # the page stays in view, faded, while it is drawn again after a save
             dcc.Loading(
                 html.Div(id="review-body"), delay_show=300, target_components={"review-body": "children"},

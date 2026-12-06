@@ -125,7 +125,7 @@ def layout(config_path: Path):
     ]
     choices = ui.card(
         "What to compare",
-        html.Div(id="agreement-message", className="page-message"),
+        ui.page_message("agreement-message"),
         ui.field("Tier", dcc.Dropdown(id="agreement-tier", clearable=False, className="picker")),
         ui.field("Segment", dcc.Dropdown(id="agreement-segment", placeholder="whole recordings", className="picker"), "Recordings without it are left out."),
         ui.field("Recordings", dcc.Dropdown(id="agreement-recordings", multi=True, placeholder="every recording coded", className="picker")),

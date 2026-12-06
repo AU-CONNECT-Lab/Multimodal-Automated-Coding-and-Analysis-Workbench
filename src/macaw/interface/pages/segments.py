@@ -33,7 +33,7 @@ def layout(config_path: Path):
                 "Name parts of a recording, such as free play, to have every measure within each, and mark moments to export.",
             ),
             ui.name_banner("Type your name at the top of the page: marks are saved with it."),
-            html.Div(id="segments-message", className="page-message"),
+            ui.page_message("segments-message"),
             dcc.Loading(html.Div(id="segments-body")),
             dcc.Store(id=EDITS),
             dcc.Store(id=SHOWN),

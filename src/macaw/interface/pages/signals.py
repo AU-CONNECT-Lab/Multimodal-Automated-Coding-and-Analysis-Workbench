@@ -54,7 +54,7 @@ def layout(config_path: Path):
         [
             ui.page_head("Signals", "Other signals, such as fNIRS, under the video: check where each file sits, and mark stretches."),
             ui.name_banner("Type your name at the top of the page: offsets and marks are saved with it."),
-            html.Div(id="signals-message", className="page-message"),
+            ui.page_message("signals-message"),
             dcc.Loading(html.Div(id="signals-body"), delay_show=300, target_components={"signals-body": "children"},
                         overlay_style={"visibility": "visible", "opacity": 0.5, "pointerEvents": "none"}),
             dcc.Store(id=EDITS),
