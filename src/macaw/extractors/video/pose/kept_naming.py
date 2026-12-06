@@ -97,8 +97,6 @@ def _judged(config, recording_id: str, entry: dict, owner: dict, camera: str, ke
     same = entry.get("people") == owner["people"]
     anew = "pose ran again" if same else "pose ran again and numbered the tracks anew"
     lapsed = lambda why: Kept(entry["by"], lapsed=f"kept as it stood by {entry['by'].split(' ')[0]}, but {anew}: {why}")
-    if "doubts" not in entry:
-        return lapsed("it was kept without its kinds of doubt, so a new kind cannot be told")
     new = [part for part in _parts(owner.get("doubt")) if _kind(part) not in entry["doubts"]]
     if new:
         return lapsed(f"a new kind of doubt ({'; '.join(_TO_DO.sub('', part) for part in new)})")
