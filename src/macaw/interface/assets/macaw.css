@@ -567,6 +567,15 @@ table.standing .cell { width: var(--cell); height: var(--cell); }
 .player-slot.away .strip-lanes { margin: 0 0.5rem; }
 .player-slot.away .strip-lane { grid-template-columns: 0 minmax(0, 1fr); }
 .player-slot.away .strip-name { visibility: hidden; }
+/* the Review page's cards closer together: a title and its line on one line, a button acting on a whole card in its head */
+#review-body .card-head { align-items: center; }
+#review-body .card-head > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.75rem; }
+#review-body .tab-panel .card-head { padding: 0.6rem 1.2rem 0.5rem; }
+#review-body .tab-panel .card-body { padding: 0.7rem 1.2rem 0.85rem; }
+#review-body .tab-panel .card { margin-bottom: 0.8rem; }
+.camera p > .button { margin-left: 0.4rem; vertical-align: middle; }
+.note-row { display: flex; align-items: flex-end; gap: 0.6rem; margin-top: 0.6rem; }
+.note-row .note-text { flex: 1; margin-top: 0; }
 /* the cards under the player in tabs, the bar staying under the page's tabs (assets/tabs.js) */
 .tab-bar { position: sticky; top: var(--topbar-bottom, 0); z-index: 4; display: flex; flex-wrap: wrap; gap: 0.2rem; margin: 0 0 1rem; border-bottom: 1px solid var(--rule); background: var(--surface); }
 .tab-bar button { padding: 0.55rem 1rem; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; background: none; color: var(--muted); font: inherit; cursor: pointer; }

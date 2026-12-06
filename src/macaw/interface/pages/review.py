@@ -139,8 +139,8 @@ def _take_back_area(target: str):
     return _button("Take back", "take-back-area", target, small=True)
 
 
-def _upload(label: str, kind: str, accept: str):
-    return dcc.Upload(ui.button(label, icon_name="upload"), id={"type": UPLOAD, "kind": kind}, accept=accept)
+def _upload(label: str, kind: str, accept: str, small: bool = False):
+    return dcc.Upload(ui.button(label, icon_name="upload", small=small), id={"type": UPLOAD, "kind": kind}, accept=accept)
 
 
 def _offsets(config, layout, rid):
@@ -328,9 +328,11 @@ def _people_on_camera(config, layout, results, recording, camera: str | None):
         blocks.append(
             html.Div(
                 [
-                    html.P([html.B(found["file"]), " ", status, " ", found["doubt"] or "", *([html.Br(), html.Small(f"Who is who was {found['lapsed']}.")] if found["lapsed"] else [])]),
+                    html.P([
+                        html.B(found["file"]), " ", status, " ", found["doubt"] or "", " ", _button("Keep as it stands", "accept-owner", found["file"], small=True),
+                        *([html.Br(), html.Small(f"Who is who was {found['lapsed']}.")] if found["lapsed"] else []),
+                    ]),
                     html.P([html.Span([naming.swatch(person["subject"], roles), f": tracks {person['tracks']}"], className="tracks") for person in found["people"]]),
-                    html.Div(_button("Keep as it stands", "accept-owner", found["file"], small=True), className="buttons"),
                 ],
                 className="camera",
             )
@@ -359,10 +361,10 @@ def _model_look(config, layout, rid):
     look = read_look(layout, rid)
     if not look and not config.qc.look.model:
         return None
-    ask = html.Div(_button("Ask the model about the review frames", "look"), className="buttons")
+    ask = _button("Ask the model about the review frames", "look", small=True)
     desc = "A model checks the people drawn on each frame; you check the model."
     if not look:
-        return ui.card("What a model saw on the review frames", ask, desc=desc)
+        return ui.card("What a model saw on the review frames", ui.note("Not asked yet."), desc=desc, actions=ask)
     checks = read_checks(layout, rid)
     renders = layout.renders_dir(rid)
     shots = []
@@ -383,9 +385,9 @@ def _model_look(config, layout, rid):
     return ui.card(
         "What a model saw on the review frames",
         ui.note(describe(summary(layout, rid))),
-        ask,
         html.Div(shots, className="thumbs"),
         desc=desc,
+        actions=ask,
     )
 
 
@@ -434,11 +436,13 @@ def _voices(config, layout, recording):
         ui.table(["Voice", "Speech", "Pitch", "What it says", "Clips", "Suggested", "Person"], rows, numeric={"Pitch"}),
         status,
         _mouth_doubts(config, recording) if by else None,
-        dcc.Checklist(
-            [{"label": "One voice holds two people here: I will say who speaks each line", "value": "mixed"}],
-            ["mixed"] if named.get("mixed") else [], id=_one(VOICES_MIXED), className="tag-picks",
-        ),
-        html.Div(_button("Save these names", "accept-voices", primary=True), className="buttons"),
+        html.Div([
+            dcc.Checklist(
+                [{"label": "One voice holds two people here: I will say who speaks each line", "value": "mixed"}],
+                ["mixed"] if named.get("mixed") else [], id=_one(VOICES_MIXED), className="tag-picks",
+            ),
+            _button("Save these names", "accept-voices", primary=True),
+        ], className="buttons"),
         desc="Pick whose voice each is" + ("; none counts as other in turn-taking." if others_take_turns(config) else "; none leaves it out."),
     )
 
@@ -645,8 +649,8 @@ def _scale(config, layout, recording):
         status = ui.note(f"Exports use {scale.describe()}.", "ok")
     if clip is None and clips:
         status = [status, ui.note(f"To use a calibration clip for this recording, write scale: {{calibration: name}} in project.yaml, or in recordings/{rid}.yaml for this one.")]
-    remove = [_button("Remove this recording's measurements", "clear-scale")] if own else []
-    remove += [_button(f"Remove the measurements of {clip}", "clear-scale", CLIP + clip)] if from_clip else []
+    remove = [_button("Remove this recording's measurements", "clear-scale", small=True)] if own else []
+    remove += [_button(f"Remove the measurements of {clip}", "clear-scale", CLIP + clip, small=True)] if from_clip else []
     return ui.card(
         f"Pixels to {UNIT_NAMES[units]}",
         ui.table(
@@ -655,8 +659,8 @@ def _scale(config, layout, recording):
         ) if rows else None,
         ui.note("A scale holds only at the object's distance from the camera, so measure where each person sits.", "warn"),
         *(status if isinstance(status, list) else [status]),
-        html.Div(remove, className="buttons") if remove else None,
         desc="On the paused player, click the two ends of something of known length.",
+        actions=remove or None,
         **{"data-tool": SCALE},
     )
 
@@ -764,13 +768,13 @@ def _objects(config, layout, recording):
                 camera, name, html.Span(starts_at) if starts_at else "", entry["from"], share, gap, status,
                 _button("Forget", "object-clear", f"{camera}|{name}", small=True) if spoken else "",
             ])
-    keep_all = [_button("Keep the starts found by name", "object-keep")] if found_by_name else []
+    keep_all = [_button("Keep the starts found by name", "object-keep", small=True)] if found_by_name else []
     return ui.card(
         "Things followed",
         ui.table(["Camera", "Thing", "Starts at (s)", "From", "In view", "Longest out of view (s)", "Status", ""], rows, numeric={"In view", "Longest out of view (s)"})
         if rows else ui.note("Not followed yet: the next run finds them by name."),
-        html.Div(keep_all, className="buttons") if keep_all else None,
         desc="Check where each thing starts; to start one elsewhere, pause the player on it and click it.",
+        actions=keep_all or None,
         **{"data-tool": OBJECTS},
     )
 
@@ -1097,8 +1101,10 @@ def _notes(config, layout, rid: str):
         "Notes",
         ui.table(["Tags", "Note", "By", "On", ""], rows) if rows else None,
         dcc.Checklist(list(config.qc.note_tags), [], id=_one(NOTE_TAGS), inline=True, className="tag-picks"),
-        dcc.Textarea(id=_one(NOTE_TEXT), placeholder="what to do with this recording, and why", className="note-text"),
-        html.Div(_button("Save the note", "add-note", primary=True), className="buttons"),
+        html.Div([
+            dcc.Textarea(id=_one(NOTE_TEXT), placeholder="what to do with this recording, and why", className="note-text"),
+            _button("Save the note", "add-note", primary=True),
+        ], className="note-row"),
         desc="For the people who review and run the project; a note changes nothing by itself. Tags are set in qc.note_tags.",
     )
 
@@ -1177,10 +1183,10 @@ def _tabs(rid: str, cards: dict[str, list], waiting: list[tuple[str, str]], unit
 
 def _coding(layout, rid: str):
     path = layout.imported_codes_path(rid)
-    upload = html.Div(_upload("Import your coding (.eaf, .csv, .xlsx)", CODING_UPLOAD, ",".join(CODING_SUFFIXES)), className="buttons")
+    upload = _upload("Import your coding (.eaf, .csv, .xlsx)", CODING_UPLOAD, ",".join(CODING_SUFFIXES), small=True)
     desc = "Kept under your name; importing again under it replaces your tiers."
     if not path.is_file():
-        return ui.card("Your coding", html.P("No coding imported for this recording.", className="none"), upload, desc=desc)
+        return ui.card("Your coding", html.P("No coding imported for this recording.", className="none"), desc=desc, actions=upload)
     codes = read_annotations(path)
     counts = codes.groupby(["annotator", "subject_id", "tier"], dropna=False, sort=True).size().reset_index(name="n")
     rows = [[row.annotator, row.subject_id if isinstance(row.subject_id, str) else "everyone", row.tier, int(row.n)] for row in counts.itertuples()]
@@ -1192,8 +1198,8 @@ def _coding(layout, rid: str):
         ui.note(["To compare it with the machine's codes or another coder's on the same tier, open ",
                  dcc.Link("the Agreement page", href=compare), ", or in a terminal:"]),
         ui.command(["macaw", "agreement", "--tier", str(first.tier), "--units", str(first.annotator)]),
-        upload,
         desc=desc,
+        actions=upload,
     )
 
 
