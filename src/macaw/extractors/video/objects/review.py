@@ -8,7 +8,7 @@ from pathlib import Path
 from macaw.extractors import register_extractor
 from macaw.extractors.base import PERSON as BY_PERSON
 from macaw.extractors.base import SOFTWARE, Gate, Pending, QCWarning
-from macaw.extractors.video.objects.decisions import ABSENT, KEPT, STARTS, read_decisions
+from macaw.extractors.video.objects.decisions import ABSENT, STARTS, read_decisions
 from macaw.extractors.video.objects.kept_start import judged_starts
 from macaw.extractors.video.objects.track import FINDER, NOT_FOUND, NOT_HERE, PERSON, ObjectTrackExtractor, load_starts
 from macaw.project.layout import layout_for
@@ -93,8 +93,10 @@ class ObjectReviewGate(Gate):
     def decided_by(self, recording: Recording) -> str | None:
         if not self.config.objects.names:
             return None
-        said = read_decisions(layout_for(self.config, create=False).objects_path(recording.recording_id))
-        if any(said[key] for key in (STARTS, ABSENT, KEPT)):
+        rid = recording.recording_id
+        said = read_decisions(layout_for(self.config, create=False).objects_path(rid))
+        # a start kept that lapsed on a rerun is no longer a person's decision
+        if any(said[key] for key in (STARTS, ABSENT)) or any(kept.lapsed is None for kept in judged_starts(self.config, rid).values()):
             return BY_PERSON
         return SOFTWARE
 

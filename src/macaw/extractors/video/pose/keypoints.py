@@ -948,7 +948,8 @@ class PoseReviewGate(Gate):
     def decided_by(self, recording: Recording) -> str | None:
         layout = layout_for(self.config, create=False)
         rid = recording.recording_id
-        if read_names(layout.names_path(rid)) or read_owner_file(layout.camera_owners_accepted_path(rid)):
+        # a naming kept that lapsed on a rerun is no longer a person's decision
+        if read_names(layout.names_path(rid)) or kept_cameras(self.config, rid):
             return PERSON
         owners = read_owner_file(layout.artifacts_dir(rid, PoseExtractor.name) / "owners")
         # a camera read for one person alone, with nobody else in view, leaves nothing to decide

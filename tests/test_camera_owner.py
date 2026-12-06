@@ -349,10 +349,17 @@ class TestAcceptOwner:
         assert project.pending() is None
 
     def test_an_acceptance_lapses_when_the_choice_changes(self, project):
+        from macaw.extractors.base import PERSON, SOFTWARE
+
         project.owners({"parent_cam": owner([1], "doubt")})
         invoke("accept-owner", "-c", str(project.config), "-r", "003")
+        resolved = resolve_config(project.config)
+        assert PoseReviewGate(resolved).decided_by(build_recording("003", resolved)) == PERSON
         project.owners({"parent_cam": owner([2], "doubt")})
         assert project.pending() is not None
+        # chosen again without a doubt, it stands as the software's, not as the person's kept before
+        project.owners({"parent_cam": owner([2])})
+        assert project.pending() is None and PoseReviewGate(resolved).decided_by(build_recording("003", resolved)) == SOFTWARE
 
     def test_a_file_without_a_choice_is_an_error(self, project):
         project.owners({"parent_cam": owner([1], "doubt")})

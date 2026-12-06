@@ -591,6 +591,7 @@ class TestReview:
         assert "lie on two sides of a stretch cut out" in item.why
 
     def test_with_flagged_a_lapsed_keep_not_in_doubt_does_not_wait_and_is_not_shown_as_kept(self, project):
+        from macaw.extractors.base import SOFTWARE
         from macaw.extractors.video.objects.review import waiting
         from macaw.interface.pages import review
 
@@ -607,6 +608,9 @@ class TestReview:
         assert "kept by ann" not in listed and "[clear; kept as found by name by ann, but objects.track ran again" in listed
         shown = json.dumps(review.body(project.config, "003"), default=lambda item: item.to_plotly_json())
         assert "kept by ann" not in shown and "it is elsewhere on the frame kept at 0.6 s" in shown
+        # the start standing is the software's, so the Overview does not say a person decided it
+        gate, recording = self.gate(project)
+        assert gate.decided_by(recording) == SOFTWARE
 
     def test_keeping_leaves_a_start_a_person_changed_before_the_next_run(self, project):
         from macaw.extractors.video.objects.decisions import KEPT
