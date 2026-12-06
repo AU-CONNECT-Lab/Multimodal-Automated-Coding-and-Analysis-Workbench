@@ -144,12 +144,7 @@ def _compared(stored: str, keypoints: str, stamp: tuple[int, int], camera: str, 
         before = before.assign(t=before["frame"] / rate + float(np.median(after["t"] - after["frame"] / rate)))
     before, after = (_analysed(boxes, window, cuts) for boxes in (before, after))
     fps = _rate(pd.concat([before, after]))
-    people = []
-    for person in sorted(set(before["subject_id"]) | set(after["subject_id"])):
-        either, agree, elsewhere = _tally(before, after, person)
-        if either:
-            people.append((person, either, agree, elsewhere, fps))
-    return tuple(people)
+    return tuple((person, either, agree, elsewhere, fps) for person, either, agree, elsewhere in _tallies(before, after) if either)
 
 
 def _analysed(boxes: pd.DataFrame, window: tuple[float, float], cuts: tuple) -> pd.DataFrame:
@@ -158,33 +153,44 @@ def _analysed(boxes: pd.DataFrame, window: tuple[float, float], cuts: tuple) -> 
     return boxes[(t >= window[0] - _EDGE_S) & (t < window[1] - _EDGE_S) & ~in_cuts(t, cuts)]
 
 
-def _tally(before: pd.DataFrame, after: pd.DataFrame, person: str) -> tuple[int, int, int]:
-    """Frames either run has the person in, frames it boxes them alike, and frames not boxed alike where the box one
-    run has for them the other gives someone else."""
-    one = before[before["subject_id"] == person].set_index("frame")
-    other = after[after["subject_id"] == person].set_index("frame")
-    both = one.index.intersection(other.index)
-    own = pd.Series(_overlap(one.loc[both, _BOX], other.loc[both, _BOX]) if len(both) else [], index=both, dtype=float)
-    # boxes of two people overlap where one sits on the other's lap: a box is the person's where it overlaps their own
-    # box of the other run at least as much as anyone else's
-    rival = pd.concat([_most_with_others(one, after, person), _most_with_others(other, before, person)], axis=1).max(axis=1)
-    alike = both[(own >= SAME_BOX).to_numpy() & (own >= rival.reindex(both, fill_value=0.0)).to_numpy()]
-    given = rival.index[(rival >= SAME_BOX).to_numpy()].difference(alike)
-    return len(one.index.union(other.index)), len(alike), len(given)
+def _tallies(before: pd.DataFrame, after: pd.DataFrame) -> list[tuple[str, int, int, int]]:
+    """For each person in either run: frames either run has them in, frames it boxes them alike, and frames not boxed
+    alike where the box one run has for them the other gives someone else."""
+    people = sorted(set(before["subject_id"].unique()) | set(after["subject_id"].unique()))
+    # people as numbers, and every box of one run against every box of the other on the same frame, at once
+    coded = [boxes[["frame", *_BOX]].assign(who=pd.Categorical(boxes["subject_id"], categories=people).codes) for boxes in (before, after)]
+    pairs = coded[0].merge(coded[1], on="frame", suffixes=("_b", "_a"))
+    hit = _overlap(pairs[[f"{side}_b" for side in _BOX]].to_numpy(dtype=float), pairs[[f"{side}_a" for side in _BOX]].to_numpy(dtype=float))
+    frame, who_b, who_a = pairs["frame"].to_numpy(), pairs["who_b"].to_numpy(), pairs["who_a"].to_numpy()
+    (frames_b, codes_b), (frames_a, codes_a) = ((boxes["frame"].to_numpy(), boxes["who"].to_numpy()) for boxes in coded)
+    tallies = []
+    for code, person in enumerate(people):
+        either = np.union1d(frames_b[codes_b == code], frames_a[codes_a == code]).size
+        mine_b, mine_a = who_b == code, who_a == code
+        own_frames, own = frame[mine_b & mine_a], hit[mine_b & mine_a]
+        # boxes of two people overlap where one sits on the other's lap: a box is the person's where it overlaps their own
+        # box of the other run at least as much as anyone else's
+        rival_frames, rival = _most(frame[mine_b != mine_a], hit[mine_b != mine_a])
+        at = np.minimum(np.searchsorted(rival_frames, own_frames), max(rival_frames.size - 1, 0))
+        against = np.where(rival_frames[at] == own_frames, rival[at], 0.0) if rival_frames.size else np.zeros(own.size)
+        alike = own_frames[(own >= SAME_BOX) & (own >= against)]
+        given = np.setdiff1d(rival_frames[rival >= SAME_BOX], alike)
+        tallies.append((person, either, alike.size, given.size))
+    return tallies
 
 
-def _most_with_others(mine: pd.DataFrame, theirs: pd.DataFrame, person: str) -> pd.Series:
-    """Per frame, how much the person's box overlaps the box of anyone else in the other run."""
-    pairs = mine.reset_index().merge(theirs[theirs["subject_id"] != person], on="frame", suffixes=("", "_o"))
-    if pairs.empty:
-        return pd.Series(dtype=float)
-    hit = _overlap(pairs[_BOX], pairs[[f"{side}_o" for side in _BOX]].set_axis(_BOX, axis=1))
-    return pd.Series(hit, index=pairs["frame"].to_numpy()).groupby(level=0).max()
+def _most(frames: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each frame once, sorted, with the largest of its values."""
+    if not frames.size:
+        return frames, values
+    unique, inverse = np.unique(frames, return_inverse=True)
+    best = np.full(unique.size, -np.inf)
+    np.maximum.at(best, inverse, values)
+    return unique, best
 
 
-def _overlap(one: pd.DataFrame, other: pd.DataFrame) -> np.ndarray:
-    """Intersection over union of two equally long lists of boxes."""
-    a, b = one.to_numpy(dtype=float), other.to_numpy(dtype=float)
+def _overlap(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Intersection over union of two equally long lists of boxes x0, x1, y0, y1."""
     width = np.clip(np.minimum(a[:, 1], b[:, 1]) - np.maximum(a[:, 0], b[:, 0]), 0, None)
     height = np.clip(np.minimum(a[:, 3], b[:, 3]) - np.maximum(a[:, 2], b[:, 2]), 0, None)
     inter = width * height
