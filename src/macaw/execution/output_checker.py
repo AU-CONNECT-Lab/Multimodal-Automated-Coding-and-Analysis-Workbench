@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISDIR, S_ISREG
 
 import yaml
 
@@ -63,7 +64,7 @@ def check_task(
     undersized: list[str] = []
 
     for rule in rules_for(extractor, rules):
-        matches = sorted(Path(recording_dir).glob(rule.pattern))
+        matches = _matches(Path(recording_dir), rule.pattern)
         # a directory of parquet parts counts by its files, not as one entry
         files = [path for match in matches for path in _files_under(match)]
         if len(files) < rule.min_count:
@@ -82,10 +83,21 @@ def check_task(
     )
 
 
+def _matches(folder: Path, pattern: str) -> list[Path]:
+    # most rules name one file, looked at directly rather than searched for; _files_under drops it when absent
+    if any(char in pattern for char in "*?["):
+        return sorted(folder.glob(pattern))
+    return [folder / pattern]
+
+
 def _files_under(path: Path) -> list[Path]:
-    if path.is_dir():
+    try:
+        mode = path.stat().st_mode
+    except (OSError, ValueError):
+        return []
+    if S_ISDIR(mode):
         return [item for item in sorted(path.rglob("*")) if item.is_file()]
-    return [path] if path.is_file() else []
+    return [path] if S_ISREG(mode) else []
 
 
 def completed_tasks(output_dir: Path, rules: list[OutputRule]) -> set[str]:

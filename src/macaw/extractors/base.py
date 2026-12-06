@@ -14,6 +14,7 @@ from macaw.config.schema import MacawConfig
 from macaw.exceptions import GateNotClearedError
 from macaw.project.manifest import FeatureSpec
 from macaw.project.recording import Recording
+from macaw.store.look import once
 from macaw.store.schema import Scale
 
 if TYPE_CHECKING:
@@ -208,7 +209,10 @@ def distribution_version(name: str) -> str:
     """An installed distribution's version, read without importing it."""
     from importlib.metadata import PackageNotFoundError, version
 
-    try:
-        return version(name)
-    except PackageNotFoundError:
-        return "not installed"
+    def read() -> str:
+        try:
+            return version(name)
+        except PackageNotFoundError:
+            return "not installed"
+
+    return once(("distribution", name), read)

@@ -8,9 +8,11 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISREG
 from typing import Callable, Sequence
 
 from macaw.exceptions import CacheCorruptError, InputNotFoundError
+from macaw.store.look import once
 
 HASH_LENGTH = 12
 COMPLETE_MARKER = ".complete"
@@ -32,9 +34,9 @@ class CacheKey:
         return f"{self.extractor_version}-{self.input_hash}-{self.config_hash}"
 
 
-def remembered(path: Path, kind: str, compute: Callable[[], str]) -> str:
+def remembered(path: Path, kind: str, compute: Callable[[], str], stat: os.stat_result | None = None) -> str:
     """A file's hash worked out once per process while the file keeps its size and time of change."""
-    stat = os.stat(path)
+    stat = stat if stat is not None else os.stat(path)
     key = (kind, os.path.abspath(path), stat.st_size, stat.st_mtime_ns)
     if key in _REMEMBERED:
         return _REMEMBERED[key]
@@ -52,9 +54,18 @@ def hash_file(path: Path, *, chunk_size: int = _EDGE_BYTES) -> str:
     and mtime is deliberately left out: copying a dataset to the cluster changes every
     mtime and would throw away the whole cache."""
     path = Path(path)
-    if not path.is_file():
+    # many steps read the same file, which one look hashes once
+    return once(("edges", str(path), chunk_size), lambda: _hash_file(path, chunk_size))
+
+
+def _hash_file(path: Path, chunk_size: int) -> str:
+    try:
+        stat = os.stat(path)
+    except (OSError, ValueError):
+        stat = None
+    if stat is None or not S_ISREG(stat.st_mode):
         raise InputNotFoundError(f"Cannot hash a file that does not exist: {path}")
-    return remembered(path, f"edges{chunk_size}", lambda: _hash_edges(path, chunk_size))
+    return remembered(path, f"edges{chunk_size}", lambda: _hash_edges(path, chunk_size), stat)
 
 
 def _hash_edges(path: Path, chunk_size: int) -> str:

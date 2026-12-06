@@ -471,6 +471,16 @@ def test_one_look_works_out_a_task_key_once_and_as_a_run_does(project, monkeypat
     assert calls == ["prep.media"]
 
 
+def test_one_look_asks_a_gate_once_for_both_plans_and_leaves_its_notes_to_a_run(project, monkeypatch):
+    from macaw.extractors import get_extractor
+
+    gate, asked = get_extractor("align.review"), []
+    monkeypatch.setattr(gate, "pending", lambda self, recording: asked.append(recording.recording_id))
+    monkeypatch.setattr(gate, "notes", lambda self, recording: pytest.fail("notes asked for the grid"))
+    _, _, grid, _ = status.task_grid(project, ["003"])
+    assert asked == ["003"] and grid["003", "prep.media"] == "new"
+
+
 def test_the_status_table_of_a_run_into_another_folder_tells_that_folder(project, tmp_path, monkeypatch):
     elsewhere, seen, real = resolve_config(project, output_dir=tmp_path / "out2"), [], status.task_states
     monkeypatch.setattr(status, "task_states", lambda config, dag, recordings, survey=None: seen.append(config.project.output_dir) or real(config, dag, recordings, survey))

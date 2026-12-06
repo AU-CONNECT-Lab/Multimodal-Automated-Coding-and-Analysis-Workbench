@@ -18,6 +18,7 @@ from macaw.extractors import register_backend
 from macaw.extractors.base import Backend, distribution_version
 from macaw.media.ffmpeg import SEEK_MARGIN_S, run_ffmpeg
 from macaw.media.probe import frame_rate, jumps_exactly, probe
+from macaw.store.look import once
 from macaw.telemetry import quiet_environment
 from macaw.extractors.video.pose.skeleton import (
     JOINT_SET,
@@ -452,7 +453,8 @@ def _found_on_path(program: str) -> str | None:
     kept = _FOUND.get(key)
     if kept and Path(kept).is_file():
         return kept
-    found = shutil.which(program)
+    # not found is kept only within one look, so a program installed meanwhile is found by the next
+    found = once(("on path", *key), lambda: shutil.which(program))
     if found:
         _FOUND[key] = found
     return found

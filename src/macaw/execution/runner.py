@@ -10,6 +10,7 @@ import sys
 import tempfile
 import traceback
 from dataclasses import asdict, dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 
 from macaw.config.hashing import hash_extractor_config, hash_value, prepare
@@ -37,6 +38,7 @@ from macaw.store import body_model as body_model_store
 from macaw.store import cache as cache_store
 from macaw.store import keypoints as keypoints_store
 from macaw.store import longtable as longtable_store
+from macaw.store.look import look
 from macaw.store.schema import LONG_TABLE_SCHEMA, Scale
 
 
@@ -89,7 +91,7 @@ def plan(
     dag = build_dag(config, extractors or None)
     check_recording_steps(config, dag, recording_ids, extractors)
     gates = _gates(dag)
-    _, blocked, _ = check_gates(config, dag, recording_ids, finished)
+    _, blocked, _ = check_gates(config, dag, recording_ids, finished, keep_notes=False)
     skip = blocked | (finished or set())
     return [
         task_id_for(recording_id, name)
@@ -124,11 +126,18 @@ class Survey:
         self._recordings: dict[str, object] = {}
         self._prepared: dict[int, tuple] = {}
         self._keys: dict[tuple[str, str], str | None] = {}
+        self._stamps: dict[tuple[str, str], str | None] = {}
+        self._gates: dict[tuple, str | None] = {}
+        self._looked: dict = {}
+
+    @cached_property
+    def layout(self):
+        return layout_for(self.config, create=False)
 
     def on_disk(self) -> set[str]:
         """Tasks whose outputs are all there, whatever they were made from."""
         if self._on_disk is None:
-            self._on_disk = completed_tasks(layout_for(self.config, create=False).output_dir, _output_rules(self.config))
+            self._on_disk = completed_tasks(self.layout.output_dir, _output_rules(self.config))
         return self._on_disk
 
     def recording(self, recording_id: str):
@@ -152,14 +161,32 @@ class Survey:
                 if id(own) not in self._prepared:
                     self._prepared[id(own)] = prepare(own)
                 config_hash = hash_extractor_config(own, name, self._prepared[id(own)])
-                self._keys[recording_id, name] = task_key(own, name, self.recording(recording_id), config_hash)
+                with look(self._looked):
+                    self._keys[recording_id, name] = task_key(own, name, self.recording(recording_id), config_hash)
             except Exception:
                 self._keys[recording_id, name] = None
         return self._keys[recording_id, name]
 
+    def stamp(self, recording_id: str, name: str) -> str | None:
+        """The key a task's outputs were made with; None where there is none to read."""
+        if (recording_id, name) not in self._stamps:
+            path = self.layout.completion_path(recording_id, name)
+            try:
+                self._stamps[recording_id, name] = path.read_text(encoding="utf-8")
+            except (OSError, ValueError):   # a stamp that cannot be read means run it again
+                self._stamps[recording_id, name] = None
+        return self._stamps[recording_id, name]
+
+    def gate(self, recording_id: str, gate: str, missing: tuple[str, ...] | None, ask) -> str | None:
+        """What a gate waits for, asked once for each set of its upstream tasks not yet finished."""
+        if (recording_id, gate, missing) not in self._gates:
+            self._gates[recording_id, gate, missing] = ask()
+        return self._gates[recording_id, gate, missing]
+
 
 def check_gates(
-    config: MacawConfig, dag, recording_ids: list[str], finished: set[str] | None = None, survey: Survey | None = None
+    config: MacawConfig, dag, recording_ids: list[str], finished: set[str] | None = None, survey: Survey | None = None,
+    keep_notes: bool = True,
 ) -> tuple[list[GateWait], set[str], dict[tuple[str, str], list[QCWarning]]]:
     """Gates are checked here, in-process; one not yet cleared holds back everything after it for that recording.
     With finished given, a gate whose upstream tasks are not all in it is deferred until they are."""
@@ -182,18 +209,23 @@ def check_gates(
                 name for name in upstream[gate] if task_id_for(recording_id, name) not in finished
             ] if finished is not None else []
             extractor = get_extractor(gate)(survey.own[recording_id])
-            try:
-                if finished is not None and recording is not None and not missing:
-                    extractor.clear_by_itself(recording)
-                reason = (
-                    unreadable if recording is None
-                    else f"checked once {', '.join(missing)} has run" if missing
-                    else extractor.pending(recording)
-                )
-            except MacawError as error:
-                reason = str(error)
+
+            def ask() -> str | None:
+                try:
+                    if finished is not None and recording is not None and not missing:
+                        extractor.clear_by_itself(recording)
+                    return (
+                        unreadable if recording is None
+                        else f"checked once {', '.join(missing)} has run" if missing
+                        else extractor.pending(recording)
+                    )
+                except MacawError as error:
+                    return str(error)
+
+            reason = survey.gate(recording_id, gate, None if finished is None else tuple(missing), ask)
             if reason is None:
-                notes[(recording_id, gate)] = extractor.notes(recording)
+                if keep_notes:
+                    notes[(recording_id, gate)] = extractor.notes(recording)
                 continue
             waiting.append(
                 GateWait(
@@ -211,7 +243,6 @@ def check_gates(
 def completed_on_disk(config: MacawConfig, dag, recording_ids: list[str], survey: Survey | None = None) -> set[str]:
     """Tasks whose outputs are there and were made from what is there now: the same version,
     config and inputs as when they ran, and nothing upstream about to run again."""
-    layout = layout_for(config, create=False)
     survey = survey or Survey(config, recording_ids)
     on_disk = survey.on_disk()
     gates = set(_gates(dag))
@@ -228,12 +259,9 @@ def completed_on_disk(config: MacawConfig, dag, recording_ids: list[str], survey
             needed = _job_dependencies(dag, name, gates)
             if any(task_id_for(recording_id, dependency) not in current for dependency in needed):
                 continue
-            stamp = layout.completion_path(recording_id, name)
-            try:
-                if stamp.is_file() and stamp.read_text(encoding="utf-8") == survey.key(recording_id, name):
-                    current.add(task_id)
-            except (OSError, ValueError):   # a stamp that cannot be read means run it again
-                continue
+            stamp = survey.stamp(recording_id, name)
+            if stamp is not None and stamp == survey.key(recording_id, name):
+                current.add(task_id)
     return current
 
 
@@ -336,7 +364,7 @@ def task_states(config: MacawConfig, dag, recording_ids: list[str], survey: Surv
     survey = survey or Survey(config, recording_ids)
     on_disk = survey.on_disk()
     current = completed_on_disk(config, dag, recording_ids, survey)
-    waiting, _, _ = check_gates(config, dag, recording_ids, current, survey)
+    waiting, _, _ = check_gates(config, dag, recording_ids, current, survey, keep_notes=False)
     held = {
         task_id_for(wait.recording_id, name)
         for wait in waiting if not wait.deferred
