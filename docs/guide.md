@@ -353,6 +353,13 @@ Quality review
 Measures
 : Select a step and a measure to plot it for each participant across the recording. A measure that is one number per recording is listed per participant, beside its value within each segment ({ref}`segments`). Each measure is labelled with its unit. Measures in three dimensions are shown in the project's unit of length; measures in pixels remain in pixels, since converting them holds only under the condition described in {ref}`scale`.
 
+```{figure} screens/results.png
+:width: 100%
+:alt: The Quality review card, with a button to open the QC page and when it was written, above the Measures card, where pose.kinematics and right_wrist_speed are chosen and the speed of each participant's right wrist is plotted in pixels a second across the recording.
+
+The Results page of a recording, with the speed of each participant's right wrist across the recording.
+```
+
 :::{note}
 When a result looks wrong, adjust the relevant setting and run again. Only the steps that depend on that setting are recomputed.
 :::

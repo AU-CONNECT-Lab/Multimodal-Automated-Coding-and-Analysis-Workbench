@@ -90,6 +90,13 @@ Run as usual. Each participant must be named on every camera that films them, by
 
 On the Results page, *In 3D* shows every participant's skeleton and the cameras; the recording plays beside it, and the view moves to the moment where the video is paused or the time strip is set; drag the view to rotate it. The quality-control report states, for each participant, how often they were placed in three dimensions and how well the cameras agree on them, and the results give both as `placed_3d_share` and `reprojection_error_px`, one value per participant, for leaving out participants placed poorly (with a depth camera or a body model on one camera, `placed_3d_share` is given too, and a body model also gives `model_height_m` and `height_scale`), and warns when a bone keeps changing length, which indicates misplaced keypoints; `bone_spread_3d` gives, for each participant, how much their least steady bone changes length (the median absolute deviation of its length over its median, scaled to match a standard deviation), so that a limit of one's own can be applied.
 
+```{figure} screens/results-3d.png
+:width: 100%
+:alt: The In 3D card: the recording's video on the left, the two participants' skeletons seated across from each other on the right, with axes in centimetres across, up and ahead of the first camera, and the time strip under both.
+
+*In 3D* on the Results page, turned to look across the table from the side of the first camera.
+```
+
 (depth)=
 ## Three-dimensional pose from a depth camera
 
