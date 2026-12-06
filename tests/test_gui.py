@@ -498,6 +498,7 @@ def test_the_grid_has_a_row_per_step_in_its_lane_and_folds_the_recordings_with_n
     assert [head.children.children for head in heads[1:-1]] == ["b", "c", "a"] and heads[-2].className == "rec done"
     rows = [row for body in table.children[1:] for row in body.children if getattr(row, "className", None) != "gap"]
     assert len(rows) == len(steps) and [row.children[0].children for row in rows] == ["Prepare", "Speech", "Body", "Other"]
+    assert rows[0].children[1].children == "Sound" and rows[0].children[1].title == "Sound and timing (prep.media)"
     assert all(cell.className == "c done" for row in rows for cell in row.children if getattr(cell, "data-rec", None) == "a")
     everything = overview.Standing(["a"], steps, {("a", step): "current" for step in steps}, columns=steps, needs=needs)
     assert "fold-line" not in text_of(overview.grid(everything)) and "folded" not in text_of(overview.grid(everything))
@@ -1395,11 +1396,12 @@ def test_the_workflow_draws_each_step_after_what_it_needs_and_links_to_it():
     assert sorted(flow["edges"]) == [["align.review", "prep.media"], ["prep.media", "pose.detect"], ["prep.media", "text.asr"]]
 
 
-def test_every_step_has_a_plain_name_at_the_head_of_its_row():
+def test_every_step_has_a_short_name_at_the_head_of_its_row():
     from macaw.interface import step_labels
 
-    assert step_labels.label("coding.judge.v2") == "Speech acts, v2" and step_labels.label("my.plugin") == "my.plugin"
-    assert overview.column_label(overview.SPEECH_ACTS) == "Check: speech acts"
+    assert set(step_labels.LABELS) <= set(step_labels.SHORT) and max(map(len, step_labels.SHORT.values())) <= 16
+    assert step_labels.short("coding.judge.v2") == "Acts, v2" and step_labels.short("my.plugin") == "my.plugin"
+    assert overview.column_short(overview.SPEECH_ACTS) == "Acts checked" and overview.column_label(overview.SPEECH_ACTS) == "Check: speech acts"
 
 
 def test_the_workflow_leaves_out_a_need_reached_through_another():

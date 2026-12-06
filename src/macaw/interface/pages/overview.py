@@ -14,7 +14,7 @@ from macaw.exceptions import MacawError
 from macaw.execution.runner import Survey, resolve_recordings
 from macaw.interface import cli_bridge, ui
 from macaw.interface.pages import results, review, run, setup, signals
-from macaw.interface.step_labels import label
+from macaw.interface.step_labels import label, short
 from macaw.project.setup import setup_path
 from macaw.project.status import SPEECH_ACTS, check_states, people_waiting, task_grid
 
@@ -31,6 +31,7 @@ LEGEND = ("current", "stale", "new", "held", "failed")
 CHECK_TEXT = {"waiting": "waits for a person", "person": "checked by a person", "software": "left to the software", "none": "nothing to check", "new": "not reached yet"}
 CHECK_LEGEND = ("person", "software", "waiting", "none")
 CHECK_LABELS = {SPEECH_ACTS: "Check: speech acts"}
+CHECK_SHORT = {SPEECH_ACTS: "Acts checked"}
 
 
 @dataclass
@@ -71,6 +72,10 @@ def standing(config_path: Path, waiting: tuple[dict, int] | None = None) -> Stan
 
 def column_label(name: str) -> str:
     return CHECK_LABELS.get(name) or label(name)
+
+
+def column_short(name: str) -> str:
+    return CHECK_SHORT.get(name) or short(name)
 
 
 def _duration(seconds: float) -> str:
@@ -290,7 +295,7 @@ def grid(found: Standing):
         for i, name in enumerate(names):
             summary = step_summary(found, name)
             cells = [html.Th(lane, rowSpan=len(names), className="lane")] if not i else []
-            cells.append(html.Th(column_label(name), title=name, className="step-name check" if _is_check(found, name) else "step-name",
+            cells.append(html.Th(column_short(name), title=f"{column_label(name)} ({name})", className="step-name check" if _is_check(found, name) else "step-name",
                                  **{"data-col": name}))
             cells += [_cell(found, rid, name, folded) for rid, folded in shown]
             cells.append(html.Td(summary, className="summary" + (" bad" if "failed" in summary else " warn" if "wait" in summary else "")))
