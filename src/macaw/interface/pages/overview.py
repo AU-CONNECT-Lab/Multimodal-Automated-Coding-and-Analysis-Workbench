@@ -14,7 +14,7 @@ from macaw.exceptions import MacawError
 from macaw.execution.runner import Survey, resolve_recordings
 from macaw.interface import cli_bridge, ui
 from macaw.interface.pages import results, review, run, setup, signals
-from macaw.interface.step_labels import label, short
+from macaw.interface.step_labels import label
 from macaw.project.setup import setup_path
 from macaw.project.status import SPEECH_ACTS, check_states, people_waiting, task_grid
 
@@ -31,7 +31,6 @@ LEGEND = ("current", "stale", "new", "held", "failed")
 CHECK_TEXT = {"waiting": "waits for a person", "person": "checked by a person", "software": "left to the software", "none": "nothing to check", "new": "not reached yet"}
 CHECK_LEGEND = ("person", "software", "waiting", "none")
 CHECK_LABELS = {SPEECH_ACTS: "Check: speech acts"}
-CHECK_SHORT = {SPEECH_ACTS: "Acts checked"}
 
 
 @dataclass
@@ -70,15 +69,8 @@ def standing(config_path: Path, waiting: tuple[dict, int] | None = None) -> Stan
     return Standing(recordings, steps, grid, gates, units, task_s, prepared, setup_path(config).is_file(), columns, checks, needs)
 
 
-
-
-
 def column_label(name: str) -> str:
     return CHECK_LABELS.get(name) or label(name)
-
-
-def column_short(name: str) -> str:
-    return CHECK_SHORT.get(name) or short(name)
 
 
 def _duration(seconds: float) -> str:
@@ -232,22 +224,29 @@ def cell_link(rid: str, step: str, state: str) -> tuple[str, str]:
     return f"{run.PATH}?{urlencode({'recording': rid, 'step': step})}", run.LABEL
 
 
-def _cell(found: Standing, rid: str, name: str):
+def _cell(found: Standing, rid: str, name: str, done: bool):
     state = _state(found, rid, name)
     if _is_check(found, name):
         path, page = check_page(name)
         href, text, kind = f"{path}?{urlencode({'recording': rid})}", CHECK_TEXT[state], f"cell check {state}"
     else:
         (href, page), text, kind = cell_link(rid, name, state), run.STATE_TEXT[state], f"cell {state}"
-    return html.Td(dcc.Link(html.Span(className=kind), href=href), className="c",
+    return html.Td(dcc.Link(html.Span(className=kind), href=href), className="c done" if done else "c",
                    **{"data-col": name, "data-rec": rid, "data-label": column_label(name), "data-state": text, "data-page": page})
 
 
-def row_summary(found: Standing, rid: str) -> str:
-    states = Counter(_state(found, rid, name) for name in (found.columns or found.steps))
+def _summary(states: Counter) -> str:
     waiting, left = states["waiting"] + states["held"], states["new"] + states["stale"]
     parts = [f"{states['failed']} failed" if states["failed"] else "", f"{waiting} wait" if waiting else "", f"{left} to run" if left else ""]
     return ", ".join(part for part in parts if part) or "done"
+
+
+def recording_summary(found: Standing, rid: str) -> str:
+    return _summary(Counter(_state(found, rid, name) for name in (found.columns or found.steps)))
+
+
+def step_summary(found: Standing, name: str) -> str:
+    return _summary(Counter(_state(found, rid, name) for rid in found.recordings))
 
 
 INSPECT_HINT = [html.H3("Nothing pointed at"), html.Ul([html.Li("Point at a square: its recording, step and state show here."),
@@ -270,48 +269,45 @@ def _key(found: Standing, columns: list[str]) -> list:
 
 
 def grid(found: Standing):
+    """A row per step in its lane, a column per recording; the recordings with everything done fold away at the right."""
     grouped = lanes(found)
     columns = [name for _, names in grouped for name in names]
-    bands, heads = [html.Th(className="recording")], [html.Th(className="recording")]
-    for k, (lane, names) in enumerate(grouped):
-        if k:
-            bands.append(html.Th(className="gap"))
-            heads.append(html.Th(className="gap"))
-        bands.append(html.Th(lane, colSpan=len(names), className="band"))
-        heads += [html.Th(html.Span(column_short(name), title=f"{column_label(name)} ({name})"),
-                          className="step-name check" if _is_check(found, name) else "step-name", **{"data-col": name}) for name in names]
-    bands.append(html.Th())
-    heads.append(html.Th())
-
-    def row(rid: str):
-        cells = [html.Th(rid, className="recording")]
-        for k, (_, names) in enumerate(grouped):
-            if k:
-                cells.append(html.Td(className="gap"))
-            cells += [_cell(found, rid, name) for name in names]
-        summary = row_summary(found, rid)
-        cells.append(html.Td(summary, className="summary" + (" bad" if "failed" in summary else " warn" if "wait" in summary else "")))
-        return html.Tr(cells)
-
     done = [rid for rid in found.recordings if all(_state(found, rid, name) in DONE for name in columns)]
     open_ = [rid for rid in found.recordings if rid not in done]
-    if done and open_:
-        width = len(columns) + len(grouped) + 1
-        body = [html.Tbody([row(rid) for rid in open_]),
-                html.Tbody(html.Tr(html.Th(f"▸ {_plural(len(done), 'more recording')}, everything done", colSpan=width), className="fold-row")),
-                html.Tbody([row(rid) for rid in done], className="done closed")]
-    else:
-        body = [html.Tbody([row(rid) for rid in found.recordings])]
-    table = html.Table([html.Thead(html.Tr(bands)), *body, html.Tfoot(html.Tr(heads))], className="standing")
+    folds = bool(done and open_)
+    shown = [(rid, folds and rid in done) for rid in open_ + done]
+    width = 2 + len(shown) + 1
+    heads = [html.Th(className="corner", colSpan=2)]
+    for rid, folded in shown:
+        summary = recording_summary(found, rid)
+        heads.append(html.Th(html.Span(rid), className="rec done" if folded else "rec", title=f"{rid}: {summary}",
+                             **{"data-rec": rid, "data-summary": summary}))
+    heads.append(html.Th())
+
+    bodies = []
+    for k, (lane, names) in enumerate(grouped):
+        rows = [html.Tr(html.Td(colSpan=width), className="gap")] if k else []
+        for i, name in enumerate(names):
+            summary = step_summary(found, name)
+            cells = [html.Th(lane, rowSpan=len(names), className="lane")] if not i else []
+            cells.append(html.Th(column_label(name), title=name, className="step-name check" if _is_check(found, name) else "step-name",
+                                 **{"data-col": name}))
+            cells += [_cell(found, rid, name, folded) for rid, folded in shown]
+            cells.append(html.Td(summary, className="summary" + (" bad" if "failed" in summary else " warn" if "wait" in summary else "")))
+            rows.append(html.Tr(cells))
+        bodies.append(html.Tbody(rows))
+    # the rotated names above the squares take room by the longest
+    name_chars = max(map(len, found.recordings), default=0)
+    table = html.Table([html.Thead(html.Tr(heads)), *bodies], className="standing folded" if folds else "standing",
+                       style={"--name-chars": name_chars})
+    fold = [html.Div(f"▸ {_plural(len(done), 'more recording')}, everything done", className="fold-line")] if folds else []
     n_checks = sum(_is_check(found, name) for name in columns)
     totals = [html.B(str(len(open_))), f" recording{'' if len(open_) == 1 else 's'} with something to do", html.Br(),
               html.B(str(len(done))), " with everything done", html.Br(),
               html.B(str(len(columns) - n_checks)), " steps, ", html.B(str(n_checks)), " checks"]
     side = html.Aside([html.Div(_key(found, columns), className="key"), html.Div(totals, className="totals"),
                        html.Div(INSPECT_HINT, className="inspect")], className="standing-side")
-    # the squares take their size from the card's width and the number of columns
-    wrap = html.Div(table, className="standing-wrap", style={"--cols": len(columns), "--gaps": max(0, len(grouped) - 1)})
-    return html.Div([wrap, side], className="standing-card")
+    return html.Div([html.Div([html.Div(table, className="standing-wrap"), *fold]), side], className="standing-card")
 
 
 def layout(config_path: Path):

@@ -127,11 +127,42 @@
     if (box !== drawnFor || Math.abs(box.clientWidth - lastWidth) > 4) { lastWidth = box.clientWidth; draw(); }
   }).observe(document.documentElement);
 
-  // pointing at a square shows it beside the grid; the grid lights its column
-  let hint = null;
+  // pointing at a square shows it beside the grid and in a bubble by it; the grid lights its step and its recording
+  let hint = null, tip = null;
+  function bubble() {
+    if (!tip) { tip = document.createElement('div'); tip.className = 'grid-tip'; document.body.appendChild(tip); }
+    return tip;
+  }
+  function hideTip() { if (tip) tip.classList.remove('shown'); }
+  function line(...parts) {
+    const div = document.createElement('div');
+    div.append(...parts);
+    return div;
+  }
+  function span(text, cls) {
+    const node = document.createElement(cls === 'code' ? 'code' : 'span');
+    if (cls && cls !== 'code') node.className = cls;
+    node.textContent = text;
+    return node;
+  }
+  function showTip(cell, summary) {
+    const box = bubble();
+    const swatch = document.createElement('i');
+    swatch.className = cell.querySelector('.cell')?.className || 'cell';
+    const name = document.createElement('b'); name.textContent = cell.dataset.rec;
+    box.replaceChildren(line(name, ' ', span(summary, 'muted')), line(cell.dataset.label, span(cell.dataset.col, 'code')),
+      line(swatch, cell.dataset.state), line(span(`Click: opens ${cell.dataset.page}`, 'muted')));
+    box.classList.add('shown');
+    const r = cell.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+    const left = r.right + 10 + w > window.innerWidth - 8 ? r.left - w - 10 : r.right + 10;
+    box.style.left = `${Math.max(8, left)}px`;
+    box.style.top = `${Math.max(8, Math.min(r.top - 6, window.innerHeight - h - 8))}px`;
+  }
+  window.addEventListener('scroll', hideTip, { passive: true, capture: true });
   function clearGrid(table) {
-    table.querySelectorAll('.hl, .up').forEach((x) => x.classList.remove('hl', 'up'));
+    table.querySelectorAll('.hl, .hl-rec, .up').forEach((x) => x.classList.remove('hl', 'hl-rec', 'up'));
     flowClear();
+    hideTip();
     const inspect = table.closest('.standing-card')?.querySelector('.inspect');
     if (inspect && hint !== null) inspect.innerHTML = hint;
   }
@@ -141,16 +172,24 @@
     if (active && active !== table) { clearGrid(active); active = null; }
     if (!table) return;
     active = table;
-    const cell = event.target.closest('[data-col]');
-    table.querySelectorAll('.hl, .up').forEach((x) => x.classList.remove('hl', 'up'));
+    const cell = event.target.closest('[data-col], [data-rec]');
+    table.querySelectorAll('.hl, .hl-rec, .up').forEach((x) => x.classList.remove('hl', 'hl-rec', 'up'));
+    if (!cell || !cell.dataset.col || !cell.dataset.rec) hideTip();
     if (!cell) { flowClear(); return; }
-    table.querySelectorAll(`[data-col="${CSS.escape(cell.dataset.col)}"]`).forEach((x) => x.classList.add('hl'));
-    flowFocus(cell.dataset.col);
+    if (cell.dataset.col) {
+      table.querySelectorAll(`[data-col="${CSS.escape(cell.dataset.col)}"]`).forEach((x) => x.classList.add('hl'));
+      flowFocus(cell.dataset.col);
+    } else {
+      flowClear();
+    }
+    if (cell.dataset.rec) table.querySelectorAll(`[data-rec="${CSS.escape(cell.dataset.rec)}"]`).forEach((x) => x.classList.add('hl-rec'));
+    if (!cell.dataset.col || !cell.dataset.rec) return;
+    const summary = table.querySelector(`th.rec[data-rec="${CSS.escape(cell.dataset.rec)}"]`)?.dataset.summary || '';
+    showTip(cell, summary);
     const inspect = table.closest('.standing-card')?.querySelector('.inspect');
-    if (!inspect || !cell.dataset.rec) return;
+    if (!inspect) return;
     if (hint === null || !inspect.dataset.pointing) hint = inspect.innerHTML;
     inspect.dataset.pointing = '1';
-    const summary = cell.closest('tr').querySelector('td.summary')?.textContent || '';
     const rows = [[cell.querySelector('.check') ? 'Check' : 'Step', cell.dataset.label, cell.dataset.col],
       ['State', cell.dataset.state], ['Click', `opens ${cell.dataset.page}`], ['Recording', summary]];
     inspect.replaceChildren();
@@ -174,13 +213,13 @@
     }
   });
 
-  // the recordings with everything done fold into one line
+  // the recordings with everything done fold into one line under the grid
   document.addEventListener('click', (event) => {
-    const fold = event.target instanceof Element ? event.target.closest('tr.fold-row th') : null;
+    const fold = event.target instanceof Element ? event.target.closest('.standing-card .fold-line') : null;
     if (!fold) return;
-    const done = fold.closest('table').querySelector('tbody.done');
-    if (!done) return;
-    const closed = done.classList.toggle('closed');
+    const table = fold.closest('.standing-card').querySelector('table.standing');
+    if (!table) return;
+    const closed = table.classList.toggle('folded');
     fold.textContent = (closed ? '▸' : '▾') + fold.textContent.slice(1);
   });
 

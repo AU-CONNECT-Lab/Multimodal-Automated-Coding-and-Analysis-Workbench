@@ -428,7 +428,7 @@ def test_a_failed_step_shows_on_its_own_tile_and_row(project, monkeypatch):
     assert found.grid["003", "prep.media"] == "failed"
     failed = text_of(overview.tiles(resolve_config(project), found)[2])
     assert "Failed last time" in failed and "1 step, 1 recording" in failed and '"/run"' in failed and "tile bad" in failed
-    assert overview.row_summary(found, "003").startswith("1 failed")
+    assert overview.recording_summary(found, "003").startswith("1 failed")
 
 
 def test_a_square_leads_to_what_the_step_produced_waits_on_or_runs(project):
@@ -479,7 +479,7 @@ def test_a_link_picks_the_recording_and_step_on_the_page_it_opens(project, monke
     assert kept[3] == ["text.asr"]
 
 
-def test_the_grid_groups_steps_by_lane_and_folds_the_recordings_with_nothing_left():
+def test_the_grid_has_a_row_per_step_in_its_lane_and_folds_the_recordings_with_nothing_left():
     steps = ["text.asr", "prep.media", "pose.detect", "my.plugin"]
     needs = {"prep.media": [], "text.asr": ["prep.media"], "pose.detect": ["prep.media"], "my.plugin": ["text.asr"]}
     grid = {(rid, step): "current" for rid in "abc" for step in steps}
@@ -487,12 +487,20 @@ def test_the_grid_groups_steps_by_lane_and_folds_the_recordings_with_nothing_lef
     found = overview.Standing(["a", "b", "c"], steps, grid, columns=steps, needs=needs)
     assert overview.lanes(found) == [("Prepare", ["prep.media"]), ("Speech", ["text.asr"]), ("Body", ["pose.detect"]), ("Other", ["my.plugin"])]
     assert overview.lane_of(overview.SPEECH_ACTS) == "Coding"
-    assert [overview.row_summary(found, rid) for rid in "abc"] == ["done", "1 failed", "1 to run"]
-    shown = text_of(overview.grid(found))
-    assert "1 more recording, everything done" in shown and "done closed" in shown and shown.index('"b"') < shown.index('"a"')
-    assert '"Other"' in shown and "Checks by a person" not in shown and '"--cols": 4' in shown
+    assert [overview.recording_summary(found, rid) for rid in "abc"] == ["done", "1 failed", "1 to run"]
+    assert [overview.step_summary(found, step) for step in ("prep.media", "text.asr", "pose.detect")] == ["done", "1 failed", "1 to run"]
+    card = overview.grid(found)
+    shown = text_of(card)
+    assert "1 more recording, everything done" in shown and "standing folded" in shown and shown.index('"b"') < shown.index('"a"')
+    assert '"Other"' in shown and "Checks by a person" not in shown and "Find people" in shown and '"data-summary": "1 failed"' in shown
+    table = card.children[0].children[0].children
+    heads = table.children[0].children.children
+    assert [head.children.children for head in heads[1:-1]] == ["b", "c", "a"] and heads[-2].className == "rec done"
+    rows = [row for body in table.children[1:] for row in body.children if getattr(row, "className", None) != "gap"]
+    assert len(rows) == len(steps) and [row.children[0].children for row in rows] == ["Prepare", "Speech", "Body", "Other"]
+    assert all(cell.className == "c done" for row in rows for cell in row.children if getattr(cell, "data-rec", None) == "a")
     everything = overview.Standing(["a"], steps, {("a", step): "current" for step in steps}, columns=steps, needs=needs)
-    assert "fold-row" not in text_of(overview.grid(everything))
+    assert "fold-line" not in text_of(overview.grid(everything)) and "folded" not in text_of(overview.grid(everything))
 
 
 def test_the_folder_button_is_only_offered_on_the_machine_that_has_the_folder(project):
@@ -1387,12 +1395,11 @@ def test_the_workflow_draws_each_step_after_what_it_needs_and_links_to_it():
     assert sorted(flow["edges"]) == [["align.review", "prep.media"], ["prep.media", "pose.detect"], ["prep.media", "text.asr"]]
 
 
-def test_every_step_has_a_short_name_for_under_the_grid():
+def test_every_step_has_a_plain_name_at_the_head_of_its_row():
     from macaw.interface import step_labels
 
-    assert set(step_labels.LABELS) <= set(step_labels.SHORT) and max(map(len, step_labels.SHORT.values())) <= 16
-    assert step_labels.short("coding.judge.v2") == "Acts, v2" and step_labels.short("my.plugin") == "my.plugin"
-    assert overview.column_short(overview.SPEECH_ACTS) == "Acts checked"
+    assert step_labels.label("coding.judge.v2") == "Speech acts, v2" and step_labels.label("my.plugin") == "my.plugin"
+    assert overview.column_label(overview.SPEECH_ACTS) == "Check: speech acts"
 
 
 def test_the_workflow_leaves_out_a_need_reached_through_another():
