@@ -69,6 +69,7 @@ UNNAMED = {"render", "look", "transcript-check", "transcript-export", "prepare",
 VOICES_MIXED = "voices-mixed"
 # a button of its own, as it leaves the page rather than drawing it again
 FURTHER_CUT = "further-cut"
+GO_TO = "review-go-to"
 # the mark a further voice is cut out by where segment.cut_marks names none
 CUT_NAME = "cut"
 LINE_PICK, LINE_PERSON, LINE_HERE, LINE_AT = "line-pick", "line-split-person", "line-split-here", "line-split-at"
@@ -99,6 +100,7 @@ def layout(config_path: Path):
                 overlay_style={"visibility": "visible", "opacity": 0.5, "pointerEvents": "none"},
             ),
             dcc.Store(id=SEEKED),
+            dcc.Store(id=GO_TO),
         ],
         className="named-page",
     )
@@ -1301,7 +1303,7 @@ def register(app, config_path: Path) -> None:
         return [{"label": recording_label(config, rid, len(gates.get(rid, []))), "value": rid} for rid in resolve_recordings(config, None)]
 
     @app.callback(
-        Output("url", "href"), Output("review-message", "children", allow_duplicate=True),
+        Output(GO_TO, "data"), Output("review-message", "children", allow_duplicate=True),
         Input({"type": FURTHER_CUT, "key": ALL}, "n_clicks"), State(ui.REVIEWER, "value"),
         prevent_initial_call=True,
     )
@@ -1314,8 +1316,14 @@ def register(app, config_path: Path) -> None:
             cut_further_voice(config_path, rid, (by or "").strip())
         except (MacawError, OSError) as error:   # OSError: the marks table is open elsewhere
             return no_update, ui.note(str(error), "bad")
-        # the whole app loads again there, so the Segments page shows the new marks
         return f"/segments?{urlencode({'recording': rid})}", no_update
+
+    # the whole app loads again there, so the Segments page shows the new marks; the browser goes, as the address
+    # component may still hold a check the tabs took off the address, and would go back to it
+    app.clientside_callback(
+        "function (href) { if (href) { window.location.assign(href); } return null; }",
+        Output(GO_TO, "data", allow_duplicate=True), Input(GO_TO, "data"), prevent_initial_call=True,
+    )
 
     @app.callback(Output(RECORDING, "value"), Input("url", "pathname"), Input("url", "search"))
     def linked_recording(pathname, search):

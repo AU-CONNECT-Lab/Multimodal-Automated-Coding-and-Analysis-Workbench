@@ -582,7 +582,9 @@ class TestShown:
         from macaw.project.marks import marks_of
 
         app = create_app(project.config)
-        pressed = app.callback_map[next(key for key in app.callback_map if key.startswith("..url.href"))]["callback"].__wrapped__
+        pressed = app.callback_map[next(key for key in app.callback_map if key.startswith(f"..{review.GO_TO}.data..."))]["callback"].__wrapped__
+        # the tabs take a check off the address without the address component knowing, so it must not be written to
+        assert not any("url.href" in key for key in app.callback_map)
         monkeypatch.setattr(review, "ctx", SimpleNamespace(triggered_id={"type": review.FURTHER_CUT, "key": "003"}, triggered=[{"value": 1}]))
         said = lambda message: json.dumps(message, default=lambda item: item.to_plotly_json())
         href, message = pressed([1], "ann")
