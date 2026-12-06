@@ -139,6 +139,18 @@ class Extractor(ABC):
 PERSON, SOFTWARE = "person", "software"
 
 
+class Pending(str):
+    """What a gate waits for, reading as the whole message; plain says it without the commands, for the workbench, whose
+    buttons stand for them."""
+
+    plain: str
+
+    def __new__(cls, text: str, plain: str):
+        made = super().__new__(cls, text)
+        made.plain = plain
+        return made
+
+
 class Gate(Extractor):
     """A step a person clears by a recorded decision. The runner checks it in-process and never schedules it."""
 

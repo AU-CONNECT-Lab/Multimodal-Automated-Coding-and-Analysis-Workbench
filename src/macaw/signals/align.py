@@ -13,7 +13,7 @@ import pandas as pd
 
 from macaw.exceptions import BackendNotAvailableError, ConfigError, MacawError
 from macaw.extractors import register_extractor
-from macaw.extractors.base import PERSON, SOFTWARE, Extractor, ExtractorResult, Gate, Phase, QCWarning
+from macaw.extractors.base import PERSON, SOFTWARE, Extractor, ExtractorResult, Gate, Pending, Phase, QCWarning
 from macaw.media.align import MANUAL, UNALIGNED, AlignResult, read_offset_table, write_offset_table
 from macaw.media.drift import drift_is_real
 from macaw.project.layout import layout_for
@@ -536,9 +536,10 @@ class SignalReviewGate(Gate):
                 waiting.append(f"{item.key} ({reason})")
         if not waiting:
             return None
-        return (
+        return Pending(
             f"{len(waiting)} signal file(s) to look at: {'; '.join(waiting)}. Look at them on the Signals page and keep or set "
-            f"each offset there, or with `macaw signal-offsets -r {rid}` and `macaw accept-signal-offset -r {rid}`"
+            f"each offset there, or with `macaw signal-offsets -r {rid}` and `macaw accept-signal-offset -r {rid}`",
+            f"{len(waiting)} signal file(s) to look at on the Signals page: {'; '.join(waiting)}",
         )
 
     def decided_by(self, recording: Recording) -> str | None:

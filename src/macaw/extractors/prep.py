@@ -14,7 +14,7 @@ import pandas as pd
 
 from macaw.exceptions import ConfigError, UnreadableMediaError
 from macaw.extractors import register_extractor
-from macaw.extractors.base import PERSON, SOFTWARE, Extractor, ExtractorResult, Gate, Phase, QCWarning
+from macaw.extractors.base import PERSON, SOFTWARE, Extractor, ExtractorResult, Gate, Pending, Phase, QCWarning
 from macaw.media.align import (
     MANUAL,
     UNALIGNED,
@@ -361,13 +361,13 @@ class AlignReviewGate(Gate):
         table = self.inputs_for(recording)
         if not table:
             if cfg.method == "manual":
-                return f"no offsets yet: set each file's with `macaw set-offset`, {in_sync}"
-            return f"no offset table yet: run `macaw align -r {rid}`, {in_sync}"
+                return Pending(f"no offsets yet: set each file's with `macaw set-offset`, {in_sync}", "no offsets set yet")
+            return Pending(f"no offset table yet: run `macaw align -r {rid}`, {in_sync}", "the files are not aligned yet")
 
         by_name = {result.target: result for result in read_offset_table(table[0])}
         missing = [item.name for item in recording.media if item.name not in by_name]
         if missing:
-            return f"{', '.join(missing)} came after aligning: run `macaw align -r {rid}` again"
+            return Pending(f"{', '.join(missing)} came after aligning: run `macaw align -r {rid}` again", f"{', '.join(missing)} came after aligning, so the files are to be aligned again")
         flagged = [
             f"{item.name} ({reason})"
             for item in recording.media
@@ -375,10 +375,12 @@ class AlignReviewGate(Gate):
         ]
         if not flagged:
             return None
-        return (
-            f"{len(flagged)} device(s) to look at: {'; '.join(flagged)}. The figures and a clip to play are in "
+        said = f"{len(flagged)} device(s) to look at: {'; '.join(flagged)}"
+        return Pending(
+            f"{said}. The figures and a clip to play are in "
             f"{layout.renders_dir(rid) / 'align'}; keep them with `macaw accept-offset -r {rid}` "
-            "or change one with `macaw set-offset`"
+            "or change one with `macaw set-offset`",
+            said,
         )
 
 

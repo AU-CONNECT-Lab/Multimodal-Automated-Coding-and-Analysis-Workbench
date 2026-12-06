@@ -27,7 +27,7 @@ from macaw.extractors.audio.content.diarization import (
     voices_mixed,
     with_changes,
 )
-from macaw.extractors.base import PERSON, SOFTWARE, Gate, QCWarning
+from macaw.extractors.base import PERSON, SOFTWARE, Gate, Pending, QCWarning
 from macaw.extractors.prep import load_prep
 from macaw.project.layout import layout_for
 from macaw.project.recording import Recording
@@ -371,11 +371,12 @@ class LineSpeakersGate(Gate):
         kept = read_line_speakers(self.config, rid)
         if kept and carried_voices(self.config, rid, kept.get("diarization")) is not None:
             return None
-        again = "the voices were separated again since the lines were checked; " if kept else ""
-        return (
-            f"{again}the voices were marked as mixed, so someone has to say who speaks each line: on the Review page, or list them with "
+        said = ("the voices were separated again since the lines were checked; " if kept else "") + "the voices were marked as mixed, so someone has to say who speaks each line"
+        return Pending(
+            f"{said}: on the Review page, or list them with "
             f"`macaw line-speakers -r {rid}` and keep the sure suggestions with `--suggested`, your own with `--apply FILE`, "
-            "or all as they are with `--as-they-are`"
+            "or all as they are with `--as-they-are`",
+            said,
         )
 
     def decided_by(self, recording: Recording) -> str | None:

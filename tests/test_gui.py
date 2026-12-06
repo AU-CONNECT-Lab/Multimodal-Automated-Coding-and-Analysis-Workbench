@@ -1767,6 +1767,18 @@ def test_review_tabs_open_the_first_that_waits_and_leave_out_empty_groups():
     assert review._tabs("003", {key: [None] for key in cards}, [], 0) == []
 
 
+def test_what_waits_is_listed_in_plain_words_without_the_commands():
+    from macaw.extractors.base import Pending
+
+    message = Pending("where each thing starts waits: cup on room: not found. List them with `macaw objects -r 003`", "cup on room: not found")
+    assert message == "where each thing starts waits: cup on room: not found. List them with `macaw objects -r 003`"
+    _, frames, notes = review._tabs("003", {"frames": [], "notes": []} | {key: [None] for key in ("who", "offsets", "coding")},
+                                    [("objects.review", message), ("lab.extra", "look at it")], 0)
+    shown, own = text_of(frames.children[0]), text_of(notes.children[0])
+    assert "Check: where each thing starts" in shown and "cup on room: not found" in shown and "macaw objects" not in shown
+    assert '"title": "objects.review"' in shown and "lab.extra" in own and "look at it" in own
+
+
 def test_a_check_on_the_overview_opens_its_tab_on_the_review_page():
     assert overview.check_href("pose.review", "003") == "/review?recording=003&check=pose.review"
     assert overview.check_href("align.review") == "/review?check=align.review"

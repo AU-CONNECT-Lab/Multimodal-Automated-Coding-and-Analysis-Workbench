@@ -19,7 +19,7 @@ import pandas as pd
 from macaw.exceptions import BackendNotAvailableError, InputNotFoundError
 from macaw.extractors import register_backend, register_extractor
 from macaw.extractors.audio.prosody.backends import load_audio
-from macaw.extractors.base import PERSON, SOFTWARE, Backend, Extractor, ExtractorResult, Gate, QCWarning, distribution_version
+from macaw.extractors.base import PERSON, SOFTWARE, Backend, Extractor, ExtractorResult, Gate, Pending, QCWarning, distribution_version
 from macaw.extractors.hub import check_hub_model
 from macaw.extractors.prep import MediaPrepExtractor, load_prep
 from macaw.project.cuts import kept_seconds, outside_cuts
@@ -1272,10 +1272,12 @@ class SpeakerReviewGate(Gate):
         clips = layout_for(self.config, create=False).artifacts_dir(rid, DiarizationExtractor.name)
         further = unheard_further_voice(self.config, rid)
         if further and self.config.text.voice_review != "skip":
-            return (
-                f"a further voice may speak here ({describe_further_voice(further)}): listen to the clip_further files in {clips}, "
+            said = f"a further voice may speak here ({describe_further_voice(further)})"
+            return Pending(
+                f"{said}: listen to the clip_further files in {clips}, "
                 "then cut that part out with segment.task_start_s and task_end_s for this recording, or give it a voice of its "
-                f"own with text.extra_voices: 1 for this recording, or say nobody else speaks with `macaw accept-voices -r {rid} --nobody-else`"
+                f"own with text.extra_voices: 1 for this recording, or say nobody else speaks with `macaw accept-voices -r {rid} --nobody-else`",
+                said,
             )
         if set(voice_names(self.config, rid)) == set(voices):
             return None
@@ -1283,15 +1285,17 @@ class SpeakerReviewGate(Gate):
 
         suggestion = offered_suggestion(self.config, recording)
         hint = f"; suggested: {describe_suggestion(suggestion)}, kept with `macaw accept-voices -r {rid}`" if suggestion else ""
+        renamed = voices_renamed_since(self.config, rid)
         again = (
             "the voices were named on an earlier diarization, which has run again since and whose voices no longer agree with "
             f"today's by text.voice_names_overlap ({self.config.text.voice_names_overlap:g}), so its labels may be other people; "
-            if voices_renamed_since(self.config, rid) else ""
+            if renamed else ""
         )
-        return again + (
-            f"nobody has said which voice is whom ({', '.join(sorted(voices)) or 'none found'}): listen to the clips "
-            f"in {clips}{hint}, or name them with `macaw accept-voices -r {rid} --rename LABEL=PERSON,...` "
-            f"({NO_ONE} leaves a voice out)"
+        said = f"nobody has said which voice is whom ({', '.join(sorted(voices)) or 'none found'})"
+        return Pending(
+            again + f"{said}: listen to the clips in {clips}{hint}, or name them with `macaw accept-voices -r {rid} --rename LABEL=PERSON,...` "
+            f"({NO_ONE} leaves a voice out)",
+            ("the voices were separated again since they were named, and no longer agree closely enough to keep the names; " if renamed else "") + said,
         )
 
 

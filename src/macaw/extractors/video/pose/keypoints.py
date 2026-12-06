@@ -10,7 +10,7 @@ import pandas as pd
 
 from macaw.exceptions import ConfigError, InputNotFoundError, MacawError, UnreadableMediaError
 from macaw.extractors import get_backend, register_extractor
-from macaw.extractors.base import PERSON, SOFTWARE, Backend, Extractor, ExtractorResult, Gate, QCWarning
+from macaw.extractors.base import PERSON, SOFTWARE, Backend, Extractor, ExtractorResult, Gate, Pending, QCWarning
 from macaw.extractors.prep import MediaPrepExtractor, SourceVideo, VideoPrepExtractor, apply_prep_timing, cuts_of, load_prep, load_video_prep
 from macaw.extractors.video.pose.backends import BACKEND_GROUP, BACKEND_KEYPOINT_SCHEMA, named_backend, resolve_backend
 from macaw.extractors.video.pose.kept_naming import SLACK_S, Kept, kept_namings
@@ -964,10 +964,12 @@ class PoseReviewGate(Gate):
         why = "(pose.review is always)" if self.config.pose.review == "always" else "(the warnings say why)"
         judged = judged_cameras(self.config, rid)
         lapsed = "".join(f"; on {camera} it was {judged[camera].lapsed}" for camera in waiting if camera in judged and judged[camera].lapsed)
-        return (
+        plainly = "is asked for every recording" if self.config.pose.review == "always" else "is in doubt, as the camera's card says"
+        return Pending(
             f"who is on {', '.join(waiting)} waits for a person {why}{lapsed}: click the people on a frame of each camera on the "
             f"Review page (`macaw name-people -r {rid}`), look at `macaw qc -r {rid} --render`, and "
-            f"`macaw accept-owner -r {rid}` keeps the naming as it stands"
+            f"`macaw accept-owner -r {rid}` keeps the naming as it stands",
+            f"who is on {', '.join(waiting)} {plainly}{lapsed}",
         )
 
     def notes(self, recording: Recording) -> list[QCWarning]:

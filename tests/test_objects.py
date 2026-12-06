@@ -470,6 +470,7 @@ class TestReview:
             ("ball", "found by name, not looked at yet"), ("cup", "not found by name: click it on a frame, or say it is not on this camera"),
         ]
         assert "macaw objects -r 003" in gate.pending(recording)
+        assert gate.pending(recording).plain == "ball on room: found by name, not looked at yet; cup on room: not found by name: click it on a frame, or say it is not on this camera"
         listed = macaw(project)
         assert listed.exit_code == 0 and "room ball: starts at 0.6 s, found by name (score 0.90); in view 86%" in listed.output
         assert "[waits: found by name, not looked at yet]" in listed.output

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from macaw.extractors import register_extractor
 from macaw.extractors.base import PERSON as BY_PERSON
-from macaw.extractors.base import SOFTWARE, Gate, QCWarning
+from macaw.extractors.base import SOFTWARE, Gate, Pending, QCWarning
 from macaw.extractors.video.objects.decisions import ABSENT, KEPT, STARTS, read_decisions
 from macaw.extractors.video.objects.kept_start import judged_starts
 from macaw.extractors.video.objects.track import FINDER, NOT_FOUND, NOT_HERE, PERSON, ObjectTrackExtractor, load_starts
@@ -83,10 +83,11 @@ class ObjectReviewGate(Gate):
             return None
         rid = recording.recording_id
         listed = "; ".join(f"{item.name} on {item.camera}: {item.why}" for item in found)
-        return (
+        return Pending(
             f"where each thing starts waits for a person (objects.review is {self.config.objects.review}): {listed}. Look on the "
             f"Review page, or list them with `macaw objects -r {rid}`; `--keep` keeps the starts found by name, `--start NAME` "
-            "with --camera, --at and --point gives one, `--not-here NAME` says a thing is not on a camera"
+            "with --camera, --at and --point gives one, `--not-here NAME` says a thing is not on a camera",
+            listed,
         )
 
     def decided_by(self, recording: Recording) -> str | None:
