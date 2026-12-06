@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import difflib
 import functools
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
@@ -82,11 +84,62 @@ def _parsed_defaults(path: Path) -> dict[str, Any]:
     return values
 
 
+# a settings file is read again only once it changes; one changed within the clock's resolution is read every time,
+# since it could change again without its time of change moving
+_RECENT_S = 2.0
+_PARSED_MAX = 2000
+_PARSED: dict[tuple, tuple[dict[str, Any], dict[str, KeySource]]] = {}
+
+
+def _steady_key(path: Path, *extra) -> tuple | None:
+    stat = os.stat(path)
+    if time.time() - stat.st_mtime <= _RECENT_S:
+        return None
+    return (os.path.abspath(path), stat.st_size, stat.st_mtime_ns, *extra)
+
+
+# files written for one block of work and read many times in it, however recently written
+_ONCE: dict[str, dict[str, tuple[dict[str, Any], dict[str, KeySource]]]] = {}
+
+
+@contextlib.contextmanager
+def read_once(path: Path):
+    """Within the block, a file nothing else writes is parsed once, though written a moment ago."""
+    name = os.path.abspath(path)
+    _ONCE[name] = {}
+    try:
+        yield
+    finally:
+        _ONCE.pop(name, None)
+
+
 def load_yaml(path: Path, *, layer: str = "project") -> tuple[dict[str, Any], dict[str, KeySource]]:
     """Values plus a dotted-key to source map built from the YAML node line numbers."""
+    values, sources = _read_yaml(path, layer)
+    return copy.deepcopy(values), dict(sources)
+
+
+def _read_yaml(path: Path, layer: str) -> tuple[dict[str, Any], dict[str, KeySource]]:
+    """The parse kept for the file, shared: to be read, not changed."""
     if not path.is_file():
         raise InputNotFoundError(f"Config file not found: {path}")
+    once = _ONCE.get(os.path.abspath(path))
+    if once is not None:
+        if layer not in once:
+            once[layer] = _parse_yaml(path, layer)
+        return once[layer]
+    key = _steady_key(path, layer)
+    if key is not None and key in _PARSED:
+        return _PARSED[key]
+    parsed = _parse_yaml(path, layer)
+    if key is not None:
+        if len(_PARSED) >= _PARSED_MAX:
+            _PARSED.clear()
+        _PARSED[key] = parsed
+    return parsed
 
+
+def _parse_yaml(path: Path, layer: str) -> tuple[dict[str, Any], dict[str, KeySource]]:
     with open(path, "r", encoding="utf-8") as handle:
         # compose() keeps the node tree, and with it the line numbers safe_load() throws away
         root = yaml.compose(handle, Loader=FAST_LOADER)
@@ -397,9 +450,8 @@ def load_config(path: Path) -> MacawConfig:
 
 def recording_override_path(project_yaml: Path, recording_id: str) -> Path | None:
     project_yaml = project_yaml.resolve()
-    with open(project_yaml, "r", encoding="utf-8") as handle:
-        data = yaml.load(handle, Loader=FAST_LOADER) or {}
-    configured = (data.get("project") or {}).get("recording_config_dir", "recordings")
+    values, _ = _read_yaml(project_yaml, "project")
+    configured = (values.get("project") or {}).get("recording_config_dir", "recordings")
 
     directory = Path(configured)
     if not directory.is_absolute():

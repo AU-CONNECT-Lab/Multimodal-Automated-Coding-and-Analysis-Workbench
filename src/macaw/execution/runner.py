@@ -240,7 +240,7 @@ def completed_on_disk(config: MacawConfig, dag, recording_ids: list[str], survey
 def recording_configs(config: MacawConfig, recording_ids: list[str]) -> dict[str, MacawConfig]:
     """The settings each recording's tasks run with: the project's as a run archives them, with the recording's own file
     laid over them, read the way a task reads it. A recording without a file of its own runs the project's."""
-    from macaw.config.loader import RESOLVED_FILENAME, _dump_config, resolve_config
+    from macaw.config.loader import RESOLVED_FILENAME, _dump_config, read_once, resolve_config
 
     folder = Path(config.project.recording_config_dir)
     own = [rid for rid in recording_ids if (folder / f"{rid}.yaml").is_file()]
@@ -249,8 +249,9 @@ def recording_configs(config: MacawConfig, recording_ids: list[str]) -> dict[str
         return configs
     with tempfile.TemporaryDirectory(prefix="macaw_settings_", dir=config.project.scratch_dir or None) as scratch:
         dumped = _dump_config(config, Path(scratch) / RESOLVED_FILENAME)
-        for rid in own:
-            configs[rid] = resolve_config(dumped, recording_id=rid, project=config)
+        with read_once(dumped):
+            for rid in own:
+                configs[rid] = resolve_config(dumped, recording_id=rid, project=config)
     return configs
 
 
