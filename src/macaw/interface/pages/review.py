@@ -7,6 +7,8 @@ import base64
 import math
 import os
 import tempfile
+import threading
+from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -826,18 +828,52 @@ def frame_uri(config_path: Path, rid: str, video: str, at_s: float) -> tuple[str
     if config.video.normalise and item.prepared_video is None:
         return None, "Run prep.video first: frames are shown from its copy of the video, the one people are measured on."
     folder = layout_for(config, create=False).work_dir / "gui" / "scale"
-    folder.mkdir(parents=True, exist_ok=True)
-    # a file of its own: the scale, gaze and object cards ask for a frame at the same moment, each in a thread of its own
-    handle, name = tempfile.mkstemp(prefix=f"{rid}_{Path(video).stem}_", suffix=".jpg", dir=folder)
-    os.close(handle)
-    dest = Path(name)
+
+    def decode() -> str:
+        folder.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(prefix=f"{rid}_{Path(video).stem}_", suffix=".jpg", dir=folder)
+        os.close(handle)
+        dest = Path(name)
+        try:
+            extract_frame(item.frames_path, item.own_time(at_s), dest)
+            return "data:image/jpeg;base64," + base64.b64encode(dest.read_bytes()).decode()
+        finally:
+            dest.unlink(missing_ok=True)
+
     try:
-        extract_frame(item.frames_path, item.own_time(at_s), dest)
-        return "data:image/jpeg;base64," + base64.b64encode(dest.read_bytes()).decode(), None
+        stat = Path(item.frames_path).stat()
+        return _decoded_once((str(item.frames_path), stat.st_size, stat.st_mtime_ns, round(item.own_time(at_s), 4)), decode), None
     except Exception as error:
         return None, f"No frame at {at_s:g} s: {error}"
-    finally:
-        dest.unlink(missing_ok=True)
+
+
+# the scale, gaze and object cards ask for the same frame at once, each in a thread of its own: it is decoded once
+_FRAMES: OrderedDict[tuple, str] = OrderedDict()
+_FRAMES_KEPT = 12
+_FRAMES_LOCK = threading.Lock()
+_DECODING: dict[tuple, threading.Lock] = {}
+
+
+def _decoded_once(key: tuple, decode) -> str:
+    with _FRAMES_LOCK:
+        if key in _FRAMES:
+            _FRAMES.move_to_end(key)
+            return _FRAMES[key]
+        lock = _DECODING.setdefault(key, threading.Lock())
+    with lock:
+        with _FRAMES_LOCK:
+            if key in _FRAMES:
+                return _FRAMES[key]
+        try:
+            uri = decode()
+            with _FRAMES_LOCK:
+                _FRAMES[key] = uri
+                while len(_FRAMES) > _FRAMES_KEPT:
+                    _FRAMES.popitem(last=False)
+        finally:
+            with _FRAMES_LOCK:
+                _DECODING.pop(key, None)
+    return uri
 
 
 def graph_style(figure):

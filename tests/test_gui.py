@@ -1734,3 +1734,33 @@ def test_a_check_on_the_overview_opens_its_tab_on_the_review_page():
     assert overview.check_href("pose.review", "003") == "/review?recording=003&check=pose.review"
     assert overview.check_href("align.review") == "/review?check=align.review"
     assert overview.check_href("signals.review", "003") == "/signals?recording=003"
+
+
+def test_cards_asking_for_the_same_frame_at_once_decode_it_once():
+    import threading
+    import time
+
+    calls = []
+
+    def decode():
+        calls.append(1)
+        time.sleep(0.2)
+        return "the frame"
+
+    key = ("decode-once.mp4", 10, 20, 3.0)
+    shown = []
+    threads = [threading.Thread(target=lambda: shown.append(review._decoded_once(key, decode))) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert shown == ["the frame"] * 3 and len(calls) == 1
+    # the file changed: its time of change is part of the key
+    assert review._decoded_once(("decode-once.mp4", 10, 21, 3.0), lambda: "the new frame") == "the new frame"
+
+    def broken():
+        raise RuntimeError("no frame")
+
+    with pytest.raises(RuntimeError):
+        review._decoded_once(("decode-once.mp4", 10, 20, 9.0), broken)
+    assert review._decoded_once(("decode-once.mp4", 10, 20, 9.0), lambda: "found later") == "found later"
