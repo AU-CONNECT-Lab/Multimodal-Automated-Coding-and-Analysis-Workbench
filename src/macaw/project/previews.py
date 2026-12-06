@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -134,7 +135,33 @@ def current_recording_preview(config, rid: str) -> Path | None:
 
 
 def make_recording_preview(config, rid: str) -> Path:
-    return _make(config, rid, None, layout_for(config, create=False).preview_path(rid))
+    path = layout_for(config, create=False).preview_path(rid)
+    wanted = _made_for(config, rid, None)
+    # a camera copy made from the same file and sound is the same copy
+    for item in build_recording(rid, config).cameras():
+        same = current_preview(config, rid, item.name)
+        if same is not None and json.loads(_stamp(same).read_text(encoding="utf-8")) == wanted:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(same, path)
+            _stamp(path).write_text(json.dumps(wanted), encoding="utf-8")
+            return path
+    return _make(config, rid, None, path)
+
+
+def make_missing(config, rid: str) -> tuple[list[tuple[str, Path]], list[str]]:
+    """The copies the pages play that are not current, made now: each camera's, then the recording's; and why any could not be."""
+    from macaw.exceptions import MacawError
+
+    made, problems = [], []
+    for camera in [item.name for item in build_recording(rid, config).cameras()] + [None]:
+        try:
+            if camera is None and current_recording_preview(config, rid) is None:
+                made.append(("recording", make_recording_preview(config, rid)))
+            elif camera is not None and current_preview(config, rid, camera) is None:
+                made.append((camera, make_camera_preview(config, rid, camera)))
+        except MacawError as error:
+            problems.append(f"{camera or 'recording'}: {error}")
+    return made, problems
 
 
 LOUDNESS_STEP_S = 0.1

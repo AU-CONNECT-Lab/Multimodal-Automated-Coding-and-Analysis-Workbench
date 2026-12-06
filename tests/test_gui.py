@@ -850,6 +850,38 @@ def test_the_latest_run_is_named_by_when_it_began(project, monkeypatch):
     assert cli_bridge.latest_run(project) == "Latest run 2026-10-31 21:42: 36 done"
 
 
+def test_a_run_makes_the_copies_to_play_once_and_says_when_it_cannot(project, monkeypatch, capsys):
+    from macaw.cli import run as run_cli
+    from macaw.exceptions import ExternalToolError
+    from macaw.media.ffmpeg import run_ffmpeg
+    from macaw.project import previews
+
+    video = project.parent / "raw" / "003" / "room" / "a.mp4"
+    try:
+        run_ffmpeg(["-f", "lavfi", "-i", "testsrc=size=64x48:rate=10:duration=2", "-f", "lavfi", "-i", "sine=duration=2",
+                    "-pix_fmt", "yuv420p", "-shortest", str(video)])
+    except ExternalToolError:
+        pytest.skip("needs ffmpeg")
+    encoded = []
+    real = previews.make_preview
+    monkeypatch.setattr(previews, "make_preview", lambda *args, **kwargs: encoded.append(args[0]) or real(*args, **kwargs))
+    own = resolve_config(project, recording_id="003")
+    run_cli.make_copies(own, ["003"])
+    said = capsys.readouterr().out
+    assert "copy to play 003 room:" in said and "copy to play 003 recording:" in said
+    # one camera with its own sound: the recording's copy is the camera's, not encoded again
+    assert len(encoded) == 1 and previews.current_preview(own, "003", "room") and previews.current_recording_preview(own, "003")
+    assert previews.make_missing(own, "003") == ([], [])
+    # a file that cannot be read leaves out its own copy, not the others
+    (previews.preview_path(own, "003", "room")).unlink()
+    monkeypatch.setattr(previews, "make_camera_preview", lambda *args: (_ for _ in ()).throw(ExternalToolError("ffprobe failed")))
+    run_cli.make_copies(own, ["003"])
+    assert "no copy to play made for 003 (room: ffprobe failed)" in capsys.readouterr().err
+    monkeypatch.setattr(previews, "make_missing", lambda config, rid: (_ for _ in ()).throw(RuntimeError("no room")))
+    run_cli.make_copies(own, ["003"])
+    assert "no copy to play made for 003 (RuntimeError: no room)" in capsys.readouterr().err
+
+
 def test_the_segments_page_plays_a_copy_and_saves_what_is_marked(project):
     from macaw.exceptions import ExternalToolError
     from macaw.interface.pages import segments

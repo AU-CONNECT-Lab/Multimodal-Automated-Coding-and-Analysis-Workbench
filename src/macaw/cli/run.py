@@ -53,7 +53,7 @@ def run(
     ),
     set_: list[str] = typer.Option(None, "--set", help="section.key=value: a setting for this command only. Repeatable."),
 ) -> None:
-    """Run the steps whose results are not yet current, save the settings in effect beside the output, and write the QC pages."""
+    """Run the steps whose results are not yet current, save the settings in effect beside the output, write the QC pages and make the copies the workbench plays."""
     overrides = list(set_ or ())
     # -j goes through the same merge as everything else; no extractor declares the execution
     # section, so it cannot move a config hash and invalidate a cache
@@ -103,6 +103,7 @@ def run(
         )
     _qc_pages(resolved, recording_ids, report)
     write_status_table(config, resolved)
+    make_copies(resolved, recording_ids)
     if summary.n_failed:
         raise typer.Exit(code=1)
 
@@ -129,6 +130,21 @@ def write_status_table(config: Path, resolved) -> None:
         typer.echo(f"status {write_status(resolved, layout_for(resolved, create=False).status_path())}")
     except Exception as error:
         typer.echo(f"note: no status table written ({type(error).__name__}: {error})", err=True)
+
+
+def make_copies(resolved, recording_ids: list[str]) -> None:
+    from macaw.project.previews import make_missing
+
+    for rid, own in runner.recording_configs(resolved, recording_ids).items():
+        # the run's results stand whether or not a copy could be made
+        try:
+            made, problems = make_missing(own, rid)
+        except Exception as error:
+            made, problems = [], [f"{type(error).__name__}: {error}"]
+        for name, path in made:
+            typer.echo(f"copy to play {rid} {name}: {path}")
+        for problem in problems:
+            typer.echo(f"note: no copy to play made for {rid} ({problem}); make it with `macaw previews -r {rid}`", err=True)
 
 
 def _qc_pages(resolved, recording_ids: list[str], write: bool) -> None:
