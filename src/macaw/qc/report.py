@@ -387,16 +387,17 @@ def _voice_checks(config: MacawConfig, layout, recording_id: str) -> list[dict]:
 
 def _object_starts(config: MacawConfig, layout, recording_id: str) -> dict | None:
     """Where each followed thing starts, and how many starts found by name a person looked at."""
+    from macaw.extractors.base import PERSON as BY_PERSON
     from macaw.extractors.video.objects.kept_start import judged_starts
-    from macaw.extractors.video.objects.review import waiting
+    from macaw.extractors.video.objects.review import decided, waiting
     from macaw.extractors.video.objects.track import FINDER, NOT_FOUND, NOT_HERE, PERSON, load_starts
 
     entries = [(camera, name, entry) for camera, found in load_starts(config, recording_id).items() for name, entry in found.items()]
     if not config.objects.names or not entries:
         return None
     judged = judged_starts(config, recording_id)
-    looked = sum(1 for camera, name, entry in entries
-                 if entry["from"] == FINDER and (kept := judged.get((camera, name))) is not None and kept.lapsed is None)
+    stands = {key for key, kept in judged.items() if kept.lapsed is None}
+    looked = sum(1 for camera, name, entry in entries if entry["from"] == FINDER and (camera, name) in stands)
     count = {kind: sum(1 for _, _, entry in entries if entry["from"] == kind) for kind in (FINDER, PERSON, NOT_HERE, NOT_FOUND)}
     parts = [f"{count[FINDER]} found by name ({looked} kept by a person)"] if count[FINDER] else []
     parts += [f"{count[PERSON]} started by a person"] if count[PERSON] else []
@@ -407,11 +408,13 @@ def _object_starts(config: MacawConfig, layout, recording_id: str) -> dict | Non
     again = [item for _, _, entry in entries for item in entry.get("again", []) if item.get("why") in (LOST, CHECK)]
     moved = {why: sum(1 for item in again if item["why"] == why and item["followed"]) for why in (LOST, CHECK)}
     left = sum(1 for item in again if not item["followed"])
+    seen = sum(1 for camera, name, entry in entries if (camera, name) in stands for item in entry.get("again", []) if item.get("why") in (LOST, CHECK))
     parts += [f"found again by name {moved[LOST]} time(s) after being out of view"] if moved[LOST] else []
     parts += [f"moved {moved[CHECK]} time(s) where a check found it elsewhere"] if moved[CHECK] else []
-    parts += [f"{left} time(s) several things could be it, left for a person"] if left else []
+    parts += [f"{left} time(s) several things could be it, not moved"] if left else []
+    parts += [f"{seen} of these {len(again)} looks kept by a person"] if again else []
     open_items = waiting(config, recording_id)
-    by = "waiting" if open_items else "software" if count[FINDER] > looked or moved[LOST] or moved[CHECK] else "person"
+    by = "waiting" if open_items else "person" if decided(config, recording_id) == BY_PERSON else "software"
     return {
         "what": "Where each thing starts",
         "decided": f"{len(entries)} thing(s) on the cameras: " + ", ".join(parts) + f"; check on the Review page or with macaw objects -r {recording_id}",

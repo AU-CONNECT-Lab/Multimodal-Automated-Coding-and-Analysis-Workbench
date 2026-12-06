@@ -581,7 +581,7 @@ class TestReview:
         assert listed.exit_code == 0 and "room ball: starts at 0.6 s, found by name (score 0.90); in view 86%" in listed.output
         assert "[waits: found by name, not looked at yet]" in listed.output
         kept = macaw(project, "--keep", "--by", "ann")
-        assert kept.exit_code == 0 and "kept the starts of ball on room" in kept.output
+        assert kept.exit_code == 0 and "kept what the names found of ball on room" in kept.output
         said = macaw(project, "--not-here", "cup", "--camera", "room")
         assert said.exit_code == 0 and "stops looking for it there" in said.output
         assert [item.why for item in waiting(project.resolved(), "003")] == ["followed again from what a person said on the next run"]
@@ -718,6 +718,55 @@ class TestReview:
         gate, recording = self.gate(project)
         assert gate.decided_by(recording) == SOFTWARE
 
+    def test_a_thing_moved_by_name_waits_for_a_person_whoever_gave_its_start(self, project):
+        from macaw.extractors.base import PERSON as BY_PERSON
+        from macaw.extractors.base import SOFTWARE
+        from macaw.extractors.video.objects.review import waiting
+        from macaw.project.layout import layout_for
+        from macaw.qc.report import _object_starts
+
+        project.configure(names=["ball"])
+        macaw(project, "--start", "ball", "--camera", "room", "--at", "0.6", "--point", "35,35")
+        moved = {"frame": 20, "why": "out of view", "box": [60.0, 60.0, 70.0, 70.0], "score": 0.8, "candidates": 1, "followed": True, "t": 2.0}
+        given = {"from": PERSON, "frame": 6, "t": 0.6, "points": [{"frame": 6, "x": 35.0, "y": 35.0}], "frames": 35, "found": 30,
+                 "longest_gap_s": 0.5, "share_after_start": 0.857}
+        project.starts({"ball": {**given, "again": [moved]}})
+        gate, recording = self.gate(project)
+        config = project.resolved()
+        assert [item.why for item in waiting(config, "003")] == ["followed from where its name found it at 2 s, after it was out of view"]
+        # with flagged a move in one place only goes on without a look, and the software's choice is what stands
+        project.configure(review="flagged")
+        gate, recording = self.gate(project)
+        assert gate.pending(recording) is None and gate.decided_by(recording) == SOFTWARE
+        assert _object_starts(project.resolved(), layout_for(config), "003")["by"] == "software"
+        project.configure(review="always")
+        kept = macaw(project, "--keep", "--by", "ann")
+        assert "kept what the names found of ball on room" in kept.output and "[kept by ann" in macaw(project).output
+        gate, recording = self.gate(project)
+        assert gate.pending(recording) is None and gate.decided_by(recording) == BY_PERSON
+        assert _object_starts(project.resolved(), layout_for(config), "003")["by"] == "person"
+        # run again: the same move a little later and a pixel off still stands; one more where several could be it does not
+        project.starts({"ball": {**given, "again": [{**moved, "t": 2.3, "box": [61.0, 60.0, 71.0, 70.0]}]}})
+        assert waiting(project.resolved(), "003") == []
+        several = {**moved, "t": 3.0, "frame": 30, "candidates": 2, "followed": False}
+        project.starts({"ball": {**given, "again": [moved, several]}})
+        project.configure(review="flagged")
+        (item,) = waiting(project.resolved(), "003")
+        assert "looked for it by name where the run kept did not: 2 things could be it where it was looked for again at 3 s" in item.why
+        assert item.why.endswith("2 things could be it where it was looked for again at 3 s, after it was out of view")
+
+    def test_a_kept_start_lapses_when_a_run_with_other_settings_moves_the_thing_by_name(self, project):
+        from macaw.extractors.video.objects.review import waiting
+
+        project.configure(names=["ball"])
+        project.starts({"ball": BALL})
+        macaw(project, "--keep", "--by", "ann")
+        assert waiting(project.resolved(), "003") == []
+        checked = {"frame": 25, "why": "checked", "box": [60.0, 60.0, 70.0, 70.0], "score": 0.8, "candidates": 1, "followed": True, "t": 2.5}
+        project.starts({"ball": {**BALL, "again": [checked]}})
+        (item,) = waiting(project.resolved(), "003")
+        assert "ran again and looked for it by name where the run kept did not: followed from where its name found it at 2.5 s" in item.why
+
     def test_keeping_leaves_a_start_a_person_changed_before_the_next_run(self, project):
         from macaw.extractors.video.objects.decisions import KEPT
         from macaw.project.layout import layout_for
@@ -725,7 +774,7 @@ class TestReview:
         project.starts({"ball": BALL, "cup": {**BALL, "box": [50.0, 5.0, 60.0, 15.0]}})
         macaw(project, "--start", "cup", "--camera", "room", "--at", "1", "--point", "5,5")
         kept = macaw(project, "--keep")
-        assert "kept the starts of ball on room" in kept.output and "cup" not in kept.output
+        assert "kept what the names found of ball on room" in kept.output and "cup" not in kept.output
         assert set(read_decisions(layout_for(project.resolved()).objects_path("003"))[KEPT]["room"]) == {"ball"}
 
     def test_flagged_waits_only_for_doubts_and_skip_leaves_a_note(self, project):
@@ -777,7 +826,7 @@ class TestReviewPage:
 
         project.starts({"ball": BALL, "cup": {"from": NOT_FOUND}})
         shown = json.dumps(review.body(project.config, "003"), default=lambda item: item.to_plotly_json())
-        assert "Things followed" in shown and "found by name, not looked at yet" in shown and "Keep the starts found by name" in shown
+        assert "Things followed" in shown and "found by name, not looked at yet" in shown and "Keep what the names found" in shown
         assert '"t": "0.60"' in shown and "86%" in shown
         frame = {"camera": "room", "t": 1.5}
         start = review.object_command(project.config, "003", "object-start", "", "ann", "ball", [10.0, 20.5], frame)
@@ -789,7 +838,7 @@ class TestReviewPage:
         macaw(project, "--not-here", "cup", "--camera", "room")
         project.starts({"ball": BALL, "cup": {"from": NOT_HERE}})
         shown = json.dumps(review.body(project.config, "003"), default=lambda item: item.to_plotly_json())
-        assert "kept by" in shown and "Forget" in shown and "Keep the starts found by name" not in shown
+        assert "kept by" in shown and "Forget" in shown and "Keep what the names found" not in shown
 
     def test_a_click_puts_one_point_on_the_frame(self):
         from macaw.interface.pages.review import OBJECT_POINT, with_point

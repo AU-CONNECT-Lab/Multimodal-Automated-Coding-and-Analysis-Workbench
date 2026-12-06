@@ -741,7 +741,7 @@ def _objects(config, layout, recording):
     from macaw.extractors.video.objects.decisions import ABSENT, KEPT, STARTS, read_decisions
     from macaw.extractors.video.objects.kept_start import judged_starts
     from macaw.extractors.video.objects.review import waiting
-    from macaw.extractors.video.objects.track import FINDER, load_starts
+    from macaw.extractors.video.objects.track import FINDER, PERSON, load_starts
 
     names = list(config.objects.names)
     if not names:
@@ -758,7 +758,7 @@ def _objects(config, layout, recording):
             kept = judged.get((camera, name))
             if (camera, name) in open_items:
                 status = ui.pill(open_items[camera, name], "warn")
-                found_by_name |= entry["from"] == FINDER
+                found_by_name |= entry["from"] == FINDER or (entry["from"] == PERSON and bool(entry.get("again")))
             elif kept and kept.lapsed:
                 # with review flagged a new start not in doubt is used without a look, though the one kept lapsed
                 status = html.Span([ui.pill("clear", "ok"), html.Br(), html.Small(kept.lapsed)])
@@ -772,7 +772,7 @@ def _objects(config, layout, recording):
                 camera, name, html.Span(starts_at) if starts_at else "", entry["from"], share, gap, status,
                 _button("Forget", "object-clear", f"{camera}|{name}", small=True) if spoken else "",
             ])
-    keep_all = [_button("Keep the starts found by name", "object-keep", small=True)] if found_by_name else []
+    keep_all = [_button("Keep what the names found", "object-keep", small=True)] if found_by_name else []
     return ui.card(
         "Things followed",
         ui.table(["Camera", "Thing", "Starts at (s)", "From", "In view", "Longest out of view (s)", "Status", ""], rows, numeric={"In view", "Longest out of view (s)"})

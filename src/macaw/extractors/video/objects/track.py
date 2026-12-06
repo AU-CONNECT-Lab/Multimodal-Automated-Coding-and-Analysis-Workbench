@@ -664,12 +664,17 @@ def doubts(entry: dict) -> list[str]:
         said.append(f"{entry['candidates']} things in the start frame could be it")
     if entry.get("frames") and entry["share_after_start"] < _FOUND_SHARE:
         said.append(f"in view in {entry['share_after_start']:.0%} of the frames after its start")
-    where = {CUT: "beside a stretch cut out", LOST: "after it was out of view", CHECK: "as what was followed was not it"}
-    said += [
-        f"{again['candidates']} things could be it where it was looked for again at {again['t']:g} s, {where[again['why']]}"
-        for again in entry.get("again", []) if again["candidates"] > 1
-    ]
-    return said
+    return said + [moment_said(again) for again in entry.get("again", []) if again["candidates"] > 1]
+
+
+_WHERE = {CUT: "beside a stretch cut out", LOST: "after it was out of view", CHECK: "as what was followed was not it"}
+
+
+def moment_said(again: dict) -> str:
+    """A look by name again in a few words: what it found, when, and why it was looked for."""
+    if again["candidates"] > 1:
+        return f"{again['candidates']} things could be it where it was looked for again at {again['t']:g} s, {_WHERE[again['why']]}"
+    return f"followed from where its name found it at {again['t']:g} s, {_WHERE[again['why']]}"
 
 
 @register_extractor

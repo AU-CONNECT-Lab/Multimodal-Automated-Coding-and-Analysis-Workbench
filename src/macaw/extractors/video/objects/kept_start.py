@@ -1,5 +1,5 @@
-"""Whether the start of a thing a person kept as found by name still stands once objects.track runs again and finds it on
-another frame or in another box: by where the thing is followed."""
+"""Whether what a person kept of a thing as found by name still stands once objects.track runs again: a start found on
+another frame or in another box, by where the thing is followed, and the looks for it by name again, by when and where."""
 
 from __future__ import annotations
 
@@ -11,12 +11,14 @@ import pandas as pd
 
 from macaw.extractors.prep import cuts_of, load_video_prep
 from macaw.extractors.video.objects.decisions import KEPT, read_decisions
-from macaw.extractors.video.objects.track import FINDER, load_objects, load_starts
+from macaw.extractors.video.objects.track import FINDER, PERSON, load_objects, load_starts, moment_said
 from macaw.project.cuts import piece_of
 from macaw.project.layout import layout_for
 
 # a box overlapping the one kept this much is the thing kept
 SAME_BOX = 0.5
+# a look by name again is one kept where it found one thing or several alike, this close in time and in such a box
+AGAIN_SLACK_S = 0.5
 _BOX = ["x0", "y0", "x1", "y1"]
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]+")
 
@@ -34,6 +36,24 @@ class KeptStart:
 def start_of(entry: dict) -> dict:
     """What a person keeps when they keep a start found by name: where and on which frame."""
     return {"frame": entry.get("frame"), "box": entry.get("box")}
+
+
+def again_of(entry: dict) -> list[dict]:
+    """The looks for a thing by name again that a person keeps with it: why, when, where and what each found."""
+    return [{key: again[key] for key in ("why", "t", "box", "followed", "candidates")} for again in entry.get("again", [])]
+
+
+def unkept_again(entry: dict, kept: dict) -> list[dict]:
+    """The looks by name again of this run that the run a person kept did not have."""
+    then = kept.get("again", [])
+    return [
+        again for again in entry.get("again", [])
+        if not any(
+            before["why"] == again["why"] and before["followed"] == again["followed"] and (before["candidates"] > 1) == (again["candidates"] > 1)
+            and abs(float(before["t"]) - float(again["t"])) <= AGAIN_SLACK_S and _overlap(before["box"], again["box"]) >= SAME_BOX
+            for before in then
+        )
+    ]
 
 
 def keep_outline(config, recording_id: str, camera: str, name: str) -> dict:
@@ -57,25 +77,33 @@ def copy_of(config, recording_id: str, camera: str) -> dict:
 
 
 def judged_starts(config, recording_id: str) -> dict[tuple[str, str], KeptStart]:
-    """(camera, name) -> each start found by name that a person kept, and whether it still stands: the same frame and
-    box, or, found elsewhere now, followed from the new start the thing is in the box kept on the frame kept, or, where
-    that frame is no longer followed, the run kept had it in the new start's box on the new start's frame."""
+    """(camera, name) -> each thing whose start found by name, or looks by name again, a person kept, and whether that
+    still stands. A start stands where it is on the same frame and box, or, found elsewhere now, followed from the new
+    start the thing is in the box kept on the frame kept, or, where that frame is no longer followed, the run kept had it
+    in the new start's box on the new start's frame. Looks by name again stand where each was kept."""
     said = read_decisions(layout_for(config, create=False).objects_path(recording_id))
     judged, followed, cuts = {}, None, cuts_of(config, recording_id)
     for camera, entries in load_starts(config, recording_id).items():
         for name, entry in entries.items():
             kept = said[KEPT].get(camera, {}).get(name)
-            if not kept or entry["from"] != FINDER:
+            if not kept or entry["from"] not in (FINDER, PERSON):
                 continue
-            if kept["start"] == start_of(entry):
-                judged[camera, name] = KeptStart(kept["by"])
-                continue
-            if followed is None:
-                followed = load_objects(config, recording_id, everything=True)
-            stored = layout_for(config, create=False).decided_outline_path(recording_id, "x").with_name(kept["boxes"]) if kept.get("boxes") else None
-            before = pd.read_parquet(stored) if stored is not None and stored.is_file() else (f"{stored.name} is gone" if stored else None)
-            mine = followed[(followed["video"].astype(str) == camera) & (followed["label"] == name)]
-            judged[camera, name] = judge(entry, kept, mine, before, copy=copy_of(config, recording_id, camera).get("copy"), cuts=cuts)
+            if entry["from"] == PERSON or kept["start"] == start_of(entry):
+                found = KeptStart(kept["by"])
+            else:
+                if followed is None:
+                    followed = load_objects(config, recording_id, everything=True)
+                stored = layout_for(config, create=False).decided_outline_path(recording_id, "x").with_name(kept["boxes"]) if kept.get("boxes") else None
+                before = pd.read_parquet(stored) if stored is not None and stored.is_file() else (f"{stored.name} is gone" if stored else None)
+                mine = followed[(followed["video"].astype(str) == camera) & (followed["label"] == name)]
+                found = judge(entry, kept, mine, before, copy=copy_of(config, recording_id, camera).get("copy"), cuts=cuts)
+            new = unkept_again(entry, kept)
+            if found.lapsed is None and new:
+                said_new = "; ".join(moment_said(again) for again in new[:3]) + (f"; and {len(new) - 3} more" if len(new) > 3 else "")
+                found = KeptStart(kept["by"], lapsed=(
+                    f"kept by {kept['by'].split(' ')[0]}, but objects.track ran again and looked for it by name where the run kept "
+                    f"did not: {said_new}"))
+            judged[camera, name] = found
     return judged
 
 

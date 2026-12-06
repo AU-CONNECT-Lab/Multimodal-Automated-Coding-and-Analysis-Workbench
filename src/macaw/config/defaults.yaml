@@ -174,7 +174,7 @@ objects:
   tracker: sam3                      # sam3 (SAM License, on request) | sam2 (Apache-2.0) | edgetam (Apache-2.0, also on CPU)
   tracker_model: null                # sam3: facebook/sam3 | sam2: facebook/sam2.1-hiera-base-plus, -tiny, -small or -large | edgetam: yonigozlan/EdgeTAM-hf
   device: auto                       # auto | cpu | cuda
-  review: always                     # always: a person looks at every start found by name | flagged: only those in doubt | skip
+  review: always                     # always: a person looks at what each name found | flagged: only those in doubt | skip
   refind_after_s: 1.0                # s; a thing out of view this long is looked for by name, and again as often, until one is found. null = off
   check_every_s: null                # s; now and then a thing in view is looked for by name, and started where it is if what is followed is not it. null = off
   touch_px: null                     # px; a wrist this near a thing's outline puts the hand on it; no default, as it depends on the picture. null = off

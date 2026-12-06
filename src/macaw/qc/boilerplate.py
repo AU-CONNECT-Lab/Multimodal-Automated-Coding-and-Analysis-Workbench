@@ -1642,13 +1642,20 @@ def _followed_things(config) -> str:
         else f"Grounding DINO [liu2024] ({cfg.finder_model or 'IDEA-Research/grounding-dino-tiny'})" if cfg.finder == "grounding_dino"
         else cfg.finder
     )
+    looks = cfg.refind_after_s is not None or cfg.check_every_s is not None
     checked = {
-        "always": "A person checked every starting point found by name before the outlines were used.",
+        "always": "A person checked every starting point found by name" + (
+            ", and every moment at which an object looked for by name again was moved or could have been more than one candidate "
+            "box, whoever had given its start," if looks else "")
+        + " before the outlines were used.",
         "flagged": (
             "A person checked the starting points in doubt: more than one candidate box in the starting frame, or the object "
-            "in view in fewer than half of the frames after it."
+            "in view in fewer than half of the frames after it" + (
+                "; and, whoever had given its start, the moments at which an object looked for by name again could have been "
+                "more than one candidate box" if looks else "") + "."
         ),
-        "skip": "The starting points found by name were used without a person checking them.",
+        "skip": "The starting points found by name" + (" and the moments objects looked for by name again were moved" if looks else "")
+        + " were used without a person checking them.",
     }[cfg.review]
     again = ""
     if cfg.refind_after_s is not None:
@@ -1658,11 +1665,12 @@ def _followed_things(config) -> str:
         )
     if cfg.check_every_s is not None:
         again += (
-            f" Every {cfg.check_every_s:g} s an object in view was also looked for by name, and where two looks in a row found "
-            "it elsewhere than the outline followed, in exactly one candidate box, it was followed from there."
+            f" Every {cfg.check_every_s:g} s an object in view was also looked for by name, and where two such looks in a row, "
+            "with the object in view between them, found it elsewhere than the outline followed, in exactly one candidate box, "
+            "it was followed from there; a look that found no candidate counted neither way."
         )
     if again:
-        again += " Where several candidate boxes were found, the object was not moved and the moment was listed for a person to check."
+        again += " Where several candidate boxes were found, the object was not moved."
     return (
         f"Objects named {', '.join(cfg.names)} were located by name with {finder}, taking the highest-scoring "
         f"box (at least {cfg.finder_score:g}) in the first ten seconds in which the object was found, five frames per second "
