@@ -65,7 +65,7 @@ vision = [
 ]
 
 gui = [
-  "dash>=3.0",
+  "dash[compress]>=3.0",  # replies sent gzipped, which matters through a tunnel to a server
   "dash-bootstrap-components>=2.0",
   "plotly>=5.22",
   "pywebview>=5.0",

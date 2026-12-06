@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import mimetypes
 import os
@@ -36,6 +37,8 @@ def create_app(config_path: Path, *, local: bool = True) -> Dash:
         # the room editor is a set of modules it loads itself, not scripts for every page
         assets_path_ignore=["^room$"],
         suppress_callback_exceptions=True,
+        # gzipped replies where flask-compress is installed; an install older than that still opens
+        compress=importlib.util.find_spec("flask_compress") is not None,
     )
     app.index_string = index_page(app.index_string, app.get_asset_url)
     # a function, so reloading the page reads the project afresh
