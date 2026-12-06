@@ -150,6 +150,9 @@ class Pending(str):
         made.plain = plain
         return made
 
+    def __getnewargs__(self):
+        return str(self), self.plain
+
 
 class Gate(Extractor):
     """A step a person clears by a recorded decision. The runner checks it in-process and never schedules it."""

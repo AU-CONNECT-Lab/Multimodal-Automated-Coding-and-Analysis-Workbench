@@ -1799,8 +1799,14 @@ def test_review_tabs_open_the_first_that_waits_and_leave_out_empty_groups():
 def test_what_waits_is_listed_in_plain_words_without_the_commands():
     from macaw.extractors.base import Pending
 
+    import copy
+    import pickle
+
     message = Pending("where each thing starts waits: cup on room: not found. List them with `macaw objects -r 003`", "cup on room: not found")
     assert message == "where each thing starts waits: cup on room: not found. List them with `macaw objects -r 003`"
+    # copied or sent to another process, it keeps both
+    for again in (copy.deepcopy(message), pickle.loads(pickle.dumps(message))):
+        assert again == message and again.plain == "cup on room: not found"
     _, frames, notes = review._tabs("003", {"frames": [], "notes": []} | {key: [None] for key in ("who", "offsets", "coding")},
                                     [("objects.review", message), ("lab.extra", "look at it")], 0)
     shown, own = text_of(frames.children[0]), text_of(notes.children[0])
