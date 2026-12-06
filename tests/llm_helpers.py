@@ -11,8 +11,12 @@ class CountingBackend:
     name = "fake"
     takes_seed = True
 
-    def __init__(self, answer, *, gate: int = 1, delay=None, fail_at: int | None = None, context: int | None = None, cut_off: bool = False):
+    def __init__(
+        self, answer, *, gate: int = 1, delay=None, fail_at: int | None = None, context: int | None = None, cut_off: bool = False,
+        pictures_as: int | None = None,
+    ):
         self.answer = answer
+        self.pictures_as = pictures_as
         # calls after the first are held until this many are under way
         self.gate = gate
         self.delay = delay or (lambda user, seed: 0.0)
@@ -29,6 +33,9 @@ class CountingBackend:
 
     def context_length(self) -> int | None:
         return self.context
+
+    def counts_picture_as(self) -> int | None:
+        return self.pictures_as
 
     def model_version(self) -> str:
         return "fake"

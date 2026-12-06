@@ -18,7 +18,7 @@ from macaw.coding.llm.prompts import PICTURE_MARK, build_rating_prompt
 from macaw.coding.scales import ScaleExample
 from macaw.config.loader import resolve_config
 from macaw.config.schema import LLMSection, RatingFrames
-from macaw.exceptions import ConfigError
+from macaw.exceptions import ConfigError, LLMBackendError
 from macaw.media.ffmpeg import run_ffmpeg
 from macaw.project.recording import MediaFile
 
@@ -382,6 +382,17 @@ class TestServer:
             lambda self, url, body, headers: {"usage": {"prompt_tokens": 10 if isinstance(body["messages"][0]["content"], str) else 1044}},
         )
         assert backend.picture_tokens(b"jpg") == 1034
+        monkeypatch.setattr(OllamaBackend, "_post", lambda self, url, body, headers: {"projector_info": {"general.architecture": "clip"}})
+        assert backend.counts_picture_as() == backends_module.OLLAMA_PICTURE_TOKENS
+        monkeypatch.setattr(OllamaBackend, "_post", lambda self, url, body, headers: {"capabilities": ["completion", "vision"]})
+        assert backend.counts_picture_as() is None
+
+        def refused(self, url, body, headers):
+            raise LLMBackendError("no")
+
+        # a server that does not say is taken to count them
+        monkeypatch.setattr(OllamaBackend, "_post", refused)
+        assert backend.counts_picture_as() == backends_module.OLLAMA_PICTURE_TOKENS
 
 
 def tiny_video(path, source="testsrc"):
@@ -811,6 +822,22 @@ class TestRun:
         assert told["rating_frames_lent_cut"].startswith("1 of 3 moments fall in a stretch cut out of r2")
         told = {check: message for check, _, message in shot.moments_told({("a", ""), ("b", "")})}
         assert "1 of them were taken again" in told["rating_frames_borrowed"] and told["rating_frames_unseen"].startswith("2 of 5")
+
+    def test_frames_are_checked_against_the_context_as_the_server_counts_them(self, monkeypatch, tmp_path, server):
+        config = self.framed(tmp_path, server, provider="ollama", think=False)
+        camera = MediaFile(tiny_video(tmp_path / "room.mp4"), "video", device="room")
+        monkeypatch.setattr(module, "apply_prep_timing", lambda config, recording: None)
+        monkeypatch.setattr(module, "frame_camera", lambda recording: camera)
+        server.picture, server.context = 100, 2048
+        server.shown = {"capabilities": ["completion", "vision"], "projector_info": {"general.architecture": "clip"}}
+        # five frames take 500 tokens, but at 768 each the server would drop the start of every request
+        with pytest.raises(LLMBackendError, match="OLLAMA_CONTEXT_LENGTH=8192"):
+            rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        assert server.requests == []
+        server.shown = {"capabilities": ["completion", "vision"]}
+        result = rate(monkeypatch, config, "seen", window=(0.0, 24.0))
+        checks = {warning.check: warning.message for warning in result.warnings}
+        assert len(server.requests) == 3 and "100 tokens" in checks["rating_frame_tokens"] and "counts each" not in checks["rating_frame_tokens"]
 
     def test_a_frame_is_counted_on_the_server_only_when_something_is_left_to_ask(self, monkeypatch, tmp_path, server):
         config = self.framed(tmp_path, server)

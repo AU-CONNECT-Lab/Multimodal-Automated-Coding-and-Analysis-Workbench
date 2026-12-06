@@ -1174,6 +1174,20 @@ def test_a_codebook_too_long_for_the_models_context_stops_the_coding_after_one_r
     assert len(backend.calls) == 1 and (not kept.is_file() or not kept.read_text(encoding="utf-8").strip())
 
 
+def test_frames_counted_as_the_server_counts_them_stop_coding_whose_context_they_overrun(monkeypatch):
+    monkeypatch.setattr(module, "load_transcript", transcript_of(TALK))
+    lines = coding_units(PER_TRACK, RECORDING, "utterance")
+    frames = {unit_id: [unit_id.encode()] * 4 for unit_id in ("u0", "u1", "u2")}
+    cfg = LLMSection(model="tiny", n_samples=1, batch_size=1, think=False)
+    fits = CountingBackend(label_by_text_and_seed, context=2048)
+    sample_labels(lines, CODEBOOK, fits, cfg, frames=frames)
+    # four frames a request at 768 tokens each leave the codebook at the front no room
+    counted = CountingBackend(label_by_text_and_seed, context=2048, pictures_as=768)
+    with pytest.raises(LLMBackendError, match="OLLAMA_CONTEXT_LENGTH"):
+        sample_labels(lines, CODEBOOK, counted, cfg, frames=frames)
+    assert len(fits.calls) == 3 and len(counted.calls) == 1
+
+
 def test_an_ollama_model_named_without_its_tag_is_found_as_latest(monkeypatch):
     from macaw.coding.llm import backends as llm_backends
 

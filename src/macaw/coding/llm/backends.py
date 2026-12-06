@@ -32,6 +32,8 @@ _TIMEOUT_RETRIES = 1
 _MAX_RETRY_AFTER_S = 120
 _PROBE_TIMEOUT_S = 5
 _POLL_S = 0.5
+# what Ollama counts a picture as when it drops the front of a prompt too long for its context
+OLLAMA_PICTURE_TOKENS = 768
 
 T = TypeVar("T")
 
@@ -98,6 +100,10 @@ class LLMBackend(Backend):
 
     def picture_tokens(self, picture: bytes) -> int | None:
         """Tokens one such picture takes in a request; None where the server does not count them."""
+        return None
+
+    def counts_picture_as(self) -> int | None:
+        """Tokens the server counts each picture as when it decides how much of a long prompt to keep; None where it does not."""
         return None
 
     def _think_fields(self, think: bool) -> dict:
@@ -457,12 +463,20 @@ class OllamaBackend(OpenAICompatibleBackend):
         return {"reasoning_effort": "medium" if think else "none"}
 
     def reads_pictures(self) -> bool | None:
+        shown = self._shown()
+        listed = shown.get("capabilities") if shown is not None else None
+        return "vision" in listed if isinstance(listed, list) else None
+
+    def counts_picture_as(self) -> int | None:
+        # only a model with a vision projector of its own has its pictures counted
+        shown = self._shown()
+        return OLLAMA_PICTURE_TOKENS if shown is None or shown.get("projector_info") else None
+
+    def _shown(self) -> dict | None:
         try:
-            shown = self._post(f"{self.base_url.removesuffix('/v1')}/api/show", {"model": self.cfg.model}, {})
+            return self._post(f"{self.base_url.removesuffix('/v1')}/api/show", {"model": self.cfg.model}, {})
         except LLMBackendError:
             return None
-        listed = shown.get("capabilities")
-        return "vision" in listed if isinstance(listed, list) else None
 
     def loaded(self) -> bool:
         try:

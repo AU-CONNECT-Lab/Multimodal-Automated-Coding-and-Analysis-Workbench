@@ -64,6 +64,9 @@ class Server:
         self.cut = False
         self.usage = {"prompt_tokens": 5, "completion_tokens": 3}
         self.reasoning = None
+        # what a picture takes, and what the server says of the model
+        self.picture = 700
+        self.shown = {"capabilities": ["completion", "vision"]}
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -90,12 +93,15 @@ class Server:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/show":
+                    self._send(server.shown)
+                    return
                 content = body["messages"][-1]["content"]
                 user = content if isinstance(content, str) else "".join(part.get("text", "") for part in content)
                 if "Scale: " not in user:
                     # a request that counts what a picture takes
                     pictures = 0 if isinstance(content, str) else sum(part["type"] == "image_url" for part in content)
-                    self._send({"model": "tiny", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10 + 700 * pictures}})
+                    self._send({"model": "tiny", "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10 + server.picture * pictures}})
                     return
                 server.requests.append(body)
                 scale = re.search(r"^Scale: (\S+)$", user, re.MULTILINE).group(1)

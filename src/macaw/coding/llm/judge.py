@@ -613,7 +613,8 @@ def sample_labels(
         from macaw.coding.llm.rate import check_context, estimated_tokens
 
         # the codebook leads the prompt, so a server that cuts a long one from the front loses it without saying so
-        check_context(backend, max((estimated_tokens(system + user) for system, user, *_ in batches), default=0), cfg)
+        each = (backend.counts_picture_as() or 0) if any(images for *_, images in batches) else 0
+        check_context(backend, max((estimated_tokens(system + user) + each * len(images) for system, user, _, images in batches), default=0), cfg)
         for pair in held:
             kept.keep(*pair)
 

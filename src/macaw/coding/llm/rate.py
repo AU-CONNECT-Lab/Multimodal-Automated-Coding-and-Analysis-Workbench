@@ -931,7 +931,8 @@ def ask(
 
 
 def picture_cost(backend: LLMBackend, prompts: list, note) -> int:
-    """Tokens one frame takes on this server, counted by sending one; from its size where the server does not count."""
+    """Tokens a frame is checked against the context with: what one takes on this server, counted by sending one or from
+    its size where the server does not count, or what the server counts it as when it cuts a long prompt, if more."""
     first = next(prompt.pictures[0] for prompt in prompts if prompt.pictures)
     try:
         counted = backend.picture_tokens(first)
@@ -947,8 +948,13 @@ def picture_cost(backend: LLMBackend, prompts: list, note) -> int:
         # many vision models give a token to each 28 by 28 pixel patch; a server may scale a frame up first
         each, how = int(np.ceil(width / 28) * np.ceil(height / 28)), "estimated from its size; the server did not count it"
     longest = max(len(prompt.pictures) for prompt in prompts)
-    note("rating_frame_tokens", "info", f"each frame takes about {each} tokens ({how}), {each * longest} for the {longest} frames of the longest request")
-    return each
+    counted_as = backend.counts_picture_as() or 0
+    kept_by = (
+        f"; the server counts each as {counted_as} when it decides how much of a request fits its context, so the context is "
+        "checked with that" if counted_as > each else ""
+    )
+    note("rating_frame_tokens", "info", f"each frame takes about {each} tokens ({how}), {each * longest} for the {longest} frames of the longest request{kept_by}")
+    return max(each, counted_as)
 
 
 def frame_cost_notice(config: MacawConfig, step: str, recording_ids: list[str]) -> str | None:
@@ -976,15 +982,20 @@ def frame_cost_notice(config: MacawConfig, step: str, recording_ids: list[str]) 
         picture = io.BytesIO()
         Image.new("RGB", (width, height), (128, 128, 128)).save(picture, "JPEG")
         each = backend.picture_tokens(picture.getvalue())
+        counted_as = backend.counts_picture_as() or 0
     except Exception:
         # the plan is printed whatever the server or the files say
         return None
     if not each:
         return None
+    fits = (
+        f"; the server counts each frame as {counted_as} tokens, {counted_as * 60 / own.frames.every_s:.0f} a minute, when it "
+        "decides how much of a request fits its context, and drops the start of one that does not" if counted_as > each else ""
+    )
     return (
         f"{step}: one frame takes about {each} tokens on {cfg.model} (a grey {width}x{height} frame, the whole picture of "
         f"{recording_ids[0]}'s camera; a cropped one takes as many or fewer), {each * 60 / own.frames.every_s:.0f} tokens a minute "
-        "of recording at its every_s; on Ollama the step stops before asking when the longest request would not fit its context"
+        f"of recording at its every_s{fits}; on Ollama the step stops before asking when the longest request would not fit its context"
     )
 
 
