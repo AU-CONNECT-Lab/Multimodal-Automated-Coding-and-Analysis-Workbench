@@ -85,6 +85,13 @@ A recording or segment is analysed again only where the entry's settings, the fu
 
 The Analysis page of the workbench lists each analysis with its function and settings and whether its table is up to date: *current*; *changed* when its settings, its function, the project's recordings, the unit or scale, or the results it may read have changed since it ran, or when it last ran on some recordings only (`-r`); *failed* with the recordings it failed on and why; *cannot run* when its function cannot be found or loaded, with why; or *not run*. **Run the analyses** runs `macaw analyze` in the background, showing its command and latest output under the list until it ends, when the list is drawn again; and below, the table of the analysis chosen shows its first rows, with links to the file and its data dictionary. Where the settings list analyses, the Overview has a tile counting those up to date.
 
+```{figure} screens/analysis.png
+:width: 100%
+:alt: The Analysis page: the Analyses card lists three analyses with their function, settings, state (current, changed, failed), rows and when each was written, with the two recordings or segments one of them failed on and why; below, the Table card shows the first rows of the one chosen, with buttons to open the table and its dictionary.
+
+The Analysis page, with three analyses of a project, one of them failed on a recording, and the table of the first.
+```
+
 The Methods (`macaw methods`) name each analysis with the function and settings its table was computed with, and the recordings it was computed for; what the function computes is for the study to describe there.
 
 :::{important}
