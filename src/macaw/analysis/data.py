@@ -80,6 +80,9 @@ class Sources:
 
     def spans(self, recording_id: str) -> list[Span]:
         """The whole analysed part of the recording, then each named segment; none before prep.media has run."""
+        return self._once(("spans", recording_id), lambda: self._spans(recording_id))
+
+    def _spans(self, recording_id: str) -> list[Span]:
         from macaw.extractors.prep import load_prep
         from macaw.project.segments import segments_of
 
@@ -88,19 +91,27 @@ class Sources:
             prep = load_prep(own, recording_id)
         except MacawError:
             return []
+        self._loaded[("cuts", recording_id)] = [(float(a), float(b)) for a, b in prep.cuts]
         whole = Span(recording_id, None, prep.t_origin_s, prep.t_origin_s + prep.duration_s)
         return [whole, *(Span(recording_id, part.name, part.start_s, part.end_s) for part in segments_of(own, recording_id))]
 
     def cuts(self, recording_id: str) -> list[tuple[float, float]]:
-        from macaw.extractors.prep import load_prep
-
-        return [(float(a), float(b)) for a, b in load_prep(self.own(recording_id), recording_id).cuts]
+        self.spans(recording_id)
+        return self._loaded.get(("cuts", recording_id), [])
 
     def entities(self, recording_id: str) -> dict:
         from macaw.project.recording import build_recording
 
-        recording = build_recording(recording_id, self.own(recording_id))
-        return {"entities": recording.entities(), "people": [subject.subject_id for subject in recording.subjects]}
+        def found() -> dict:
+            recording = build_recording(recording_id, self.own(recording_id))
+            return {"entities": recording.entities(), "people": [subject.subject_id for subject in recording.subjects]}
+
+        return self._once(("entities", recording_id), found)
+
+    def _once(self, key: tuple, make):
+        if key not in self._loaded:
+            self._loaded[key] = make()
+        return self._loaded[key]
 
     def rows(self, recording_id: str) -> pd.DataFrame:
         key = ("rows", recording_id)
