@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -16,6 +17,8 @@ PATH = "/analysis"
 # rows of a table shown on the page; the file holds them all
 SHOWN_ROWS = 200
 PILLS = {"current": "ok", "changed": "warn", "failed": "bad", "cannot run": "bad", "not run": "info"}
+# the macaw analyze started from this window, per project
+_STARTED: dict[str, cli_bridge.LaunchedCommand] = {}
 
 
 def layout(config_path: Path):
@@ -26,6 +29,8 @@ def layout(config_path: Path):
                 "Analyses",
                 html.Div(id="analysis-list"),
                 ui.page_message("analysis-message"),
+                html.Div(id="analysis-progress"),
+                dcc.Interval(id="analysis-poll", interval=2000), dcc.Store(id="analysis-state"),
                 desc="Each analysis in the settings and whether its table is up to date.",
                 actions=ui.button("Run the analyses", "analysis-run", icon_name="refresh"),
             ),
@@ -88,24 +93,70 @@ def _cell(value) -> str:
     return str(value)
 
 
+def started_state(config_path: Path) -> str | None:
+    """What the page last saw of the run started from it: running, or how it ended; None before any."""
+    started = _STARTED.get(str(config_path))
+    if started is None:
+        return None
+    code = cli_bridge.exit_code(started)
+    return f"{started.started_at} " + ("running" if code is None else f"exit {code}")
+
+
+def progress(config_path: Path):
+    started = _STARTED.get(str(config_path))
+    if started is None:
+        return None
+    code = cli_bridge.exit_code(started)
+    state = ui.pill("running", "warn") if code is None else ui.pill("finished" if code == 0 else f"stopped, exit {code}", "ok" if code == 0 else "bad")
+    return html.Div([
+        html.P([state, f" started {started.started_at}"]), ui.command(started.argv),
+        html.Pre("\n".join(cli_bridge.tail_log(started.log_path, n_lines=30)) or "(no output yet)", className="log"),
+    ])
+
+
+def start(config_path: Path):
+    """macaw analyze in the background, its output to a log the page shows; one at a time."""
+    key = str(config_path)
+    if key in _STARTED and cli_bridge.is_running(_STARTED[key]):
+        return ui.note("The analyses are still running.", "warn")
+    from macaw.project.layout import layout_for
+
+    argv = cli_bridge.build_command(["analyze"], config_path=config_path)
+    log = layout_for(resolve_config(config_path), create=False).work_dir / "gui" / f"analyze_{datetime.now():%Y%m%d-%H%M%S}.log"
+    _STARTED[key] = cli_bridge.launch(argv, log, cwd=config_path.parent)
+    return None
+
+
 def register(app, config_path: Path) -> None:
+    @app.callback(Output("analysis-message", "children"), Input("analysis-run", "n_clicks"), prevent_initial_call=True)
+    def run(_clicks):
+        return start(config_path)
+
+    ui.poll_while_shown(app, "analysis-poll", PATH)
+
+    # turning the poll on, as the page is opened, asks at once
     @app.callback(
-        Output("analysis-list", "children"), Output("analysis-message", "children"),
-        Output("analysis-pick", "options"), Output("analysis-pick", "value"),
-        Input("url", "pathname"), Input("analysis-run", "n_clicks"), State("analysis-pick", "value"),
+        Output("analysis-progress", "children"), Output("analysis-state", "data"),
+        Input("analysis-poll", "n_intervals"), Input("analysis-poll", "disabled"), State("analysis-state", "data"),
     )
-    def listed(pathname, _clicks, current):
-        if ctx.triggered_id == "url" and (pathname or "/").rstrip("/") != PATH:
-            return (no_update,) * 4
+    def poll(_, hidden, known):
+        state = started_state(config_path)
+        if hidden or (state == known and not (state or "").endswith("running")):
+            return no_update, no_update
+        return progress(config_path), state if state != known else no_update
+
+    @app.callback(
+        Output("analysis-list", "children"), Output("analysis-pick", "options"), Output("analysis-pick", "value"),
+        Input("url", "pathname"), Input("analysis-state", "data"), State("analysis-pick", "value"),
+    )
+    def listed(pathname, _state, current):
+        if (pathname or "/").rstrip("/") != PATH:
+            return (no_update,) * 3
         from macaw.analysis.status import standing
 
-        message = None
-        if ctx.triggered_id == "analysis-run":
-            argv = cli_bridge.build_command(["analyze"], config_path=config_path)
-            message = [ui.command(argv), ui.output(*cli_bridge.run_now(argv, cwd=config_path.parent))]
         found = standing(resolve_config(config_path))
         names = [entry["name"] for entry in found]
-        return listing(found), message, names, current if current in names else (names[0] if names else None)
+        return listing(found), names, current if current in names else (names[0] if names else None)
 
     @app.callback(Output("analysis-table", "children"), Input("analysis-pick", "value"), Input("analysis-list", "children"))
     def table(name, _listed):

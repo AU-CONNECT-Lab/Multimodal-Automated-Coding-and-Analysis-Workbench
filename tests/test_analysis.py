@@ -287,3 +287,18 @@ def test_the_projects_qc_page_says_where_each_analysis_stands_and_what_failed(pr
     page = write_project_report(resolve_config(project.path), {}).read_text(encoding="utf-8")
     assert 'id="Analyses"' in page and "fails.picky" in page
     assert "002: ValueError: a &lt;bad&gt; value (line 3 of fails.py)" in page and "failed" in page
+
+
+def test_the_page_runs_the_analyses_in_the_background_and_shows_their_output(project):
+    from macaw.interface.pages import analysis
+
+    new_analysis(project)
+    assert analysis.started_state(project.path) is None and analysis.progress(project.path) is None
+    assert analysis.start(project.path) is None
+    started = analysis._STARTED[str(project.path)]
+    assert analysis.started_state(project.path).endswith(("running", "exit 0"))
+    started.process.wait(timeout=180)
+    assert analysis.started_state(project.path).endswith("exit 0")
+    shown = str(analysis.progress(project.path))
+    assert "finished" in shown and "movement_sync: 3 rows; 3 computed" in shown
+    assert (project.layout.analysis_dir / "movement_sync.csv").is_file()
