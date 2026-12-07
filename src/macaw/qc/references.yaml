@@ -148,6 +148,26 @@ jocher_ultralytics:
   author: "Jocher, Glenn and Qiu, Jing"
   title: Ultralytics YOLO
   howpublished: Software
+jocher_yolov8:
+  type: misc
+  author: "Jocher, Glenn and Chaurasia, Ayush and Qiu, Jing"
+  title: Ultralytics YOLOv8
+  version: 8.0.0
+  howpublished: Software
+  year: 2023
+jocher_yolo11:
+  type: misc
+  author: "Jocher, Glenn and Qiu, Jing"
+  title: Ultralytics YOLO11
+  version: 11.0.0
+  howpublished: Software
+  year: 2024
+jocher2026:
+  type: misc
+  author: "Jocher, Glenn and Qiu, Jing and Liu, Mengyu and Lyu, Shuai and Akyon, Fatih Cagatay and Kalfaoglu, Muhammet Esat"
+  title: "Ultralytics YOLO26: Unified real-time end-to-end vision models"
+  howpublished: arXiv:2606.03748
+  year: 2026
 zhang2022:
   type: inproceedings
   author: "Zhang, Yifu and Sun, Peize and Jiang, Yi and Yu, Dongdong and Weng, Fucheng and Yuan, Zehuan and Luo, Ping and Liu, Wenyu and Wang, Xinggang"

@@ -519,3 +519,37 @@ def test_the_recordings_cut_are_counted_from_their_preparation(tmp_path, monkeyp
     monkeypatch.setattr(prep_module, "load_prep", load)
     found = boilerplate.recordings_cut(path, resolve_config(path))
     assert found == {"recordings": 2, "cut_s": [2.0], "names": {"cut"}}
+
+
+def test_praat_is_cited_by_the_version_the_steps_ran_and_its_year(tmp_path):
+    ran = manifest(spec("prosody.voice_report", "jitter_local", "parselmouth", "0.4.7", praat_version="6.4.13", praat_date="10 June 2024"))
+    methods, bib = write_methods(ran, config(), tmp_path)
+    text = methods.read_text(encoding="utf-8")
+    assert "Praat 6.4.13 through Parselmouth 0.4.7 (Boersma & Weenink, 2024; Jadoul et al., 2018)" in text
+    assert "Boersma, P., & Weenink, D. (2024). Praat: doing phonetics by computer (Version 6.4.13). Computer program." in text
+    assert "version = {6.4.13}" in bib.read_text(encoding="utf-8")
+
+
+def test_a_step_that_wrote_no_praat_date_takes_it_from_the_same_parselmouth_installed_here(tmp_path):
+    parselmouth = pytest.importorskip("parselmouth")
+    year = re.search(r"\d{4}", parselmouth.PRAAT_VERSION_DATE).group(0)
+    ran = manifest(spec("prosody.frame", "f0_hz", "parselmouth", parselmouth.VERSION))
+    text = write_methods(ran, config(), tmp_path)[0].read_text(encoding="utf-8")
+    assert f"Praat {parselmouth.PRAAT_VERSION} through Parselmouth" in text and f"Boersma & Weenink, {year}" in text
+    other = manifest(spec("prosody.frame", "f0_hz", "parselmouth", "0.0.1"))
+    assert "Boersma & Weenink, n.d." in write_methods(other, config(), tmp_path)[0].read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "weights, expected",
+    [
+        ("yolov8x-pose.pt", "Ultralytics YOLOv8 (yolov8x-pose.pt) (Jocher et al., 2023), run with the ultralytics package 8.4"),
+        ("yolo11x-pose.pt", "Ultralytics YOLO11 (yolo11x-pose.pt) (Jocher & Qiu, 2024), run with the ultralytics package 8.4"),
+        ("yolo26x-pose.pt", "Ultralytics YOLO26 (yolo26x-pose.pt) (Jocher et al., 2026), run with the ultralytics package 8.4"),
+        ("best.pt", "Ultralytics YOLO (best.pt) (Jocher & Qiu, n.d.), run with the ultralytics package 8.4"),
+    ],
+)
+def test_each_yolo_generation_is_cited_by_its_own_entry(weights, expected):
+    ran = manifest(spec("pose.detect", "n_videos_read", "yolo", "8.4"))
+    text, _ = render(describe(ran, config(pose={"backend": "yolo", "model": f"models/{weights}"})), load_references())
+    assert expected in text

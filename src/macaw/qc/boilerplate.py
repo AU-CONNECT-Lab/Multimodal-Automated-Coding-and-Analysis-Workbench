@@ -140,7 +140,7 @@ def write_methods(
     corrected: tuple[int, int] | None = None, drifted: tuple[int, int, int] | None = None, own: str = "",
     short: tuple[int, int] | None = None, cut: dict | None = None, analyses: list[dict] | None = None,
 ) -> tuple[Path, Path]:
-    references = load_references()
+    references = with_versions(load_references(), manifest)
     sections = describe(manifest, config, scaled=scaled, looked=looked, corrected=corrected, drifted=drifted, own=own, short=short, cut=cut)
     if analyses:
         sections["Analyses"] = [_analysis(found) for found in analyses]
@@ -151,6 +151,31 @@ def write_methods(
     bib = out_dir / BIB_NAME
     bib.write_text("\n".join(to_bibtex(key, references[key]) for key in used), encoding="utf-8")
     return methods, bib
+
+
+def with_versions(references: dict[str, dict], manifest: FeatureManifest) -> dict[str, dict]:
+    """Praat cited with the version the steps ran and that version's year."""
+    found = next((_praat_of(spec) for spec in manifest.specs.values() if spec.backend == "parselmouth" and _praat_of(spec)[0]), None)
+    if found is None:
+        return references
+    version, year = found
+    return {**references, "boersma_praat": {**references["boersma_praat"], "version": version, **({"year": int(year)} if year else {})}}
+
+
+def _praat_of(spec: FeatureSpec) -> tuple[str | None, str | None]:
+    """The Praat version and year a step ran, as it wrote them down, or from the Parselmouth installed here where it is the
+    one the step ran; Parselmouth carries one Praat."""
+    version, date = spec.params.get("praat_version"), spec.params.get("praat_date")
+    if not date:
+        try:
+            import parselmouth
+        except ImportError:
+            return version, None
+        if str(parselmouth.VERSION) != str(spec.backend_version) or (version and version != parselmouth.PRAAT_VERSION):
+            return version, None
+        version, date = parselmouth.PRAAT_VERSION, parselmouth.PRAAT_VERSION_DATE
+    year = re.search(r"\d{4}", str(date))
+    return version, year.group(0) if year else None
 
 
 def describe(
@@ -513,7 +538,8 @@ def label(entry: dict) -> str:
 def formatted(entry: dict) -> str:
     names = [_initials(name) for name in _authors(entry)]
     who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + ", & " + names[-1]
-    parts = [f"{who} ({entry.get('year', 'n.d.')}).", str(entry["title"]).rstrip(".") + "."]
+    version = f" (Version {entry['version']})" if entry.get("version") else ""
+    parts = [f"{who} ({entry.get('year', 'n.d.')}).", str(entry["title"]).rstrip(".") + version + "."]
     venue = entry.get("journal") or entry.get("booktitle") or entry.get("howpublished") or entry.get("publisher")
     if venue:
         detail = str(venue)
@@ -606,7 +632,7 @@ def _backend(phrases: dict[str, str], spec: FeatureSpec, **extra) -> str:
 
 
 _PITCH = {
-    "parselmouth": "Praat through Parselmouth {version} [boersma_praat; jadoul2018]",
+    "parselmouth": "Praat{praat} through Parselmouth {version} [boersma_praat; jadoul2018]",
     "librosa": "librosa {version} [mcfee2015]",
     "builtin": "pymacaw's built-in autocorrelation pitch tracker",
 }
@@ -631,7 +657,7 @@ def _frame(config, spec, names) -> str:
     ) if spec.backend == "parselmouth" else ""
     return (
         f"{_where_voiced(config)}, {_listed(measured)} were measured every "
-        f"{config.prosody.frame_step_s * 1000:g} ms with {_backend(_PITCH, spec)}, searching pitch "
+        f"{config.prosody.frame_step_s * 1000:g} ms with {_backend(_PITCH, spec, praat=_praat_named(spec))}, searching pitch "
         f"{_f0_range(config.prosody)}.{gate} Intensity depends on the distance to the microphone and was only compared "
         "within a speaker."
     )
@@ -654,10 +680,14 @@ def _where_voiced(config) -> str:
     return f"On each participant's own track {_OWN_WORDS}"
 
 
+def _praat_named(spec: FeatureSpec) -> str:
+    version = _praat_of(spec)[0]
+    return f" {version}" if version else ""
+
+
 def _voice_report(config, spec, names) -> str:
-    praat = spec.params.get("praat_version")
     return (
-        f"For every turn, a voice report was computed with Praat{f' {praat}' if praat else ''} through Parselmouth "
+        f"For every turn, a voice report was computed with Praat{_praat_named(spec)} through Parselmouth "
         f"{spec.backend_version} [boersma_praat; jadoul2018]: pitch mean, median, standard deviation, minimum, maximum, "
         "interquartile range, range in semitones and least-squares slope in semitones per second; the voiced fraction; "
         "the mean intensity, averaged as energy; "
@@ -1226,12 +1256,21 @@ def _setting(value) -> str:
 
 _POSE = {
     "mediapipe": "MediaPipe Pose Landmarker {version}{model} [bazarevsky2020; lugaresi2019]",
-    "yolo": "Ultralytics YOLO{model} [jocher_ultralytics] with ByteTrack tracking [zhang2022]",
+    "yolo": "Ultralytics {family}{model} [{key}], run with the ultralytics package {version} and ByteTrack tracking [zhang2022]",
     "vitpose": (
         "ViTPose+{model} [xu2022] through transformers {version}, on the people the RT-DETR detector "
         "(rtdetr_r50vd_coco_o365) found [zhao2023]"
     ),
 }
+
+
+# the YOLO generations Ultralytics asks to be cited each by its own entry, known by the weights' file name
+_YOLO = (("yolov8", "YOLOv8", "jocher_yolov8"), ("yolo11", "YOLO11", "jocher_yolo11"), ("yolo26", "YOLO26", "jocher2026"))
+
+
+def _yolo_family(model) -> tuple[str, str]:
+    name = Path(str(model)).name.lower() if model else ""
+    return next(((label, key) for prefix, label, key in _YOLO if name.startswith(prefix)), ("YOLO", "jocher_ultralytics"))
 
 
 def _detect(config, spec, names) -> str:
@@ -1241,9 +1280,10 @@ def _detect(config, spec, names) -> str:
     pose = config.pose
     chosen = pose.model or (getattr(get_backend(BACKEND_GROUP, spec.backend), "default_model", None) if spec.backend else None)
     model = f" ({Path(chosen).name})" if chosen else ""
+    family, key = _yolo_family(chosen)
     sized = f" at an input size of {pose.input_size} px" if spec.backend and get_backend(BACKEND_GROUP, spec.backend).takes_input_size else ""
     return (
-        f"Body keypoints were detected in every video frame of the task window with {_backend(_POSE, spec, model=model)}"
+        f"Body keypoints were detected in every video frame of the task window with {_backend(_POSE, spec, model=model, family=family, key=key)}"
         f"{sized} and mapped to the 17 COCO joints; joints below a confidence of "
         f"{pose.min_confidence:g} and coordinates outside the frame were set to missing{_own_cuts(pose)}."
     )
