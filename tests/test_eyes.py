@@ -84,7 +84,7 @@ def eyes_project(tmp_path):
     config = resolve_config(project)
     layout = layout_for(config)
 
-    def prepared(*, cuts=(), copy=False):
+    def prepared(*, cuts=(), copy=False, picture_s=None):
         info = prep_info_path(config, "003")
         info.parent.mkdir(parents=True, exist_ok=True)
         media = [{"name": "glasses", "duration_s": 10.0, "sample_rate": None, "offset_s": 2.0, "clock_scale": 1.0, "drift_ppm": 0.0,
@@ -94,7 +94,8 @@ def eyes_project(tmp_path):
         video = layout.artifacts_dir("003", "prep.video")
         video.mkdir(parents=True, exist_ok=True)
         entry = {"name": "glasses", "file": "glasses.mp4" if copy else None, "fps": 25.0, "frames_start_s": 0.0, "first_picture_s": 0.2,
-                 "source_fps": 25.0, "size": [100, 80], "rotation": 0, "prepared_size": [200, 160] if copy else None}
+                 "source_fps": 25.0, "size": [100, 80], "rotation": 0, "prepared_size": [200, 160] if copy else None,
+                 "picture_s": picture_s}
         (video / "video.json").write_text(json.dumps([entry]), encoding="utf-8")
 
     return config, layout, prepared
@@ -152,6 +153,33 @@ def test_a_clock_that_misses_the_video_and_a_missing_folder_are_told(eyes_projec
     assert [warning.severity for warning in result.warnings] == ["warn"] and "no eyes folder" in result.warnings[0].message
 
 
+def test_samples_past_the_last_picture_are_outside_even_where_the_sound_runs_on(eyes_project, tmp_path):
+    config, _, prepared = eyes_project
+    prepared(picture_s=5.0)
+    result = EyesExtractor(config).run(recording_of(config), tmp_path / "work")
+    assert result.warnings[-1].message == "glasses: 2 of 5 eye-tracker samples fall before or after the video and were left out"
+
+
+def test_times_that_leave_most_samples_outside_the_video_are_warned_of(eyes_project, tmp_path):
+    config, _, prepared = eyes_project
+    prepared()
+    # milliseconds: the first 9.8 s worth lie within the 10 s file, the rest past its end
+    write_gaze(config.project.raw_dir / "003" / "glasses" / "eyes", [(float(ms), 1.0, 1.0, 1, 3.0) for ms in range(0, 40, 2)])
+    result = EyesExtractor(config).run(recording_of(config), tmp_path / "work")
+    assert result.warnings[-1].severity == "warn" and "times in milliseconds" in result.warnings[-1].message
+
+
+def test_numbers_that_do_not_read_as_numbers_are_refused_not_dropped(tmp_path):
+    folder = tmp_path / "eyes"
+    folder.mkdir()
+    (folder / "gaze.tsv").write_text("time\tx\ty\n0,04\t1,5\t2\n0,08\t\t\n", encoding="utf-8")
+    with pytest.raises(MacawError, match=r"2 time value\(s\) that are not numbers, the first '0,04'"):
+        checked_export(TableEyeReader().read(folder, tmp_path / "glasses.mp4"), "table")
+    (folder / "gaze.tsv").write_text("time\tx\ty\n0.04\t\t\n0.08\tNaN\t2\n", encoding="utf-8")
+    export = checked_export(TableEyeReader().read(folder, tmp_path / "glasses.mp4"), "table")
+    assert len(export.samples) == 2 and not export.samples["valid"].any()
+
+
 def test_the_eyes_folder_is_left_to_the_step_and_its_files_join_the_key(eyes_project):
     config, _, prepared = eyes_project
     recording = recording_of(config)
@@ -179,6 +207,20 @@ def test_a_worn_camera_names_a_role_and_stays_out_of_the_room(tmp_path):
         resolve_config(project)
 
 
+def test_a_person_wears_one_camera_and_it_never_reads_their_own_face(tmp_path):
+    from macaw.config.loader import resolve_config, scaffold_project_config
+    from setup_helpers import camera, write_setup
+
+    project = tmp_path / "project.yaml"
+    scaffold_project_config(project, name="demo", raw_dir=tmp_path / "raw", output_dir=tmp_path / "out", roles=("parent", "child"))
+    write_setup(project, cameras={"room": camera(), "glasses": {"worn_by": "parent"}, "strap": {"worn_by": "parent"}})
+    with pytest.raises(MacawError, match="glasses and strap are both worn by parent"):
+        resolve_config(project)
+    write_setup(project, cameras={"room": camera(["child"]), "glasses": {"worn_by": "parent", "face": ["parent"]}})
+    with pytest.raises(MacawError, match="whose face it cannot see"):
+        resolve_config(project)
+
+
 def test_the_methods_say_where_the_gaze_comes_from(eyes_project, tmp_path):
     from macaw.qc.boilerplate import _eyes
 
@@ -187,3 +229,21 @@ def test_the_methods_say_where_the_gaze_comes_from(eyes_project, tmp_path):
     result = EyesExtractor(config).run(recording_of(config), tmp_path / "work")
     text = _eyes(config, result.specs[0], {spec.name for spec in result.specs})
     assert "with the table eye reader" in text and "mean size of the pupil" in text and "first frame of that camera's video" in text
+
+
+def test_a_worn_camera_read_for_others_says_what_its_head_movement_does(tmp_path):
+    from macaw.config.loader import resolve_config, scaffold_project_config
+    from macaw.qc.boilerplate import _video
+    from setup_helpers import camera, write_setup
+
+    project = tmp_path / "project.yaml"
+    scaffold_project_config(project, name="demo", raw_dir=tmp_path / "raw", output_dir=tmp_path / "out", roles=("parent", "child"))
+    write_setup(project, cameras={"room": camera(["parent"]), "glasses": {"worn_by": "parent", "body": ["child"]}})
+    config = resolve_config(project)
+    assert config.setup.worn_moving() == [
+        "glasses is worn on parent's head and read for child: speeds, motion energy, head turns and places in its picture "
+        "also carry parent's own head movement"
+    ]
+    assert "The camera glasses was worn on the head of the parent" in _video(config, None, set())
+    write_setup(project, cameras={"room": camera(), "glasses": {"worn_by": "parent"}})
+    assert resolve_config(project).setup.worn_moving() == []

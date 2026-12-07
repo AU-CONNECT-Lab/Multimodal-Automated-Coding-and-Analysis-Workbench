@@ -186,17 +186,19 @@ def _in_project_units(config_path: Path, units: str, layout, table: pd.DataFrame
         usable = scale is not None and problem is None
         roles = {subject.subject_id: subject.role or subject.subject_id for subject in build_recording(recording_id, own).subjects}
         cameras = holds_on(scale, keypoints) if usable else set()
+        worn = {name for name, camera in own.setup.cameras.items() if camera.worn_by}
 
         def factor(first, second, camera):
-            return scale.factor(roles.get(first, first), roles.get(second, second)) if converts(cameras, camera) else None
+            return scale.factor(roles.get(first, first), roles.get(second, second)) if converts(cameras, camera, worn) else None
 
         found = unit_rows(rows, features, units, factor if usable else None)
         if usable:
             pixels = rows[rows["feature"].isin([name for name, unit in features.items() if pixel_power(unit)])]
-            left = sorted(set(pixels.loc[[not converts(cameras, camera) for camera in pixels["camera"]], "feature"].astype(str)))
+            left = sorted(set(pixels.loc[[not converts(cameras, camera, worn) for camera in pixels["camera"]], "feature"].astype(str)))
             if left:
                 logger.info(
-                    "%s: %s stay in pixels, taken on another camera than %s or on no one camera", recording_id, ", ".join(left), scale.video,
+                    "%s: %s stay in pixels, taken on another camera than %s, on a camera worn on the head or on no one camera",
+                    recording_id, ", ".join(left), scale.video or "the scale holds on",
                 )
         converted += not found.empty
         pieces.append(found)

@@ -171,9 +171,10 @@ def holds_on(scale: RecordingScale, keypoints: pd.DataFrame) -> set[str] | None:
     return None
 
 
-def converts(cameras: set[str] | None, camera) -> bool:
-    """Whether a row taken on camera is converted by a scale holding on cameras; a row from no one camera never is."""
-    return camera is not None and not pd.isna(camera) and (cameras is None or str(camera) in cameras)
+def converts(cameras: set[str] | None, camera, worn=()) -> bool:
+    """Whether a row taken on camera is converted by a scale holding on cameras; a row from no one camera never is, nor one
+    from a camera in worn, which moves with the head it is worn on, whose wearer is never in its picture."""
+    return camera is not None and not pd.isna(camera) and str(camera) not in worn and (cameras is None or str(camera) in cameras)
 
 
 def unusable(scale: RecordingScale, config, recording_id: str, keypoints: pd.DataFrame) -> str | None:

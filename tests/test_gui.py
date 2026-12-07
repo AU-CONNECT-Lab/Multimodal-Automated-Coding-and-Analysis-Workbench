@@ -1291,6 +1291,13 @@ def test_a_camera_ticked_as_worn_by_one_person_is_saved_so(project):
     room.save(project, "main", worn)
     assert resolve_config(project).setup.cameras["glasses"].worn_by == "child"
     assert room.model_of(resolve_config(project), "main")["cameras"]["glasses"]["worn_by"] == "child"
+    # worn, it leaves the room, is offered no place in it and a click in the plan does not put it there
+    put = room.placed(model, "cameras", "glasses")
+    assert tick(put, "child", True)["cameras"]["glasses"]["x"] is None
+    shown = text_of(room.panel(worn, {"kind": "cameras", "name": "glasses"}))
+    assert "Worn on child's head" in shown and "Put in the middle" not in shown and "not placed" not in shown
+    moved = {"kind": "cameras", "name": "glasses", "fields": {"x": 1.0, "y": 1.0}}
+    assert room.changed_by(project, worn, "room-moved", None, moved)[0] is no_update
 
 
 def test_saving_the_setup_keeps_a_camera_s_areas_to_ignore_under_a_new_name_too(project):

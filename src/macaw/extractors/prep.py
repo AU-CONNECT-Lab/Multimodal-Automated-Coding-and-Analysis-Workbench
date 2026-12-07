@@ -449,6 +449,10 @@ class MediaPrepExtractor(Extractor):
             QCWarning(check="setup_files", recording_id=recording.recording_id, subject_id=None, severity="warn", message=note)
             for note in recording.metadata.get("setup_notes", [])
         ]
+        warnings += [
+            QCWarning(check="worn_camera", recording_id=recording.recording_id, subject_id=None, severity="info", message=note)
+            for note in self.config.setup.worn_moving()
+        ]
         silent = [item for item in recording.media if item.hears and item.sample_rate is None]
         warnings += [
             QCWarning(
@@ -814,6 +818,7 @@ class VideoPrepExtractor(Extractor):
             "fps": float(target) if cfg.normalise else stream.fps,
             "frames_start_s": 0.0 if cfg.normalise else lead,
             "first_picture_s": lead,
+            "picture_s": stream.duration_s,
             "source_fps": float(rate),
             "average_fps": float(stream.average_fps) if stream.average_fps else None,
             "declared_fps": float(stream.declared_fps) if stream.declared_fps else None,

@@ -58,7 +58,8 @@ FIXED: dict[str, tuple[str, str | None, str]] = {
     ),
     "camera": (
         "The camera whose picture the measure was taken on; a measure in pixels holds only within that camera's picture, "
-        "and is converted with a scale only where the scale was measured on that camera.",
+        "and is converted with a scale only where the scale was measured on that camera. On a camera worn on someone's head, "
+        "speeds and positions in the picture also carry the wearer's head movement, and nothing is converted.",
         None,
         "Empty for a measure not taken on one camera's picture, such as one from sound, from 3-D points or from several cameras.",
     ),

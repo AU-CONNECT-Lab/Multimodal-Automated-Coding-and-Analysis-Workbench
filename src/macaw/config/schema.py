@@ -260,10 +260,29 @@ class SetupSection(_Section):
         )
         if moving:
             raise ValueError(f"{', '.join(moving)} is worn on the head and moves with its wearer, so the room cannot place it; take it out of the room")
+        wearers: dict[str, list[str]] = {}
+        for name, camera in self.cameras.items():
+            if camera.worn_by:
+                wearers.setdefault(camera.worn_by, []).append(name)
+                own = [use for use in ("face", "gaze") if camera.worn_by in getattr(camera, use)]
+                if own:
+                    raise ValueError(f"{name} is worn by {camera.worn_by}, whose {' and '.join(own)} it cannot see; read it for others only")
+        twice = {person: names for person, names in wearers.items() if len(names) > 1}
+        if twice:
+            person, names = sorted(twice.items())[0]
+            raise ValueError(f"{' and '.join(sorted(names))} are both worn by {person}; say it of one of them")
         return self
 
     def devices(self) -> dict[str, CameraDevice | MicrophoneDevice]:
         return {**self.cameras, **self.microphones}
+
+    def worn_moving(self) -> list[str]:
+        """What holds only in part for a camera worn on the head that is read for people in its picture."""
+        return [
+            f"{name} is worn on {camera.worn_by}'s head and read for {', '.join(camera.people())}: speeds, motion energy, "
+            f"head turns and places in its picture also carry {camera.worn_by}'s own head movement"
+            for name, camera in sorted(self.cameras.items()) if camera.worn_by and camera.people()
+        ]
 
     def named_people(self) -> set[str]:
         named: set[str] = set()

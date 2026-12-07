@@ -44,6 +44,13 @@ def reader_for(config) -> EyeReader:
     return get_backend(BACKEND_GROUP, config.eyes.reader)()
 
 
+def _picture_seconds(item: MediaFile, video: dict) -> float:
+    """How long the camera's pictures last from its first frame; the file's own length runs on where its sound outlasts them."""
+    if video.get("picture_s"):
+        return float(video["picture_s"])
+    return float(item.duration_s) - video["first_picture_s"]
+
+
 def placed(times, video: dict, offset_s: float, clock_scale: float) -> tuple[np.ndarray, np.ndarray]:
     """Seconds from a video's first frame -> (the frame of the copy the video steps read, the recording clock)."""
     on_copy = video["first_picture_s"] - video["frames_start_s"] + np.asarray(times, dtype=float)
@@ -116,8 +123,9 @@ class EyesExtractor(Extractor):
             if source is not None:
                 x = x * (source.copy_size[0] / source.size[0])
                 y = y * (source.copy_size[1] / source.size[1])
-            outside = (own["time"].to_numpy() < 0) | (video["first_picture_s"] + own["time"].to_numpy() > item.duration_s)
-            kept = ~outside & (frame >= 0) & (t >= start) & (t <= end) & ~in_cuts(t, prep.cuts)
+            times = own["time"].to_numpy()
+            outside = (times < 0) | (times > _picture_seconds(item, video)) | (frame < 0)
+            kept = ~outside & (t >= start) & (t <= end) & ~in_cuts(t, prep.cuts)
             table = pd.DataFrame({
                 "camera": camera, "subject_id": person, "time": own["time"], "t": t, "frame": frame, "x": x, "y": y,
                 "valid": own["valid"], "pupil": own["pupil"], "kept": kept,
@@ -188,6 +196,13 @@ class EyesExtractor(Extractor):
                 rid, person, "warn",
                 f"{camera}: none of {person}'s eye-tracker samples fall within the video; the export's times have to count "
                 "in seconds from the video's first frame",
+            ))
+        elif entry["samples"] and entry["outside_video"] > entry["samples"] / 2:
+            said.append(self._warning(
+                rid, person, "warn",
+                f"{camera}: {entry['outside_video']} of {person}'s {entry['samples']} eye-tracker samples fall before or after "
+                "the video and were left out; the export's times have to count in seconds from the video's first frame, and "
+                "times in milliseconds put most samples past its end",
             ))
         elif entry["outside_video"]:
             said.append(self._warning(

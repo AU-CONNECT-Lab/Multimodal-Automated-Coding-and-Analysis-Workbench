@@ -1027,8 +1027,9 @@ function onPlane(normal, point) {
 }
 
 function placing() {
+  // a camera worn on the head moves with its wearer and is never put in the room
   const now = chosen();
-  return now && !placed(now.entry) ? now : null;
+  return now && !placed(now.entry) && !now.entry.worn_by ? now : null;
 }
 
 function floorAt(view, event) {

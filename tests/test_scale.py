@@ -140,6 +140,9 @@ class TestUnits:
         # numbers in the settings hold for every camera, but never for a measure from no one camera
         converted = unit_rows(rows, features, "cm", lambda first, second, camera: 0.5 if converts(None, camera) else None)
         assert set(converted["feature"]) == {"hand_distance_cm", "toy_side_area_cm"}
+        # nor for a camera worn on the head, whose wearer is never in its picture
+        converted = unit_rows(rows, features, "cm", lambda first, second, camera: 0.5 if converts(None, camera, {"side"}) else None)
+        assert set(converted["feature"]) == {"hand_distance_cm"}
 
 
 class TestScale:

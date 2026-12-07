@@ -20,6 +20,7 @@ SAMPLE_COLUMNS = ("time", "x", "y", "valid", "pupil")
 FIXATION_COLUMNS = ("start", "end", "x", "y")
 _TRUE = {"1", "1.0", "true", "yes"}
 _FALSE = {"0", "0.0", "false", "no", ""}
+_EMPTY = ["", "nan", "na", "n/a", "none", "null"]
 
 
 def empty_fixations() -> pd.DataFrame:
@@ -33,6 +34,21 @@ class EyeExport:
     pupil_unit: str | None = None               # such as "mm"; None where unknown or no pupil is given
 
 
+def _numbers(values: pd.Series, column: str, reader: str) -> pd.Series:
+    """Empty cells read as missing; text that is not a number, such as a decimal comma, is refused rather than dropped."""
+    parsed = pd.to_numeric(values, errors="coerce").astype(float)
+    if pd.api.types.is_numeric_dtype(values):
+        return parsed
+    text = values.astype("string").str.strip()
+    bad = parsed.isna() & values.notna() & ~text.str.lower().isin(_EMPTY).fillna(True)
+    if bad.any():
+        raise MacawError(
+            f"the {reader} eye reader gave {int(bad.sum())} {column} value(s) that are not numbers, the first '{text[bad].iloc[0]}'; "
+            "write numbers with a decimal point"
+        )
+    return parsed
+
+
 def checked_export(export: EyeExport, reader: str) -> EyeExport:
     """The export in the columns and types eyes.read expects, refused with what a reader got wrong."""
     samples = export.samples
@@ -40,11 +56,9 @@ def checked_export(export: EyeExport, reader: str) -> EyeExport:
     if missing:
         raise MacawError(f"the {reader} eye reader gave samples without {', '.join(missing)}")
     samples = pd.DataFrame({
-        "time": pd.to_numeric(samples["time"], errors="coerce").astype(float),
-        "x": pd.to_numeric(samples["x"], errors="coerce").astype(float),
-        "y": pd.to_numeric(samples["y"], errors="coerce").astype(float),
+        **{column: _numbers(samples[column], column, reader) for column in ("time", "x", "y")},
         "valid": samples["valid"].astype(bool),
-        "pupil": pd.to_numeric(samples["pupil"], errors="coerce").astype(float),
+        "pupil": _numbers(samples["pupil"], "pupil", reader),
     })
     samples = samples[np.isfinite(samples["time"])].sort_values("time", kind="stable").reset_index(drop=True)
     samples.loc[~np.isfinite(samples["x"]) | ~np.isfinite(samples["y"]), "valid"] = False
@@ -52,7 +66,7 @@ def checked_export(export: EyeExport, reader: str) -> EyeExport:
     missing = [column for column in FIXATION_COLUMNS if column not in fixations]
     if missing:
         raise MacawError(f"the {reader} eye reader gave fixations without {', '.join(missing)}")
-    fixations = fixations[list(FIXATION_COLUMNS)].apply(pd.to_numeric, errors="coerce").astype(float)
+    fixations = pd.DataFrame({column: _numbers(fixations[column], column, reader) for column in FIXATION_COLUMNS})
     fixations = fixations[np.isfinite(fixations["start"]) & (fixations["end"] >= fixations["start"])].reset_index(drop=True)
     return EyeExport(samples=samples, fixations=fixations, pupil_unit=export.pupil_unit)
 

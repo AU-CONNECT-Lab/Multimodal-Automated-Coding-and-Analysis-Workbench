@@ -412,7 +412,8 @@ def used(model: dict, kind: str, name: str, use: str, role: str, on: bool) -> di
         model = _copy(model)
         entry = model[kind][name]
         entry[WORN] = role if on else (None if entry.get(WORN) == role else entry.get(WORN))
-        return model
+        # it moves with its wearer, so it leaves the room
+        return unplaced(model, kind, name) if entry[WORN] else model
     if name not in model.get(kind, {}) or use not in USES.get(kind, ()):
         return model
     model = _copy(model)
@@ -521,6 +522,10 @@ def _is_placed(entry: dict) -> bool:
     return entry.get("x") is not None and entry.get("y") is not None
 
 
+def _away(entry: dict) -> str:
+    return f"worn by {entry[WORN]}" if entry.get(WORN) else "not placed"
+
+
 def room_size(model: dict):
     walls = model[WALLS]
     blank = walls.get("width") is None or walls.get("length") is None
@@ -554,7 +559,7 @@ def item_list(model: dict | None, selected: dict | None):
                     html.Span(className=f"room-swatch {kind}", style={"background": colour} if colour else None),
                     html.Span(name, className="room-item-name"),
                     *([html.Span("!", className="room-alert", title="; ".join(wrong))] if wrong else []),
-                    *([] if _is_placed(entry) else [html.Span("not placed", className="room-tag")]),
+                    *([] if _is_placed(entry) else [html.Span(_away(entry), className="room-tag")]),
                 ],
                 id={"type": PICK, "kind": kind, "name": name}, className="room-item chosen" if chosen else "room-item", n_clicks=0,
                 draggable="true", **{"data-kind": kind, "data-name": name},
@@ -595,7 +600,8 @@ def panel(model: dict | None, selected: dict | None):
     entry = model[kind][name]
     head = [
         html.H3([
-            name, " ", ui.pill(NOUN[kind]), *([" ", ui.pill("not placed", "warn")] if not _is_placed(entry) else []),
+            name, " ", ui.pill(NOUN[kind]),
+            *([" ", ui.pill(_away(entry), "info" if entry.get(WORN) else "warn")] if not _is_placed(entry) else []),
             *([" ", ui.pill(f"from the calibration {entry['calibration']}", "ok")] if entry.get("calibration") else []),
         ]),
     ]
@@ -633,11 +639,18 @@ def panel(model: dict | None, selected: dict | None):
                 [{"label": " Records depth, in a depth folder beside its video", "value": DEPTH}], [DEPTH] if entry.get(DEPTH) else [],
                 id={"type": USE, "kind": kind, "name": name, "use": DEPTH, "role": DEPTH}, className="room-tick",
             ))
-    if not _is_placed(entry):
+    worn = kind == "cameras" and bool(entry.get(WORN))
+    if worn:
+        head.append(html.P(f"Worn on {entry[WORN]}'s head, so it moves with them and has no place in the room.", className="room-size-hint"))
+        if any(entry.get(use) for use in ("body", "face", "gaze")):
+            head.append(html.P(f"Speeds and places in its picture also carry {entry[WORN]}'s head movement.", className="hint"))
+    elif not _is_placed(entry):
         head.append(html.P("Click in the plan or a view to put it there.", className="room-size-hint"))
     act = lambda what: {"type": ACT, "kind": kind, "name": name, "act": what}
     buttons = [
-        ui.button("Take out of the room", act("unplace"), small=True) if _is_placed(entry) else ui.button("Put in the middle", act("place"), small=True),
+        *([] if worn else [
+            ui.button("Take out of the room", act("unplace"), small=True) if _is_placed(entry) else ui.button("Put in the middle", act("place"), small=True),
+        ]),
         *([ui.button(f"Remove this {NOUN[kind]}", act("remove"), small=True)] if kind != "people" else []),
     ]
     seen = seen_table(model, name) if kind == "cameras" else []
@@ -690,6 +703,9 @@ def changed_by(config_path: Path, model: dict, trigger, value, moved_by=None, ad
             return no_update, no_update, no_update
         if moved_by.get("op") == "unplace":
             return unchanged(unplaced(model, moved_by["kind"], moved_by["name"])), no_update, None
+        entry = model.get(moved_by["kind"], {}).get(moved_by["name"]) or {}
+        if entry.get(WORN) and not _is_placed(entry) and "x" in (moved_by.get("fields") or {}):
+            return no_update, no_update, None
         return unchanged(moved(model, moved_by["kind"], moved_by["name"], moved_by.get("fields") or {})), no_update, None
     if trigger == "room-add":
         if not value:
@@ -717,7 +733,7 @@ def changed_by(config_path: Path, model: dict, trigger, value, moved_by=None, ad
         return no_update, {"kind": kind, "name": name}, None
     act = trigger["act"]
     if act == "place":
-        return placed(model, kind, name), no_update, None
+        return (no_update if model[kind][name].get(WORN) else placed(model, kind, name)), no_update, None
     if act == "unplace":
         return unplaced(model, kind, name), no_update, None
     return removed(model, kind, name), None, None

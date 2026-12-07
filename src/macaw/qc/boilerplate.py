@@ -570,14 +570,19 @@ def _prep(config, spec, names) -> str:
 
 def _video(config, spec, names) -> str:
     video = config.video
+    worn = "".join(
+        f" The camera {name} was worn on the head of the {camera.worn_by} and moved with it, so speeds, motion energy, head "
+        f"turns and positions in its picture of the {', '.join(camera.people())} also carry that head's movement."
+        for name, camera in sorted(config.setup.cameras.items()) if camera.worn_by and camera.people()
+    )
     if not video.normalise:
-        return "Videos were read as recorded, at their average frame rate."
+        return "Videos were read as recorded, at their average frame rate." + worn
     rate = f"a constant {video.fps:g} frames per second" if video.fps else "a constant frame rate, the one it was recorded at"
     return (
         f"Before any video measure, each video was re-encoded once with FFmpeg as H.264 ({video.encoder}, quality "
         f"{video.quality}) at {rate}, upright, with square pixels and deinterlaced where needed, its first frame placed "
         "at the first audio sample of its file; video recorded in high dynamic range was tone-mapped to BT.709 with "
-        "FFmpeg's tonemap filter (Möbius curve)."
+        "FFmpeg's tonemap filter (Möbius curve)." + worn
     )
 
 
