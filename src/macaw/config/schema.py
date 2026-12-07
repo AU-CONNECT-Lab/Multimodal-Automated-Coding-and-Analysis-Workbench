@@ -950,6 +950,19 @@ class GUISection(_Section):
     port: int = 8050
 
 
+class AnalysisEntry(BaseModel):
+    # every key besides these is a setting, handed to the analysis by name
+    model_config = ConfigDict(extra="allow", validate_assignment=True)
+
+    # names its table, analysis/<name>.csv
+    name: str = unhashed(pattern=r"^[a-z][a-z0-9_]*$")
+    # a built-in name, or file.function from project.scripts_dir
+    method: str = unhashed()
+
+    def settings(self) -> dict[str, Any]:
+        return dict(self.model_extra or {})
+
+
 class MacawConfig(_Section):
     project: ProjectSection
     setup: SetupSection = Field(default_factory=SetupSection)
@@ -968,6 +981,8 @@ class MacawConfig(_Section):
     objects: ObjectsSection = added(default_factory=ObjectsSection)
     signals: SignalsSection = added(default_factory=SignalsSection)
     eyes: EyesSection = added(default_factory=EyesSection)
+    # second-level analyses macaw analyze runs on the exported results, keyed by their own; no step reads them
+    analysis: list[AnalysisEntry] = unhashed(default_factory=list)
     motion: MotionSection = Field(default_factory=MotionSection)
     turns: TurnsSection = Field(default_factory=TurnsSection)
     coding: CodingSection = Field(default_factory=CodingSection)
@@ -980,6 +995,15 @@ class MacawConfig(_Section):
     # the project's settings a recording's own file was laid over, from which another recording's are made
     _project: MacawConfig | None = PrivateAttr(default=None)
     primary: list[str] = Field(default_factory=list)
+
+    @field_validator("analysis")
+    @classmethod
+    def _one_table_per_name(cls, value: list[AnalysisEntry]) -> list[AnalysisEntry]:
+        names = [entry.name for entry in value]
+        twice = sorted({name for name in names if names.count(name) > 1})
+        if twice:
+            raise ValueError(f"analysis has two entries named {', '.join(twice)}; each names its own table")
+        return value
 
     @model_validator(mode="after")
     def _identity_roles(self) -> "MacawConfig":

@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+from typer.testing import CliRunner
+
+from macaw.analysis.run import analyze, read_status
+from macaw.cli.main import app as cli
+from macaw.config.loader import resolve_config, scaffold_project_config
+from macaw.exceptions import ConfigError
+from macaw.extractors.prep import PREP_INFO_NAME, MediaPrepExtractor, PrepInfo
+from macaw.project.layout import layout_for
+from macaw.store.longtable import build_long_rows, concat_long_tables, write_long_table
+from macaw.store.schema import Scale
+
+TIMES = np.round(np.arange(0, 10, 0.1), 3)
+
+
+@pytest.fixture
+def project(tmp_path):
+    for rid in ("001", "002"):
+        raw = tmp_path / "raw" / rid
+        raw.mkdir(parents=True)
+        for who in ("parent", "child"):
+            (raw / f"{rid}_{who}.wav").write_bytes(b"")
+    path = tmp_path / "project.yaml"
+    scaffold_project_config(path, name="demo", raw_dir=tmp_path / "raw", output_dir=tmp_path / "out", roles=("parent", "child"))
+    (tmp_path / "segments.csv").write_text("recording,segment,start_s,end_s\n001,first half,0,5\n", encoding="utf-8")
+    layout = layout_for(resolve_config(path))
+    for rid, lag in (("001", 0), ("002", 5)):
+        folder = layout.artifacts_dir(rid, MediaPrepExtractor.name)
+        folder.mkdir(parents=True, exist_ok=True)
+        prep = PrepInfo(recording_id=rid, t_origin_s=0.0, duration_s=10.0, sample_rate=16000)
+        (folder / PREP_INFO_NAME).write_text(json.dumps(prep.to_dict()), encoding="utf-8")
+        write_motion(layout, rid, np.sin(TIMES), np.sin(TIMES + lag))
+
+    def settings(text: str) -> None:
+        path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+    return SimpleNamespace(path=path, layout=layout, settings=settings, scripts=tmp_path / "scripts")
+
+
+def write_motion(layout, rid: str, parent, child) -> None:
+    rows = [
+        build_long_rows(
+            recording_id=rid, source="motion.mea", scale=Scale.FRAME, subject_id=who, camera="room",
+            values=pd.DataFrame({"t_start": TIMES, "t_end": TIMES + 0.1, "motion_energy": values}),
+        )
+        for who, values in (("parent", parent), ("child", child))
+    ]
+    write_long_table(concat_long_tables(rows), layout.long_table_path(rid))
+
+
+def new_analysis(project, name: str = "movement_sync") -> None:
+    result = CliRunner().invoke(cli, ["new-analysis", name, "-c", str(project.path)])
+    assert result.exit_code == 0, result.output
+    project.settings(f"analysis:\n  - name: {name}\n    method: {name}.{name}\n    feature: motion_energy\n")
+
+
+def test_the_template_runs_on_each_recording_and_segment_and_says_what_its_columns_mean(project):
+    new_analysis(project)
+    result = CliRunner().invoke(cli, ["analyze", "-c", str(project.path)])
+    assert result.exit_code == 0, result.output
+    table = pd.read_csv(project.layout.analysis_dir / "movement_sync.csv", dtype={"recording_id": str})
+    assert list(table.columns[:6]) == ["recording_id", "group_id", "session_id", "task", "run", "segment"]
+    assert table[["recording_id", "segment"]].fillna("").values.tolist() == [["001", ""], ["001", "first half"], ["002", ""]]
+    assert table["r"].iloc[0] == pytest.approx(1.0) and table["frames"].tolist() == [100, 50, 100]
+    assert table["r"].iloc[2] == pytest.approx(np.corrcoef(np.sin(TIMES), np.sin(TIMES + 5))[0, 1])
+    meaning = pd.read_csv(project.layout.analysis_dir / "movement_sync_dictionary.csv").set_index("column")
+    assert "Pearson correlation" in meaning.loc["r", "meaning"] and meaning.loc["frames", "unit"] == "count"
+    assert "segment" in meaning.index and "movement_sync.movement_sync" in meaning.loc["r", "step"]
+    assert "1 rows" not in result.output and "movement_sync: 3 rows; 3 computed, 0 unchanged" in result.output
+
+
+def test_a_part_runs_again_only_when_what_it_read_its_settings_or_its_code_change(project):
+    new_analysis(project)
+    first = analyze(project.path)[0]
+    assert (first.computed, first.reused) == (3, 0)
+    assert analyze(project.path)[0].reused == 3
+    write_motion(project.layout, "002", np.cos(TIMES), np.sin(TIMES))
+    again = analyze(project.path)[0]
+    assert (again.computed, again.reused) == (1, 2)
+    script = project.scripts / "movement_sync.py"
+    script.write_text(script.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    assert analyze(project.path)[0].computed == 3
+    text = project.path.read_text(encoding="utf-8").replace("feature: motion_energy", "feature: motion_energy_raw")
+    project.path.write_text(text, encoding="utf-8")
+    changed = analyze(project.path)[0]
+    assert changed.computed == 3 and changed.rows == 0
+
+
+def test_a_control_read_from_the_other_recordings_runs_again_when_they_change(project):
+    project.scripts.mkdir()
+    (project.scripts / "control.py").write_text(
+        "def pairs(data):\n"
+        "    own = data.features(['motion_energy'], scale='frame')\n"
+        "    others = [other.features(['motion_energy'], scale='frame') for other in data.others()]\n"
+        "    return {'frames': len(own), 'other_frames': sum(len(table) for table in others)}\n",
+        encoding="utf-8",
+    )
+    project.settings("analysis:\n  - name: control\n    method: control.pairs\n")
+    table = pd.read_csv(analyze(project.path)[0].table, dtype={"recording_id": str})
+    # the segment is compared with the same segment elsewhere, which 002 lacks
+    # one row per person and frame
+    assert table[["recording_id", "frames", "other_frames"]].values.tolist() == [["001", 200, 200], ["001", 100, 0], ["002", 200, 200]]
+    write_motion(project.layout, "002", np.cos(TIMES), np.sin(TIMES))
+    assert analyze(project.path)[0].computed == 2
+
+
+def test_a_failure_on_one_recording_leaves_the_others_and_names_the_line(project):
+    project.scripts.mkdir()
+    (project.scripts / "fails.py").write_text(
+        "def picky(data):\n"
+        "    if data.recording_id == '002':\n"
+        "        raise ValueError('no good')\n"
+        "    return {'n': 1}\n",
+        encoding="utf-8",
+    )
+    project.settings("analysis:\n  - name: picky\n    method: fails.picky\n")
+    result = CliRunner().invoke(cli, ["analyze", "-c", str(project.path)])
+    assert result.exit_code == 1
+    assert "picky failed on 002: ValueError: no good (line 3 of fails.py)" in result.output
+    assert len(pd.read_csv(project.layout.analysis_dir / "picky.csv")) == 2
+    assert read_status(project.layout, "picky")["failed"][0]["recording_id"] == "002"
+    # a failed part is tried again on the next run
+    again = analyze(project.path)[0]
+    assert (again.reused, len(again.failed)) == (2, 1)
+
+
+def test_settings_the_function_does_not_take_or_needs_are_said_before_it_runs(project):
+    project.scripts.mkdir()
+    (project.scripts / "strict.py").write_text("def windowed(data, window_s, step_s=1.0):\n    return None\n", encoding="utf-8")
+    project.settings("analysis:\n  - name: windowed\n    method: strict.windowed\n    windw_s: 30\n")
+    with pytest.raises(ConfigError, match="takes no windw_s; it takes window_s, step_s"):
+        analyze(project.path)
+    text = project.path.read_text(encoding="utf-8").replace("    windw_s: 30\n", "    step_s: 2\n")
+    project.path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match="needs window_s"):
+        analyze(project.path)
+
+
+def test_two_entries_of_one_name_and_a_method_that_is_no_function_are_refused(project):
+    project.settings("analysis:\n  - name: a\n    method: x.y\n  - name: a\n    method: x.z\n")
+    with pytest.raises(ConfigError, match="two entries named a"):
+        resolve_config(project.path)
+    text = project.path.read_text(encoding="utf-8").replace("  - name: a\n    method: x.z\n", "").replace("method: x.y", "method: synchrony")
+    project.path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match="method synchrony is not file.function"):
+        analyze(project.path)
+
+
+def test_a_segment_reads_its_own_frames_and_codes_cut_at_its_edges(project):
+    from macaw.analysis.data import RecordingData, Sources, Span
+
+    sources = Sources(project.path, ["001", "002"])
+    part = RecordingData(sources, Span("001", "first half", 0.0, 5.0))
+    frames = part.features(["motion_energy"], scale="frame")
+    assert frames["t_start"].max() < 5.0 and len(frames) == 100 and set(frames["segment"]) == {"first half"}
+    assert part.codes().empty and [read.what for read in part.reads] == ["features", "codes"]

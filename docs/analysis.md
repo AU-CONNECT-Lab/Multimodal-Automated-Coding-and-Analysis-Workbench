@@ -1,0 +1,85 @@
+(analysis)=
+# Analyses of your own
+
+MACAW describes each recording. Indices that relate two series or reduce one to a number, such as the synchrony of two people's movement or how often one person responds to another within a few seconds, depend on choices that belong to the study: the window, the lag, the control they are compared with. Such an index is written as a Python function in the project's `scripts` folder, and `macaw analyze` runs it on every recording and on each of its named segments ({ref}`segments`), with the same measures, codes and tables that `macaw export` gives. Each analysis writes one table, with a data dictionary beside it.
+
+## Writing an analysis
+
+```console
+macaw new-analysis movement_sync
+```
+
+writes `scripts/movement_sync.py`, a working analysis to adapt: for each two people, the correlation of their series of one frame measure.
+
+```python
+def movement_sync(data, feature="motion_energy"):
+    frames = data.features([feature], scale="frame")
+    if frames.empty:
+        return None
+    series = frames.pivot_table(index="t_start", columns="subject_id", values=feature)
+    ...
+    data.describe("r", f"Pearson correlation of the two people's {feature} over those frames.")
+    return pd.DataFrame(rows)
+```
+
+It is run by an entry under `analysis` in `project.yaml`:
+
+```yaml
+analysis:
+  - name: movement_sync
+    method: movement_sync.movement_sync
+    feature: motion_energy
+```
+
+`name`
+: Names the analysis and its table, `analysis/movement_sync.csv`: lower case, digits and underscores.
+
+`method`
+: The function, as `file.function`, the file being in the `scripts` folder.
+
+Every further key is a setting, passed to the function by name. A setting the function does not take, and an argument without a default that the entry does not give, are reported before anything runs. Several entries may name the same function with different settings, each under its own name.
+
+```console
+macaw analyze
+```
+
+runs every analysis on every recording; `--only movement_sync` runs one, and `-r` limits the table to some recordings.
+
+## What the function receives
+
+The function's first argument holds one recording, or one named segment of it:
+
+`data.features(names, scale)`
+: The measures as `macaw export` gives them, one column per measure, including those also given in the project's unit of length ({ref}`scale`). `names` lists the measures and `scale` keeps one kind of row (`frame`, `event`, `window` or `recording`); either can be left out. With `wide=False`, one row per measure and value, which names the camera each was taken on.
+
+`data.codes(tier, annotator)`
+: People's and the language model's codes, one row per coded interval, with its tier, label and annotator.
+
+`data.table(name)`
+: One of the tables `macaw export -f` writes in a folder: `utterances`, `words`, `dropped`, `embeddings`, `turns`, `transitions`, `talk`, `voices`, `samples`, `units`, `warnings`, `candidates` or `marks`.
+
+`data.recording_id`, `data.segment`, `data.entities`, `data.people`
+: The recording, the named segment (`None` for the whole recording), the entities read from the recording's name (`group_id`, `session_id`, `task`, `run`) and the participants.
+
+`data.start_s`, `data.end_s`, `data.cuts`
+: The span analysed, on the recording's clock, and the stretches cut out of it ({ref}`cut-out`), which hold no frames.
+
+`data.others()`
+: The project's other recordings, each in the same form, for a control such as the same measure between people never recorded together. For a named segment, the other recordings that have a segment of the same name, as that segment.
+
+`data.describe(column, meaning, unit)`
+: Says what a column of the result means, for the data dictionary.
+
+Within a named segment, the measures are the segment's own summaries and the frames, events and windows that start inside it; codes are cut at the segment's edges; and a table keeps the rows that start inside it.
+
+The function returns a table (a pandas `DataFrame`), a dictionary for a single row, or `None` for no rows. MACAW places `recording_id`, `group_id`, `session_id`, `task`, `run` and `segment` in front of the result, so the result does not use these names itself.
+
+## Results
+
+`analysis/<name>.csv` holds the rows of every recording and segment, and `analysis/<name>_dictionary.csv` and `.json` describe its columns: those a function described with `data.describe` in its own words, and the others as given by the function. An error on one recording or segment is reported with the line of the function's file it came from; the table still holds the other recordings, and `macaw analyze` ends with an error status.
+
+A recording or segment is analysed again only where the entry's settings, the function's file or anything the function read has changed since; otherwise its earlier result is used. A change to another file that the function's file imports is not noticed: `macaw analyze --again` runs everything again.
+
+:::{important}
+Every file in the `scripts` folder is executed as Python whenever MACAW reads the project ({ref}`extending`). An analysis reads only what `macaw export` gives; whether an index holds for the data, for example whether the measure is comparable across the recordings it is computed for, remains for the study to decide, and the data dictionary of each measure states the conditions under which it holds.
+:::

@@ -4,7 +4,7 @@ import sys
 
 import typer
 
-from macaw.cli import align, cameras, code, codebook, config_cmd, depth, export, gaze, gui, hpc, init, methods, objects, plugin, previews, qc, ratings, run, recordings, scale, segments, signals, transcript
+from macaw.cli import align, analyze, cameras, code, codebook, config_cmd, depth, export, gaze, gui, hpc, init, methods, objects, plugin, previews, qc, ratings, run, recordings, scale, segments, signals, transcript
 from macaw.exceptions import MacawError
 from macaw.logging_setup import setup_logging
 
@@ -29,6 +29,7 @@ app.add_typer(signals.app)
 app.add_typer(qc.app)
 app.add_typer(code.app)
 app.add_typer(export.app)
+app.add_typer(analyze.app)
 app.add_typer(methods.app)
 app.add_typer(plugin.app)
 app.add_typer(hpc.app, name="hpc", rich_help_panel="Cluster and extensions")

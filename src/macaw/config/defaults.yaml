@@ -293,6 +293,8 @@ pipeline:
   run: []                            # empty = every installed extractor
   groups: {}                         # your own grouping, e.g. {vocal: [prosody.frame, text.asr]}
 
+analysis: []                         # second-level analyses for macaw analyze: name, method (file.function in scripts) and its settings; see the user guide
+
 plugins: {}                          # extractor name -> its parameters, for extractors from other packages
 
 primary: []                          # feature names registered as primary, purely for bookkeeping

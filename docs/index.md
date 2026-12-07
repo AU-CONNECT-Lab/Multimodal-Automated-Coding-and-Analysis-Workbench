@@ -129,6 +129,7 @@ review_aids
 measures
 three_d
 signals
+analysis
 projects
 ```
 

@@ -15,7 +15,7 @@ This page describes the standard procedure, from organising the recordings to ex
 - The original recordings are never modified. All output is written to a separate project folder.
 - Transcription supports many languages. Lexical and syntactic measures are currently available for English only.
 - Dyadic recordings are the most thoroughly tested case. Groups of three or more participants are supported.
-- MACAW describes each recording. It does not perform statistical inference or compare groups; the analysis remains with the researcher.
+- MACAW describes each recording. It does not perform statistical inference or compare groups; the analysis remains with the researcher, whose own indices, such as synchrony between two participants, it can compute for every recording ({ref}`analysis`).
 - Where a decision cannot be made reliably by software, MACAW pauses and asks the researcher rather than guessing.
 
 ### Installation
@@ -414,6 +414,9 @@ Each of these six writes a folder of tables, each table across all recordings wi
 
 `macaw export -f signals` and `macaw export -f nirspipe`
 : Signals recorded alongside, such as fNIRS, with the measures on each file's own samples, and events and stretches to leave out for nirspipe ({ref}`signals`).
+
+`macaw analyze`
+: The project's own analyses, each run on every recording and named segment, one table each in the `analysis` folder ({ref}`analysis`).
 
 `macaw methods`
 : A Methods section describing the steps that were actually run, with references.

@@ -149,6 +149,19 @@ def export(
         typer.echo(str(path))
 
 
+def recording_rows(config_path: Path, recording_id: str) -> pd.DataFrame:
+    """One recording's measures as the export gives them, in its long layout: the whole recording's rows and each segment's,
+    with pixel and metre measures also in the project's unit; no rows where it has none yet."""
+    resolved = resolve_config(config_path)
+    layout = layout_for(resolved, create=False)
+    path = layout.long_table_path(recording_id)
+    if not path.exists():
+        return with_segment(concat_long_tables([]))
+    table = _whole_and_segments(resolved, recording_id, read_long_table(path), None)
+    specs = {recording_id: recording_specs(layout, recording_id)}
+    return _in_project_units(config_path, resolved.project.units, layout, table, None, specs)
+
+
 def _whole_and_segments(config, recording_id: str, rows: pd.DataFrame, scale: str | None) -> pd.DataFrame:
     """A recording's rows and its per-segment ones, each summary spanning what it covers, so a person in a segment is one wide row."""
     whole = rows.copy()
@@ -164,9 +177,9 @@ def _whole_and_segments(config, recording_id: str, rows: pd.DataFrame, scale: st
     return with_segment(pd.concat([with_segment(whole), parts], ignore_index=True))
 
 
-def _in_project_units(config_path: Path, units: str, layout, table: pd.DataFrame, out_dir: Path, specs: dict) -> pd.DataFrame:
+def _in_project_units(config_path: Path, units: str, layout, table: pd.DataFrame, out_dir: Path | None, specs: dict) -> pd.DataFrame:
     """Features in metres again in the project's unit, and pixel features too for each recording with a scale;
-    scale.csv says which scale. specs holds each recording's own feature specs."""
+    scale.csv in out_dir, where one is given, says which scale. specs holds each recording's own feature specs."""
     from macaw.project.room import CM_PER_UNIT
     from macaw.project.scale import DEPTH_NOTE, converts, holds_on, pixel_power, recording_scale, suffix, unit_rows, unusable
     from macaw.qc.checks import RecordingResults
@@ -214,7 +227,7 @@ def _in_project_units(config_path: Path, units: str, layout, table: pd.DataFrame
             }
             for role, value in scale.by_role.items()
         ]
-    if used:
+    if used and out_dir is not None:
         path = out_dir / "scale.csv"
         pd.DataFrame(used).to_csv(path, index=False)
         logger.info("features in pixels also given in %s, named *%s, where a recording has a scale; see %s", units, suffix(units), path)

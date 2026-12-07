@@ -172,7 +172,7 @@ divides each listed length or speed by the person's shoulder width, the 95th per
 (synchrony)=
 ## Synchrony, convergence and response rates
 
-MACAW leaves indices of synchrony and convergence to dedicated tools, since each involves choices (window, lag, normalisation) that belong to the study. It provides the series and the paired values these tools take.
+MACAW leaves indices of synchrony and convergence to dedicated tools, or to an analysis of the project's own ({ref}`analysis`), since each involves choices (window, lag, normalisation) that belong to the study. It provides the series and the paired values these take.
 
 ### Movement synchrony with rMEA or SUSY
 

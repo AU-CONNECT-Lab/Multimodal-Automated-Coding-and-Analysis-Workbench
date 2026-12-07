@@ -38,6 +38,10 @@ class Layout:
         return self.output_dir / "reports"
 
     @property
+    def analysis_dir(self) -> Path:
+        return self.output_dir / "analysis"
+
+    @property
     def manifest_path(self) -> Path:
         return self.output_dir / "manifest.json"
 

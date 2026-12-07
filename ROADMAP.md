@@ -8,10 +8,10 @@ Turn recordings of natural multi-person interaction into analysable multimodal f
 
 A preprocessing and feature-extraction tool. It produces derivatives, descriptors and a quality-control report; the analysis stays yours.
 
-- Nothing is pooled across recordings. Longitudinal trends and group comparisons are left to you.
+- Each recording is described on its own. A second-level analysis may compare it with the project's other recordings as a control; longitudinal trends, group comparisons and statistical models are left to you.
 - Within a recording it emits descriptions, not inferences. Where a measure's key parameter is the research question, it exports the input series instead.
 
-Turn counts, gap and overlap distributions and floor-transfer measures are in scope; recurrence quantification, Granger causality and burstiness are not. Outputs export as event tables, fixed-rate time series, and binary spike trains.
+Turn counts, gap and overlap distributions and floor-transfer measures are in scope. Indices that relate two series or reduce one to a number, such as synchrony or responses within a time window, are second-level analyses, run on every recording from what the export gives. Recurrence quantification, Granger causality and burstiness are not built in. Outputs export as event tables, fixed-rate time series, and binary spike trains.
 
 Steps that cannot be decided reliably (track repair, speaker identity, who is who on a camera, low-confidence coding) produce candidates for review rather than silent guesses.
 
@@ -46,11 +46,13 @@ Reviewing the output works the same way. The quality report points at the frames
 - Whole recordings or named segments rated on rating scales by a language model, in several versions side by side, beside people's ratings and their agreement, with a note to the model for each task.
 - Simple counts per person: questions and listed words per minute, faces found, action units above a threshold, and movement while another person talks, relative to body size if wanted.
 - A data dictionary beside each export, saying for every column what it means and what an empty cell means.
+- Analyses of your own, written as functions, run on every recording and named segment from what the export gives, each with its table and data dictionary, and run again only where what they read has changed.
 
 ### 0.1.0-alpha
 - Framework scaffold.
 
 ## Milestones
 
+- Built-in second-level analyses, such as synchrony and responses within a time window, with defaults from the literature.
 - A language-model observation pass before coding.
 - Other signals recorded alongside the video and sound, such as fNIRS or physiology, brought onto the recording's clock and exported beside the behaviour measures, as an optional install. The joint analysis stays yours.
