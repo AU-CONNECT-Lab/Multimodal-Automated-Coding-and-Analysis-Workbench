@@ -195,15 +195,15 @@ def test_the_methods_name_each_analysis_its_function_and_settings(project):
 
 
 def test_a_run_brings_the_analyses_up_to_date_only_when_nothing_failed_or_waits(project, monkeypatch):
-    from macaw.cli import run as run_command
+    from macaw.cli import analyze as analyze_command
 
     new_analysis(project)
     said = []
-    monkeypatch.setattr(run_command.typer, "echo", said.append)
+    monkeypatch.setattr(analyze_command.typer, "echo", said.append)
     config = resolve_config(project.path)
-    run_command._analyses(project.path, config, SimpleNamespace(n_failed=0, waiting=["a gate"]))
+    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, waiting=["a gate"]))
     assert "analyses not run while steps failed" in said[-1] and not (project.layout.analysis_dir / "movement_sync.csv").exists()
-    run_command._analyses(project.path, config, SimpleNamespace(n_failed=0, waiting=[]))
+    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, waiting=[]))
     assert (project.layout.analysis_dir / "movement_sync.csv").exists() and "3 computed" in said[-1]
 
 
@@ -444,14 +444,14 @@ def test_the_methods_say_the_settings_the_table_was_made_with_and_count_a_record
 def test_a_run_given_another_output_folder_runs_the_analyses_there(project, monkeypatch, tmp_path):
     import shutil
 
-    from macaw.cli import run as run_command
+    from macaw.cli import analyze as analyze_command
 
     new_analysis(project)
     elsewhere = tmp_path / "elsewhere"
     shutil.copytree(project.layout.output_dir, elsewhere)
-    monkeypatch.setattr(run_command.typer, "echo", lambda *_: None)
+    monkeypatch.setattr(analyze_command.typer, "echo", lambda *_: None)
     config = resolve_config(project.path, output_dir=elsewhere)
-    run_command._analyses(project.path, config, SimpleNamespace(n_failed=0, waiting=[]), {"output_dir": elsewhere})
+    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, waiting=[]), {"output_dir": elsewhere})
     assert (elsewhere / "analysis" / "movement_sync.csv").is_file() and not (project.layout.analysis_dir / "movement_sync.csv").exists()
 
 

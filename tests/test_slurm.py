@@ -181,8 +181,11 @@ def test_the_arrays_run_each_recording_through_and_a_second_generate_finds_nothi
             write_wav(project.root / "raw" / recording / f"{who}_mic" / "a.wav", 0.3 * np.sin(2 * np.pi * pitch * t))
     # no person in the loop here; what waits for one is TestPlan's business
     data = yaml.safe_load(project.config.read_text(encoding="utf-8"))
-    data.update(align={"method": "none"})
+    data.update(align={"method": "none"}, analysis=[{"name": "people", "method": "count.people"}])
     project.config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    scripts = project.resolved().project.scripts_dir
+    scripts.mkdir(parents=True, exist_ok=True)
+    (scripts / "count.py").write_text("def people(data):\n    return {'people': len(data.people)}\n", encoding="utf-8")
     # prep.media on a GPU tier, so the run is two chained arrays
     hpc = yaml.safe_load(yaml.safe_dump(HPC))
     hpc["resource_profiles"]["data_manage"]["gres"] = "gpu:1"
@@ -193,7 +196,8 @@ def test_the_arrays_run_each_recording_through_and_a_second_generate_finds_nothi
     result = invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary")
     assert result.exit_code == 0, result.output
     assert "1  gpu  data_manage  prep.media" in result.output and "2  cpu  " in result.output
-    directory = Path(result.output.split("bash ")[-1].strip()).parent
+    assert "the closing job also brings the analyses up to date" in result.output
+    directory = Path(result.output.split("bash ")[-1].splitlines()[0].strip()).parent
     for number in (1, 2):
         command = shlex.split((directory / f"segment_{number}.sh").read_text(encoding="utf-8").splitlines()[-1])[3:]
         for index in ("0", "1"):
@@ -202,7 +206,11 @@ def test_the_arrays_run_each_recording_through_and_a_second_generate_finds_nothi
             assert outcome.exit_code == 0 and "done 1  " in outcome.output and "failed 0" in outcome.output, outcome.output
     closing = invoke(*shlex.split((directory / "finish.sh").read_text(encoding="utf-8").splitlines()[-1])[3:])
     assert "failed 0" in closing.output and (project.resolved().project.output_dir / "manifest.json").is_file()
-    assert "nothing left to run" in invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
+    assert "people: 2 rows; 2 computed" in closing.output and (project.resolved().project.output_dir / "analysis" / "people.csv").is_file()
+    again = invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
+    assert "nothing left to run" in again and "not up to date" not in again
+    (scripts / "count.py").write_text("def people(data):\n    return {'people': len(data.people) + 1}\n", encoding="utf-8")
+    assert "analyses not up to date: people" in invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
 
 
 def test_prefetch_loads_each_model_once_into_the_shared_cache(project, monkeypatch):

@@ -63,6 +63,24 @@ def analyze(
         raise typer.Exit(code=1)
 
 
+def bring_up_to_date(config: Path, resolved, summary, overrides: dict | None = None) -> None:
+    """At the end of a run: the project's analyses brought up to date once no step failed or waits for a person;
+    macaw analyze otherwise. overrides: the run's flags besides the settings file, which the analyses read by too."""
+    if not resolved.analysis:
+        return
+    if summary.n_failed or summary.waiting:
+        typer.echo("analyses not run while steps failed or wait for a person; run `macaw analyze` once they are done")
+        return
+    from macaw.analysis.run import analyze as run_analyses
+
+    try:
+        echo_outcomes(run_analyses(config, overrides=overrides))
+    except Exception as error:
+        typer.echo(f"analyses not run: {error}; see `macaw analyze`")
+        return
+    refresh_project_page(config, overrides)
+
+
 def refresh_project_page(config: Path, overrides: dict | None = None) -> None:
     """The QC page of the project, where one was written, again with where the analyses stand."""
     from macaw.cli.qc import write_project_page

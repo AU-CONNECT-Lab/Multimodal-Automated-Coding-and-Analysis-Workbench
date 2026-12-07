@@ -106,7 +106,7 @@ macaw hpc prefetch-models -c project.yaml
 macaw hpc generate -c project.yaml
 ```
 
-The first command, run once, downloads the model weights into the shared folder, as the jobs themselves run offline. The second writes the job arrays and prints the command that submits them. Steps that need a graphics card and steps that do not run in separate job arrays, and each recording proceeds to its next array by itself. A recording that pauses for a review waits there; once the review is done, run `macaw hpc generate` again, which leaves out whatever has finished.
+The first command, run once, downloads the model weights into the shared folder, as the jobs themselves run offline. The second writes the job arrays and prints the command that submits them. Steps that need a graphics card and steps that do not run in separate job arrays, and each recording proceeds to its next array by itself. A recording that pauses for a review waits there; once the review is done, run `macaw hpc generate` again, which leaves out whatever has finished. A closing job, run once every array has ended, merges what they wrote, lists what failed and who waits for a person, writes the quality-control pages and, where nothing failed and no one waits, brings the project's analyses up to date ({ref}`analysis`); it runs with the `data_manage` tier of `hpc.yaml`, whose time limit then has to cover the analyses too. Where nothing is left to run, `macaw hpc generate` names the analyses that are not up to date, which `macaw analyze` brings up to date.
 
 :::{note}
 Cluster execution has not yet been tested on a production cluster. Please report any problems.

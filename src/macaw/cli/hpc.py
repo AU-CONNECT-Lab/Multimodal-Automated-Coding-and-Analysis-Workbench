@@ -34,11 +34,25 @@ def generate(
         typer.echo(f"note: {note}")
     if not jobs.segments:
         typer.echo("nothing left to run")
+        _echo_analyses(resolved)
         return
     for number, segment in enumerate(jobs.segments, start=1):
         typer.echo(f"{number}  {'gpu' if segment.gpu else 'cpu'}  {segment.profile}  {', '.join(segment.extractors)}")
     typer.echo(f"{len(jobs.recording_ids)} recording(s), one array element each")
     typer.echo(f"submit from a login node: bash {jobs.directory.as_posix()}/submit.sh")
+    if resolved.analysis:
+        typer.echo("the closing job also brings the analyses up to date, once no step failed and none waits for a person")
+
+
+def _echo_analyses(resolved) -> None:
+    """Where nothing is left to run: the analyses that are not up to date."""
+    if not resolved.analysis:
+        return
+    from macaw.analysis.status import CURRENT, standing
+
+    behind = [entry["name"] for entry in standing(resolved) if entry["state"] != CURRENT]
+    if behind:
+        typer.echo(f"analyses not up to date: {', '.join(behind)}; `macaw analyze` brings them up to date (in a short job, or where the results are)")
 
 
 @app.command("prefetch-models")
@@ -111,3 +125,6 @@ def finish(
             typer.echo(f"  {wait.recording_id}  {wait.gate}: {wait.message}")
     if summary.n_failed or summary.waiting:
         typer.echo("clear those, or fix what failed, then `macaw hpc generate` again; finished steps are left out")
+    from macaw.cli.analyze import bring_up_to_date
+
+    bring_up_to_date(config, resolved, summary)
