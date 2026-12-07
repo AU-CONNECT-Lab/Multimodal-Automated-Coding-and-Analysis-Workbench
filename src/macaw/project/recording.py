@@ -248,23 +248,28 @@ def media_kind(path: Path) -> MediaKind | None:
     return None
 
 
-def playable_files(folder: Path) -> list[Path]:
-    return sorted(
-        path for path in folder.rglob("*")
-        if path.is_file() and not path.name.startswith(".") and media_kind(path) is not None
-    )
+def playable_files(folder: Path, *, skip: tuple[str, ...] = ()) -> list[Path]:
+    """Audio and video in folder, hidden ones aside and those inside a folder that skip names."""
+    def kept(path: Path) -> bool:
+        return not path.name.startswith(".") and not set(path.relative_to(folder).parts[:-1]) & set(skip)
+
+    return sorted(path for path in folder.rglob("*") if path.is_file() and kept(path) and media_kind(path) is not None)
 
 
 DEPTH_FOLDER = "depth"          # in a depth camera's device folder, beside its video
+EYES_FOLDER = "eyes"            # in a worn camera's device folder, beside its video: the eye tracker's export
 # the files a note names before it gives how many more there are
 _NAMED_FILES = 5
 
 
-def unread_files(folder: Path, *, depth: bool = False) -> list[Path]:
+def unread_files(folder: Path, *, depth: bool = False, eyes: bool = False) -> list[Path]:
     """Files in folder whose kind the package does not read as audio or video, hidden ones aside, and for a depth camera
-    those in its depth folder, which the depth step reads."""
+    or a worn one those in its depth or eyes folder, which their own steps read."""
     def left_out(parts: tuple[str, ...]) -> bool:
-        return any(part.startswith(".") for part in parts) or (depth and len(parts) > 1 and parts[0] == DEPTH_FOLDER)
+        return (
+            any(part.startswith(".") for part in parts) or (depth and len(parts) > 1 and parts[0] == DEPTH_FOLDER)
+            or (eyes and EYES_FOLDER in parts[:-1])
+        )
 
     return sorted(
         path for path in folder.rglob("*") if path.is_file() and not left_out(path.relative_to(folder).parts) and media_kind(path) is None
@@ -305,8 +310,11 @@ def scan_devices(root: Path, setup: SetupSection) -> tuple[list[MediaFile], list
         if not folder.is_dir():
             notes.append(f"no {device} folder, so this recording has no {device}")
             continue
-        files = playable_files(folder)
-        unread = [path.relative_to(folder).as_posix() for path in unread_files(folder, depth=bool(getattr(settings, "depth", False)))]
+        worn = bool(getattr(settings, "worn_by", None))
+        files = playable_files(folder, skip=(EYES_FOLDER,) if worn else ())
+        unread = [
+            path.relative_to(folder).as_posix() for path in unread_files(folder, depth=bool(getattr(settings, "depth", False)), eyes=worn)
+        ]
         if not files:
             held = f"holds only {_named(unread)}, which the package does not read as audio or video" if unread else "holds no audio or video file"
             notes.append(f"the {device} folder {held}, so this recording has no {device}" + (f"; it reads {_kinds_read()}" if unread else ""))

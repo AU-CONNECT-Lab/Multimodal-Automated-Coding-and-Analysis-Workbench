@@ -27,11 +27,11 @@ ORDER = (
     "prep.media", "prep.video", "prosody.frame", "prosody.voice_report", "prosody.turn_pairs", "prosody.standard_sets", "text.diarize", "text.asr", "text.features", "text.syntax",
     "turns.structure", "turns.transitions", "turns.entropy", "coding.layer_a", "coding.judge", "pose.detect", "pose.keypoints",
     "pose.kinematics", "pose.moving", "pose.gestures", "pose.kinematics3d", "pose.moving3d", "pose.gestures3d", "motion.mea", "pose.listening", "face.au", "face.au_check",
-    "face.movement", "face.speaking", "face.shares", "gaze.target", "objects.touch", "objects.position",
+    "face.movement", "face.speaking", "face.shares", "gaze.target", "eyes.read", "objects.touch", "objects.position",
 )
 SECTIONS = {
     "prep": "Media", "prosody": "Voice", "text": "Speech", "turns": "Turn-taking", "coding": "Turn-taking",
-    "pose": "Body", "motion": "Body", "face": "Face", "gaze": "Gaze", "objects": "Objects",
+    "pose": "Body", "motion": "Body", "face": "Face", "gaze": "Gaze", "eyes": "Gaze", "objects": "Objects",
 }
 
 # writers cite as [key] or [key; key]; render turns that into author-year and collects the keys
@@ -1543,6 +1543,17 @@ def _speaking(config, spec, names) -> str:
     )
 
 
+def _eyes(config, spec, names) -> str:
+    pupil = ", and the mean size of the pupil" if "eye_pupil" in names else ""
+    return (
+        f"Where each participant wearing an eye tracker looked was read from the tracker's export with the {spec.backend} eye "
+        "reader. For each frame of the video of the camera worn on the participant's head, the point of gaze in that camera's "
+        "picture was taken as the median of the samples that had one, in pixels, together with the share of samples that had "
+        f"a point of gaze{pupil}. The export's times were taken to count from the first frame of that camera's video, which "
+        "placed them on the recording's clock with the camera."
+    )
+
+
 def room_seated(config) -> bool:
     """Whether the room places some camera read for gaze and someone it is read for."""
     from macaw.project.room import seats
@@ -1764,6 +1775,7 @@ _WRITERS = {
     "face.movement": _movement,
     "face.speaking": _speaking,
     "gaze.target": _gaze,
+    "eyes.read": _eyes,
     "objects.touch": _touch,
     "objects.position": _position,
 }

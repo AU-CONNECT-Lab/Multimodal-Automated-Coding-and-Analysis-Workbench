@@ -131,6 +131,7 @@ BACKEND_GROUPS = {
     "gaze.backend": "gaze",
     "objects.finder": "object_finders",
     "objects.tracker": "object_trackers",
+    "eyes.reader": "eye_readers",
     "coding.llm.provider": "llm",
     "qc.look.provider": "llm",
 }

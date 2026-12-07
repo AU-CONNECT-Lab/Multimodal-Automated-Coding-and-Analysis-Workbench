@@ -21,6 +21,7 @@ from macaw.project.setup import write_setup
 
 PICK, FIELD, USE, RENAME, ACT = "room-pick", "room-field", "room-use", "room-rename", "room-act"
 DEPTH = "depth"
+WORN = "worn_by"
 KINDS = ("people", "cameras", "microphones", "things")
 WALLS = "walls"
 FIELDS = {
@@ -176,6 +177,7 @@ def model_of(config, name: str) -> dict:
                 entry["calibration"] = placed.get("calibration")
                 entry["measured"] = placed.get("measured")
                 entry["depth"] = bool(((data.get(kind) or {}).get(item) or {}).get("depth"))
+                entry[WORN] = ((data.get(kind) or {}).get(item) or {}).get(WORN)
                 # marked on the Review page; carried here so that saving the setup keeps them, under a new name too
                 entry["ignore"] = [list(area) for area in (data.get("ignore") or {}).get(item) or []]
             for use in USES.get(kind, ()):
@@ -214,7 +216,10 @@ def setup_data(model: dict, name: str) -> dict:
     return {
         "name": name,
         "cameras": {
-            device: {**{use: list(entry.get(use) or []) for use in USES["cameras"]}, "depth": bool(entry.get("depth"))}
+            device: {
+                **{use: list(entry.get(use) or []) for use in USES["cameras"]}, "depth": bool(entry.get("depth")),
+                **({WORN: entry[WORN]} if entry.get(WORN) else {}),
+            }
             for device, entry in model["cameras"].items()
         },
         "microphones": {device: {"hears": list(entry.get("hears") or [])} for device, entry in model["microphones"].items()},
@@ -272,7 +277,7 @@ def loose_setup(model: dict) -> tuple[SetupSection, RoomSection] | None:
     try:
         room = RoomSection.model_validate(room_of(model))
         cameras = {
-            device: CameraDevice(**{use: entry.get(use) or [] for use in USES["cameras"]}, depth=bool(entry.get("depth")))
+            device: CameraDevice(**{use: entry.get(use) or [] for use in USES["cameras"]}, depth=bool(entry.get("depth")), worn_by=entry.get(WORN))
             for device, entry in model["cameras"].items()
         }
         microphones = {device: MicrophoneDevice.model_construct(hears=entry.get("hears") or []) for device, entry in model["microphones"].items()}
@@ -397,10 +402,16 @@ def from_calibration(config_path: Path, model: dict):
 
 
 def used(model: dict, kind: str, name: str, use: str, role: str, on: bool) -> dict:
-    """The model with a device read, or not, for one person's body, face, gaze or voice; or a camera marked as recording depth."""
+    """The model with a device read, or not, for one person's body, face, gaze or voice; or a camera marked as recording depth,
+    or as worn on one person's head."""
     if kind == "cameras" and use == DEPTH and name in model.get(kind, {}):
         model = _copy(model)
         model[kind][name][DEPTH] = on
+        return model
+    if kind == "cameras" and use == WORN and name in model.get(kind, {}):
+        model = _copy(model)
+        entry = model[kind][name]
+        entry[WORN] = role if on else (None if entry.get(WORN) == role else entry.get(WORN))
         return model
     if name not in model.get(kind, {}) or use not in USES.get(kind, ()):
         return model
@@ -606,12 +617,16 @@ def panel(model: dict | None, selected: dict | None):
                     )
                     for use in USES[kind]
                 ],
+                *([dcc.Checklist(
+                    [{"label": "", "value": role}], [role] if entry.get(WORN) == role else [],
+                    id={"type": USE, "kind": kind, "name": name, "use": WORN, "role": role}, className="room-tick",
+                )] if kind == "cameras" else []),
             ]
             for role in model["roles"]
         ]
         uses = [
             html.Div("Whom it records" if kind == "cameras" else "Whose voices it carries", className="room-group-title"),
-            ui.table(["", *[USE_LABELS[use] for use in USES[kind]]], rows),
+            ui.table(["", *[USE_LABELS[use] for use in USES[kind]], *(["Wears it"] if kind == "cameras" else [])], rows),
         ]
         if kind == "cameras":
             uses.append(dcc.Checklist(

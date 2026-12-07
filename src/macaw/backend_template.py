@@ -1,4 +1,4 @@
-"""The package `macaw new-backend` writes: a working pose, ASR or prosody backend to edit, its
+"""The package `macaw new-backend` writes: a working pose, ASR or prosody backend, or eye-tracker reader, to edit, its
 entry point and a test. A backend only says how to read one file; time, identity, caching and QC
 come with the framework."""
 
@@ -385,10 +385,101 @@ def test_a_pitch_floor_giving_an_odd_window_reads_to_the_end():
     assert pitch(np.zeros(sr), sr, 70, 500, 0.01).size == frame_times(sr, sr, 0.01).size
 ''')
 
+EYES_README = Template('''# $name
+
+A MACAW eye-tracker reader. Install it into the environment macaw runs in:
+
+    pip install -e .
+
+and choose it in project.yaml:
+
+    eyes:
+      reader: $name
+
+A camera the setup says is worn on someone's head (`worn_by`) has an `eyes` folder beside its video, holding the eye tracker's export. The example reads `gaze.csv` there with the columns timestamp_ms (milliseconds from the video's first frame), gaze_x and gaze_y (shares of the picture's width and height, 0 to 1, from its top left corner) and optionally pupil_mm, a layout many trackers' exports resemble. Replace the body of `read` in `src/$module/backend.py` with what your device writes and keep what it returns: samples with time in seconds from the first frame of the camera's video, x and y in pixels of its picture as a player shows it, valid, and pupil (NaN where there is none), and, where the device gives them, fixations with start, end, x and y on the same clock and pixels. A device that counts time on a clock of its own is brought onto the video's here, for instance by subtracting the time it gives the video's first frame. Placing the samples on the recording's clock and frames, the long table and the quality warnings come from macaw.
+
+Editing `backend.py`, or a file in an eyes folder, runs eyes.read again. Editing another file it imports does not: raise `version` then.
+''')
+
+EYES_BACKEND = Template('''from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from macaw.exceptions import InputNotFoundError
+from macaw.extractors import register_backend
+from macaw.extractors.video.eyes.readers import BACKEND_GROUP, EyeExport, EyeReader, empty_fixations
+from macaw.media.probe import probe
+
+NAME = "$name"
+
+
+def picture_size(video: Path) -> tuple[int, int]:
+    stream = next(iter(probe(video).video_streams()))
+    # a picture stored on its side is shown turned
+    turned = (stream.rotation or 0) % 180 == 90
+    return (stream.height, stream.width) if turned else (stream.width, stream.height)
+
+
+def read_export(path: Path, size: tuple[int, int]) -> EyeExport:
+    table = pd.read_csv(path)
+    x = table["gaze_x"].astype(float) * size[0]
+    y = table["gaze_y"].astype(float) * size[1]
+    pupil = "pupil_mm" in table
+    samples = pd.DataFrame(
+        {
+            "time": table["timestamp_ms"].astype(float) / 1000.0,
+            "x": x,
+            "y": y,
+            "valid": x.notna() & y.notna(),
+            "pupil": table["pupil_mm"].astype(float) if pupil else np.nan,
+        }
+    )
+    return EyeExport(samples=samples, fixations=empty_fixations(), pupil_unit="mm" if pupil else None)
+
+
+@register_backend(BACKEND_GROUP)
+class $cls(EyeReader):
+    name = NAME
+    version = "0.1.0"
+
+    def read(self, folder, video):
+        path = Path(folder) / "gaze.csv"
+        if not path.is_file():
+            raise InputNotFoundError(f"no gaze.csv in {folder}")
+        return read_export(path, picture_size(video))
+''')
+
+EYES_TEST = Template('''import pandas as pd
+
+from $module.backend import read_export
+
+
+def write(tmp_path, rows):
+    path = tmp_path / "gaze.csv"
+    pd.DataFrame(rows, columns=["timestamp_ms", "gaze_x", "gaze_y", "pupil_mm"]).to_csv(path, index=False)
+    return path
+
+
+def test_shares_of_the_picture_become_pixels_and_milliseconds_seconds(tmp_path):
+    export = read_export(write(tmp_path, [(500, 0.5, 0.25, 3.1)]), (1920, 1080))
+    row = export.samples.iloc[0]
+    assert (row["time"], row["x"], row["y"], row["pupil"]) == (0.5, 960.0, 270.0, 3.1)
+    assert export.pupil_unit == "mm"
+
+
+def test_a_lost_eye_is_not_valid(tmp_path):
+    export = read_export(write(tmp_path, [(0, None, None, None), (20, 0.1, 0.1, 3.0)]), (100, 100))
+    assert export.samples["valid"].tolist() == [False, True]
+''')
+
 KINDS = {
     "pose": (POSE_README, POSE_BACKEND, POSE_TEST),
     "asr": (ASR_README, ASR_BACKEND, ASR_TEST),
     "prosody": (PROSODY_README, PROSODY_BACKEND, PROSODY_TEST),
+    "eyes": (EYES_README, EYES_BACKEND, EYES_TEST),
 }
 
 

@@ -192,6 +192,11 @@ signals:
   events: []                         # tiers (tier, or tier/coder), marks and segments that macaw export -f nirspipe writes as events
   bad_marks: []                      # marks that macaw export -f nirspipe writes as stretches for nirspipe to leave out
 
+# An eye tracker's export, in an eyes folder beside the video of a camera the setup says is worn on someone's head
+# (worn_by), read as where that person looked in the camera's picture.
+eyes:
+  reader: table                      # table: gaze.csv with time, x and y | a reader a package or project script adds
+
 motion:
   rois: {}                           # subject_id -> [x, y, w, h] in pixels of their own camera's picture as a player shows it, else of the first shared one; required by motion.mea
   threshold: 10                      # 0-255; per-pixel difference counted as motion

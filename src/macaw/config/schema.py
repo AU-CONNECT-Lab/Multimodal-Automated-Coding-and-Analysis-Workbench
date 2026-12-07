@@ -118,6 +118,8 @@ class CameraDevice(_Section):
     hears: list[str] = Field(default_factory=list)
     # the camera also records how far each pixel is, in a depth folder beside its video; bodies on it are placed in 3D
     depth: bool = False
+    # the person on whose head the camera sits, as on eye-tracking glasses; their eye tracker's export is in an eyes folder
+    worn_by: str | None = added(default=None)
 
     def people(self) -> list[str]:
         return sorted(set(self.body) | set(self.face) | set(self.gaze))
@@ -222,7 +224,7 @@ class SetupSection(_Section):
         both = sorted(set(self.cameras) & set(self.microphones))
         if both:
             raise ValueError(f"{', '.join(both)} is both a camera and a microphone; give each device its own name")
-        unused = sorted(name for name, camera in self.cameras.items() if not camera.people() and not camera.hears)
+        unused = sorted(name for name, camera in self.cameras.items() if not camera.people() and not camera.hears and not camera.worn_by)
         if unused:
             raise ValueError(f"camera {', '.join(unused)} is read for nobody: say whom it films or hears, or remove it")
         alone: dict[str, list[str]] = {}
@@ -253,6 +255,11 @@ class SetupSection(_Section):
         clash = sorted(set(self.room.things) & set(self.devices()))
         if clash:
             raise ValueError(f"{', '.join(clash)} is both a device and a thing in the room; give each its own name")
+        moving = sorted(
+            name for name, placed in self.room.cameras.items() if placed.at is not None and name in self.cameras and self.cameras[name].worn_by
+        )
+        if moving:
+            raise ValueError(f"{', '.join(moving)} is worn on the head and moves with its wearer, so the room cannot place it; take it out of the room")
         return self
 
     def devices(self) -> dict[str, CameraDevice | MicrophoneDevice]:
@@ -261,7 +268,7 @@ class SetupSection(_Section):
     def named_people(self) -> set[str]:
         named: set[str] = set()
         for camera in self.cameras.values():
-            named |= set(camera.people()) | set(camera.hears)
+            named |= set(camera.people()) | set(camera.hears) | ({camera.worn_by} if camera.worn_by else set())
         for microphone in self.microphones.values():
             named |= set(microphone.hears)
         return named
@@ -906,6 +913,11 @@ class SignalsSection(_Section):
     bad_marks: list[str] = added(default_factory=list)
 
 
+class EyesSection(_Section):
+    # how an eye tracker's export is read: table, or a reader a package or project script adds
+    reader: str = added(default="table")
+
+
 class PipelineSection(_Section):
     # extractor or group names; empty means every installed extractor
     run: list[str] = Field(default_factory=list)
@@ -936,6 +948,7 @@ class MacawConfig(_Section):
     gaze: GazeSection = Field(default_factory=GazeSection)
     objects: ObjectsSection = added(default_factory=ObjectsSection)
     signals: SignalsSection = added(default_factory=SignalsSection)
+    eyes: EyesSection = added(default_factory=EyesSection)
     motion: MotionSection = Field(default_factory=MotionSection)
     turns: TurnsSection = Field(default_factory=TurnsSection)
     coding: CodingSection = Field(default_factory=CodingSection)

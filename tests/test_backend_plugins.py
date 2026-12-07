@@ -142,6 +142,7 @@ class TestCommand:
     [
         ("asr", "asr", "macaw.extractors.audio.content.asr:ASRBackend"),
         ("prosody", "prosody", "macaw.extractors.audio.prosody.backends:ProsodyBackend"),
+        ("eyes", "eye_readers", "macaw.extractors.video.eyes.readers:EyeReader"),
     ],
 )
 class TestOtherKinds:

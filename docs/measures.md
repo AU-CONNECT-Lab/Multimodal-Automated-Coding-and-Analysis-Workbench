@@ -39,6 +39,19 @@ A look within `tolerance_deg` of the direction to a person or thing counts as a 
 
 With this method, the angle between where a participant looks and where the room puts the other participant is given as `gaze_off_deg`, and for each object placed in the room or named in labelled frames as, for a toy, `gaze_off_deg_toy`, beside `looks_at_toy` and its proportion and count.
 
+(eyes)=
+### An eye tracker worn on the head
+
+Eye-tracking glasses film what the wearer sees with a camera at the front and record where in that picture the eyes point. On the Setup page, add the glasses' camera as a camera and tick *Wears it* for the participant wearing them; in `setups/main.yaml` this reads `worn_by: parent` under the camera. The camera may also be used for the body and face of the people it films, as any camera. As it moves with its wearer, it cannot be placed in the room. In each recording, put the tracker's export in a folder named `eyes` beside the camera's video; the device folder otherwise holds the one video, as every device folder does.
+
+How the export is read is set by `eyes.reader`. The default, `table`, reads `gaze.csv` (or `gaze.tsv`, either possibly gzipped) with a column `time` in seconds from the first frame of the camera's video, columns `x` and `y` in pixels of its picture as a player shows it, from the top left corner, and optionally `valid` (1 where the tracker had the eye, 0 where it lost it) and `pupil`; and, where the device gives fixations, `fixations.csv` with `start`, `end`, `x` and `y` on the same clock and pixels. An export of another layout is read by a reader written for the device: `macaw new-backend mylab.my_tracker --kind eyes` writes a working example that converts a common layout, to be adapted ({ref}`extending`).
+
+For the wearer, the step `eyes.read` gives in each frame of the camera's video where the gaze falls (`eye_x` and `eye_y`, the median of the samples on that frame that had a point, in pixels of the camera's prepared video), the share of the samples on that frame that had a point (`eye_valid`), and the mean size of the pupil where the export gives it (`eye_pupil`, in the export's unit). Every sample and every fixation is also kept on the recording's clock, in the step's files `eyes.parquet` and `fixations.parquet`. The quality-control report states for each tracker how many samples it gave and how many of them had a point, and names samples that fall before or after the video.
+
+:::{important}
+The export's times must count from the first frame of the camera's video, so that the samples share the camera's place on the recording's clock; a recording in which none of the samples falls within the video is flagged in the quality-control report. The points are as accurate as the tracker's calibration for the wearer. They are not related to the people and objects in the picture: whom or what the wearer looks at is not derived from them.
+:::
+
 (objects)=
 ## Things in the picture
 

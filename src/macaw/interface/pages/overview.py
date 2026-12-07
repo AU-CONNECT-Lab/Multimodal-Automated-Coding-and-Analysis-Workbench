@@ -130,7 +130,7 @@ def setup_message(found: Standing):
 
 # columns are grouped by what they work on, the group named by the step's first part
 LANES = (("Prepare", ("prep", "align", "segments")), ("Speech", ("text", "turns")), ("Voice", ("prosody",)),
-         ("Body", ("pose", "motion")), ("Face", ("face",)), ("Gaze", ("gaze",)), ("Coding", ("coding",)))
+         ("Body", ("pose", "motion")), ("Face", ("face",)), ("Gaze", ("gaze", "eyes")), ("Coding", ("coding",)))
 OTHER_LANE = "Other"
 # a step's state in the workflow, by what is most pressing among its recordings
 FLOW_ORDER = ("failed", "held", "waiting", "stale", "new", "software", "none", "person", "current")

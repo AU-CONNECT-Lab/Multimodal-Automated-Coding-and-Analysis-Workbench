@@ -1270,6 +1270,29 @@ def test_a_camera_ticked_as_recording_depth_is_saved_so(project):
     assert resolve_config(project).setup.cameras["room"].depth and room.model_of(resolve_config(project), "main")["cameras"]["room"]["depth"]
 
 
+def test_a_camera_ticked_as_worn_by_one_person_is_saved_so(project):
+    from dash import no_update
+
+    from macaw.interface.pages import room
+
+    placed_project(project)
+    model = room.changed_by(project, room.model_of(resolve_config(project), "main"), "room-add", 1, None, "cameras", "glasses")[0]
+    assert "Wears it" in text_of(room.panel(model, {"kind": "cameras", "name": "glasses"}))
+
+    def tick(model, role, on):
+        use = {"type": room.USE, "kind": "cameras", "name": "glasses", "use": room.WORN, "role": role}
+        return room.changed_by(project, model, use, [role] if on else [])[0]
+
+    worn = tick(tick(model, "parent", True), "child", True)
+    assert worn["cameras"]["glasses"]["worn_by"] == "child"
+    # unticking a box that was not the wearer's changes nothing
+    assert tick(worn, "parent", False) is no_update
+    assert tick(worn, "child", False)["cameras"]["glasses"]["worn_by"] is None
+    room.save(project, "main", worn)
+    assert resolve_config(project).setup.cameras["glasses"].worn_by == "child"
+    assert room.model_of(resolve_config(project), "main")["cameras"]["glasses"]["worn_by"] == "child"
+
+
 def test_saving_the_setup_keeps_a_camera_s_areas_to_ignore_under_a_new_name_too(project):
     from macaw.cli.main import app as cli
     from macaw.interface.pages import room

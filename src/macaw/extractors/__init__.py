@@ -43,6 +43,7 @@ BUILTIN_MODULES = (
     "macaw.extractors.video.objects.review",
     "macaw.extractors.video.objects.touch",
     "macaw.extractors.video.objects.position",
+    "macaw.extractors.video.eyes.read",
     "macaw.extractors.segments",
     "macaw.signals.read",
     "macaw.signals.align",
