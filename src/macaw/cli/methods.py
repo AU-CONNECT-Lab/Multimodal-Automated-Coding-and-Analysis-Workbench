@@ -44,9 +44,11 @@ def methods(
         merged = [theirs[name] for theirs in specs.values() if name in theirs and NOTES_BY in theirs[name].params]
         if merged and NOTES_BY in spec.params:
             spec.params = {**spec.params, NOTES_BY: merged[0].params[NOTES_BY]}
+    from macaw.analysis.run import analyses_run
+
     text, bib = write_methods(
         manifest, resolve_config(settings), out or layout.output_dir / "methods", scaled=scaled, looked=looked,
-        corrected=corrected, drifted=drifted, own=own, short=short, cut=cut,
+        corrected=corrected, drifted=drifted, own=own, short=short, cut=cut, analyses=analyses_run(resolve_config(config)),
     )
     typer.echo(f"methods {text}")
     typer.echo(f"references {bib}")

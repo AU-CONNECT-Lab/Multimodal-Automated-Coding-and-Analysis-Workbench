@@ -104,8 +104,25 @@ def run(
     _qc_pages(resolved, recording_ids, report)
     write_status_table(config, resolved)
     make_copies(resolved, recording_ids)
+    _analyses(config, resolved, summary)
     if summary.n_failed:
         raise typer.Exit(code=1)
+
+
+def _analyses(config: Path, resolved, summary) -> None:
+    """The project's analyses brought up to date once nothing failed or waits for a person; macaw analyze otherwise."""
+    if not resolved.analysis:
+        return
+    if summary.n_failed or summary.waiting:
+        typer.echo("analyses not run while steps failed or wait for a person; run `macaw analyze` once they are done")
+        return
+    from macaw.analysis.run import analyze
+    from macaw.cli.analyze import echo_outcomes
+
+    try:
+        echo_outcomes(analyze(config))
+    except MacawError as error:
+        typer.echo(f"analyses not run: {error}")
 
 
 def _echo_setup_notes(resolved, recording_ids: list[str]) -> None:

@@ -161,3 +161,33 @@ def test_a_segment_reads_its_own_frames_and_codes_cut_at_its_edges(project):
     frames = part.features(["motion_energy"], scale="frame")
     assert frames["t_start"].max() < 5.0 and len(frames) == 100 and set(frames["segment"]) == {"first half"}
     assert part.codes().empty and [read.what for read in part.reads] == ["features", "codes"]
+
+
+def test_the_methods_name_each_analysis_its_function_and_settings(project):
+    from macaw.analysis.run import analyses_run
+    from macaw.qc.boilerplate import _analysis
+
+    new_analysis(project)
+    analyze(project.path)
+    found = analyses_run(resolve_config(project.path))
+    assert found == [{
+        "name": "movement_sync", "method": "movement_sync.movement_sync", "settings": {"feature": "motion_energy"}, "recordings": 2,
+        "segmented": True,
+    }]
+    assert _analysis(found[0]) == (
+        "The index movement_sync was computed for each of the two recordings and within each of its named segments from the "
+        "measures described above by movement_sync.movement_sync, a function written for this study, with feature motion_energy."
+    )
+
+
+def test_a_run_brings_the_analyses_up_to_date_only_when_nothing_failed_or_waits(project, monkeypatch):
+    from macaw.cli import run as run_command
+
+    new_analysis(project)
+    said = []
+    monkeypatch.setattr(run_command.typer, "echo", said.append)
+    config = resolve_config(project.path)
+    run_command._analyses(project.path, config, SimpleNamespace(n_failed=0, waiting=["a gate"]))
+    assert "analyses not run while steps failed" in said[-1] and not (project.layout.analysis_dir / "movement_sync.csv").exists()
+    run_command._analyses(project.path, config, SimpleNamespace(n_failed=0, waiting=[]))
+    assert (project.layout.analysis_dir / "movement_sync.csv").exists() and "3 computed" in said[-1]

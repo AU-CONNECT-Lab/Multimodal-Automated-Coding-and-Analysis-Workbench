@@ -230,6 +230,26 @@ def _status(layout, entry, key: str, outcome: Outcome, recording_ids: list[str])
     path.write_text(json.dumps(said, indent=1, default=str), encoding="utf-8")
 
 
+def analyses_run(config) -> list[dict]:
+    """Each analysis of the settings that has a table, with its settings and how many recordings it covers."""
+    from macaw.project.layout import layout_for
+    from macaw.project.segments import read_segments
+
+    layout = layout_for(config, create=False)
+    segmented = set(read_segments(config))
+    found = []
+    for entry in config.analysis:
+        status = read_status(layout, entry.name)
+        if status is None or not status.get("rows"):
+            continue
+        done = [rid for rid in status["recordings"] if rid not in status["waiting"] and rid not in {f["recording_id"] for f in status["failed"]}]
+        found.append({
+            "name": entry.name, "method": entry.method, "settings": entry.settings(), "recordings": len(done),
+            "segmented": bool(segmented & set(done)),
+        })
+    return found
+
+
 def read_status(layout, name: str) -> dict | None:
     path = status_path(layout, name)
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None

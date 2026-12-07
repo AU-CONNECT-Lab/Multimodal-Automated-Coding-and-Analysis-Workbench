@@ -138,13 +138,13 @@ def load_references() -> dict[str, dict]:
 def write_methods(
     manifest: FeatureManifest, config, out_dir: Path, *, scaled: tuple[int, int] | None = None, looked: dict | None = None,
     corrected: tuple[int, int] | None = None, drifted: tuple[int, int, int] | None = None, own: str = "",
-    short: tuple[int, int] | None = None, cut: dict | None = None,
+    short: tuple[int, int] | None = None, cut: dict | None = None, analyses: list[dict] | None = None,
 ) -> tuple[Path, Path]:
     references = load_references()
-    text, used = render(
-        describe(manifest, config, scaled=scaled, looked=looked, corrected=corrected, drifted=drifted, own=own, short=short, cut=cut),
-        references,
-    )
+    sections = describe(manifest, config, scaled=scaled, looked=looked, corrected=corrected, drifted=drifted, own=own, short=short, cut=cut)
+    if analyses:
+        sections["Analyses"] = [_analysis(found) for found in analyses]
+    text, used = render(sections, references)
     out_dir.mkdir(parents=True, exist_ok=True)
     methods = out_dir / METHODS_NAME
     methods.write_text(text, encoding="utf-8")
@@ -230,6 +230,18 @@ def _looked(found: dict) -> str:
             f"{found['drawn_wrong']} of them wrong."
         )
     return text
+
+
+def _analysis(found: dict) -> str:
+    """found: an analysis's entry and what its last run did, as macaw.analysis.run.analyses_run gives it."""
+    settings = found["settings"]
+    given = f", with {_listed([f'{key} {value}' for key, value in settings.items()])}" if settings else ""
+    within = " and within each of its named segments" if found["segmented"] else ""
+    each = "the recording" if found["recordings"] == 1 else f"each of the {_count(found['recordings'])} recordings"
+    return (
+        f"The index {found['name']} was computed for {each}{within} from the measures described above by "
+        f"{found['method']}, a function written for this study{given}."
+    )
 
 
 def _segments(found: dict) -> str:
