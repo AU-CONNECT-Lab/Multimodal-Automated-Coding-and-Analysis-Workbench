@@ -123,14 +123,13 @@ class Sources:
     def table(self, recording_id: str, name: str) -> pd.DataFrame:
         if name not in TABLE_KINDS:
             raise MacawError(f"there is no table {name}; the tables are {', '.join(TABLE_KINDS)}")
-        key = ("table", recording_id, TABLE_KINDS[name])
-        if key not in self._loaded:
+        built = ("built", recording_id, TABLE_KINDS[name])
+        if built not in self._loaded:
             from macaw.project.tables import BUILDERS
 
-            built = BUILDERS[TABLE_KINDS[name]](self.own(recording_id), [recording_id])
-            for inner, (frame, _, _) in built.items():
+            for inner, (frame, _, _) in BUILDERS[TABLE_KINDS[name]](self.own(recording_id), [recording_id]).items():
                 self._loaded[("table", recording_id, inner)] = frame
-            self._loaded[key] = pd.DataFrame()
+            self._loaded[built] = pd.DataFrame()
         return self._loaded.get(("table", recording_id, name), pd.DataFrame())
 
 

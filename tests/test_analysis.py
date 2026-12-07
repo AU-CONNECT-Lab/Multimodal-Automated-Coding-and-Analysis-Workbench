@@ -231,3 +231,20 @@ def test_the_page_lists_each_analysis_and_shows_its_table(project):
     assert "Open its dictionary" in table and "first half" in table and "'1'" in table
     tile = str(overview.analyses_tile(config))
     assert "1 of 1" in tile and "all up to date" in tile
+
+
+def test_a_table_named_as_its_group_is_read_and_a_segment_keeps_the_rows_starting_inside(project):
+    from macaw.analysis.data import RecordingData, Sources, Span
+    from macaw.store import _io
+    from macaw.turns.segmentation import TURN_SCHEMA, TURNS_NAME, TurnStructureExtractor
+
+    turns = pd.DataFrame({
+        "recording_id": "001", "subject_id": ["parent", "child", "parent"], "turn_index": [0, 0, 1], "t_start": [1.0, 4.5, 7.0],
+        "t_end": [4.0, 6.0, 9.0], "n_utterances": 1, "n_words": 3, "text": "hello there you", "within": False,
+    })
+    folder = project.layout.artifacts_dir("001", TurnStructureExtractor.name)
+    folder.mkdir(parents=True, exist_ok=True)
+    _io.write_file(turns, folder / TURNS_NAME, TURN_SCHEMA, "turns")
+    sources = Sources(project.path, ["001", "002"])
+    assert len(RecordingData(sources, Span("001", None, 0.0, 10.0)).table("turns")) == 3
+    assert RecordingData(sources, Span("001", "first half", 0.0, 5.0)).table("turns")["t_start"].tolist() == [1.0, 4.5]
