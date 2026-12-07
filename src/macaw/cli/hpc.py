@@ -48,11 +48,15 @@ def _echo_analyses(resolved) -> None:
     """Where nothing is left to run: the analyses that are not up to date."""
     if not resolved.analysis:
         return
-    from macaw.analysis.status import CURRENT, standing
+    from macaw.analysis.status import BROKEN, CURRENT, standing
 
-    behind = [entry["name"] for entry in standing(resolved) if entry["state"] != CURRENT]
+    found = standing(resolved)
+    behind = [f"{entry['name']} ({entry['state']})" for entry in found if entry["state"] not in (CURRENT, BROKEN)]
     if behind:
         typer.echo(f"analyses not up to date: {', '.join(behind)}; `macaw analyze` brings them up to date (in a short job, or where the results are)")
+    for entry in found:
+        if entry["state"] == BROKEN:
+            typer.echo(f"analysis {entry['name']} cannot run: {entry['why']}")
 
 
 @app.command("prefetch-models")

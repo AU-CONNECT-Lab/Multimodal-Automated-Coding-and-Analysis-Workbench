@@ -210,7 +210,10 @@ def test_the_arrays_run_each_recording_through_and_a_second_generate_finds_nothi
     again = invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
     assert "nothing left to run" in again and "not up to date" not in again
     (scripts / "count.py").write_text("def people(data):\n    return {'people': len(data.people) + 1}\n", encoding="utf-8")
-    assert "analyses not up to date: people" in invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
+    assert "analyses not up to date: people (changed)" in invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
+    (scripts / "count.py").write_text("def persons(data):\n    return None\n", encoding="utf-8")
+    gone = invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
+    assert "analysis people cannot run:" in gone and "not up to date" not in gone
 
 
 def test_prefetch_loads_each_model_once_into_the_shared_cache(project, monkeypatch):
