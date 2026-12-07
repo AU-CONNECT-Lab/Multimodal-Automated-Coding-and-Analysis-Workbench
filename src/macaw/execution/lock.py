@@ -1,4 +1,4 @@
-"""One `macaw run` per output directory at a time; the operating system drops the lock when the process ends."""
+"""One `macaw run` or `macaw analyze` per output directory at a time; the operating system drops the lock when the process ends."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ LOCK_NAME = ".macaw_run.lock"
 
 
 @contextmanager
-def run_lock(output_dir: Path):
+def run_lock(output_dir: Path, command: str = "macaw run"):
     path = Path(output_dir) / LOCK_NAME
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = open(path, "a+")
@@ -22,13 +22,13 @@ def run_lock(output_dir: Path):
             _acquire(handle)
         except OSError:
             handle.seek(0)
-            holder = handle.read().strip() or "another process"
+            holder = handle.read().strip() or "macaw process"
             raise MacawError(
-                f"another macaw run ({holder}) is writing to {output_dir}; wait for it to finish or stop it"
+                f"another {holder} is writing to {output_dir}; wait for it to finish or stop it"
             ) from None
         handle.seek(0)
         handle.truncate()
-        handle.write(f"pid {os.getpid()}")
+        handle.write(f"{command} (pid {os.getpid()})")
         handle.flush()
         yield
     finally:

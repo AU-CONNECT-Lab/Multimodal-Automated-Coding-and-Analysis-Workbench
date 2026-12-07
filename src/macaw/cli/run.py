@@ -104,13 +104,14 @@ def run(
     _qc_pages(resolved, recording_ids, report)
     write_status_table(config, resolved)
     make_copies(resolved, recording_ids)
-    _analyses(config, resolved, summary)
+    _analyses(config, resolved, summary, {"cli_overrides": overrides, "output_dir": output_dir, "work_dir": work_dir})
     if summary.n_failed:
         raise typer.Exit(code=1)
 
 
-def _analyses(config: Path, resolved, summary) -> None:
-    """The project's analyses brought up to date once nothing failed or waits for a person; macaw analyze otherwise."""
+def _analyses(config: Path, resolved, summary, overrides: dict | None = None) -> None:
+    """The project's analyses brought up to date once nothing failed or waits for a person; macaw analyze otherwise.
+    overrides: this run's flags besides the settings file, which the analyses read by too."""
     if not resolved.analysis:
         return
     if summary.n_failed or summary.waiting:
@@ -120,11 +121,11 @@ def _analyses(config: Path, resolved, summary) -> None:
     from macaw.cli.analyze import echo_outcomes, refresh_project_page
 
     try:
-        echo_outcomes(analyze(config))
-    except MacawError as error:
-        typer.echo(f"analyses not run: {error}")
+        echo_outcomes(analyze(config, overrides=overrides))
+    except Exception as error:
+        typer.echo(f"analyses not run: {error}; see `macaw analyze`")
         return
-    refresh_project_page(config)
+    refresh_project_page(config, overrides)
 
 
 def _echo_setup_notes(resolved, recording_ids: list[str]) -> None:

@@ -63,13 +63,13 @@ def analyze(
         raise typer.Exit(code=1)
 
 
-def refresh_project_page(config: Path) -> None:
+def refresh_project_page(config: Path, overrides: dict | None = None) -> None:
     """The QC page of the project, where one was written, again with where the analyses stand."""
     from macaw.cli.qc import write_project_page
     from macaw.project.layout import layout_for
     from macaw.config.loader import resolve_config
 
-    resolved = resolve_config(config)
+    resolved = resolve_config(config, **(overrides or {}))
     if not layout_for(resolved, create=False).qc_report_path().is_file():
         return
     try:

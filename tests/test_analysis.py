@@ -368,6 +368,118 @@ def test_on_the_whole_recording_a_table_keeps_rows_with_no_time(project):
     assert RecordingData(sources, Span("001", "first half", 0.0, 5.0)).table("warnings").empty
 
 
+def test_a_torn_part_file_or_a_read_that_now_fails_costs_only_that_part(project):
+    new_analysis(project)
+    analyze(project.path)
+    torn = next((project.layout.analysis_dir / ".parts" / "movement_sync").glob("001.json"))
+    torn.write_text('{"key": "', encoding="utf-8")
+    again = analyze(project.path)[0]
+    assert (again.computed, again.reused, again.failed) == (1, 2, [])
+    # a second camera with the same measure makes the wide table that 002's part read fail
+    rows = [
+        build_long_rows(
+            recording_id="002", source="motion.mea", scale=Scale.FRAME, subject_id="parent", camera=camera,
+            values=pd.DataFrame({"t_start": TIMES, "t_end": TIMES + 0.1, "motion_energy": np.sin(TIMES)}),
+        )
+        for camera in ("room", "door")
+    ]
+    write_long_table(concat_long_tables(rows), project.layout.long_table_path("002"))
+    project.path.write_text(project.path.read_text(encoding="utf-8") + "  - name: later\n    method: movement_sync.movement_sync\n    feature: motion_energy\n", encoding="utf-8")
+    first, later = analyze(project.path)
+    assert [failure["recording_id"] for failure in first.failed] == ["002"] and first.reused == 2 and later.table.is_file()
+
+
+def test_a_result_that_cannot_be_kept_fails_its_part_and_a_named_index_becomes_a_column(project):
+    project.scripts.mkdir()
+    (project.scripts / "mixed.py").write_text(
+        "import pandas as pd\n"
+        "def level(data):\n"
+        "    return pd.DataFrame({'level': [1, 'high'] if data.recording_id == '002' else [1, 2]})\n"
+        "def means(data):\n"
+        "    frames = data.features(['motion_energy'], scale='frame')\n"
+        "    return frames.groupby('subject_id')[['motion_energy']].mean()\n",
+        encoding="utf-8",
+    )
+    project.settings("analysis:\n  - name: level\n    method: mixed.level\n  - name: means\n    method: mixed.means\n")
+    level, means = analyze(project.path)
+    assert [(failure["recording_id"], "one kind" in failure["error"]) for failure in level.failed] == [("002", True)]
+    assert len(pd.read_csv(level.table)) == 4
+    table = pd.read_csv(means.table, dtype={"recording_id": str})
+    assert table.loc[table["segment"].isna(), ["recording_id", "subject_id"]].values.tolist() == [["001", "child"], ["001", "parent"], ["002", "child"], ["002", "parent"]]
+
+
+def test_every_analysis_is_checked_before_any_runs_and_unknown_recordings_and_reserved_arguments_are_refused(project):
+    project.scripts.mkdir()
+    (project.scripts / "two.py").write_text(
+        "def fine(data):\n    return {'n': 1}\n"
+        "def windowed(data, window_s):\n    return None\n"
+        "def correlate(data, method='pearson'):\n    return None\n",
+        encoding="utf-8",
+    )
+    project.settings("analysis:\n  - name: fine\n    method: two.fine\n  - name: windowed\n    method: two.windowed\n    windw_s: 3\n")
+    with pytest.raises(ConfigError, match="takes no windw_s"):
+        analyze(project.path)
+    assert not (project.layout.analysis_dir / "fine.csv").exists()
+    with pytest.raises(ConfigError, match="no recording 0001"):
+        analyze(project.path, ["0001"], ["fine"])
+    project.settings("  - name: correlate\n    method: two.correlate\n")
+    with pytest.raises(ConfigError, match="has an argument method"):
+        analyze(project.path, names=["correlate"])
+
+
+def test_the_methods_say_the_settings_the_table_was_made_with_and_count_a_recording_whose_segment_failed(project):
+    from macaw.analysis.run import analyses_run
+
+    project.scripts.mkdir()
+    (project.scripts / "some.py").write_text(
+        "def picky(data, level=1):\n    if data.segment:\n        raise ValueError('no')\n    return {'n': level}\n", encoding="utf-8"
+    )
+    project.settings("analysis:\n  - name: picky\n    method: some.picky\n    level: 2\n")
+    analyze(project.path)
+    project.path.write_text(project.path.read_text(encoding="utf-8").replace("level: 2", "level: 3"), encoding="utf-8")
+    found = analyses_run(resolve_config(project.path))
+    assert found == [{"name": "picky", "method": "some.picky", "settings": {"level": 2}, "recordings": 2, "segmented": False}]
+
+
+def test_a_run_given_another_output_folder_runs_the_analyses_there(project, monkeypatch, tmp_path):
+    import shutil
+
+    from macaw.cli import run as run_command
+
+    new_analysis(project)
+    elsewhere = tmp_path / "elsewhere"
+    shutil.copytree(project.layout.output_dir, elsewhere)
+    monkeypatch.setattr(run_command.typer, "echo", lambda *_: None)
+    config = resolve_config(project.path, output_dir=elsewhere)
+    run_command._analyses(project.path, config, SimpleNamespace(n_failed=0, waiting=[]), {"output_dir": elsewhere})
+    assert (elsewhere / "analysis" / "movement_sync.csv").is_file() and not (project.layout.analysis_dir / "movement_sync.csv").exists()
+
+
+def test_where_each_analysis_stands_notices_new_recordings_a_partial_run_and_new_warnings(project):
+    import os
+
+    from macaw.analysis.status import standing
+
+    new_analysis(project)
+    analyze(project.path, ["001"])
+    entry = standing(resolve_config(project.path))[0]
+    assert entry["state"] == "changed" and "1 of the 2 recordings" in entry["why"]
+    analyze(project.path)
+    folder = project.layout.qc_dir("001")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "warnings.json").write_text("[]", encoding="utf-8")
+    later = os.stat(project.path).st_mtime_ns + 10**9
+    os.utime(folder / "warnings.json", ns=(later, later))
+    assert standing(resolve_config(project.path))[0]["state"] == "changed"
+    analyze(project.path)
+    raw = project.path.parent / "raw" / "003"
+    raw.mkdir()
+    for who in ("parent", "child"):
+        (raw / f"003_{who}.wav").write_bytes(b"")
+    entry = standing(resolve_config(project.path))[0]
+    assert entry["state"] == "changed" and "recordings were added" in entry["why"]
+
+
 def test_tables_past_the_memory_budget_are_read_again_when_wanted(project, monkeypatch):
     from macaw.analysis import data
     from macaw.analysis.data import RecordingData, Sources, Span
