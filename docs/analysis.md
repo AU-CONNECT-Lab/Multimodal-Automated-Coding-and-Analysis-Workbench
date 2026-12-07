@@ -79,7 +79,7 @@ The function returns a table (a pandas `DataFrame`), a dictionary for a single r
 
 ## Results
 
-`analysis/<name>.csv` holds the rows of every recording and segment, and `analysis/<name>_dictionary.csv` and `.json` describe its columns: those a function described with `data.describe` in its own words, and the others as given by the function. An error on one recording or segment is reported with the line of the function's file it came from; the table still holds the other recordings, and `macaw analyze` ends with an error status.
+`analysis/<name>.csv` holds the rows of every recording and segment, and `analysis/<name>_dictionary.csv` and `.json` describe its columns: those a function described with `data.describe` in its own words, and the others as given by the function. An error on one recording or segment is reported with the line of the function's file it came from; the table still holds the other recordings, and `macaw analyze` ends with an error status. The project's page of the quality-control report lists each analysis with whether its table is up to date and every recording or segment it failed on, and `macaw analyze` writes that page again where one exists.
 
 A recording or segment is analysed again only where the entry's settings, the function's file or anything the function read has changed since; otherwise its earlier result is used. A change to another file that the function's file imports is not noticed: `macaw analyze --again` runs everything again. `macaw run` also brings the analyses up to date when it ends, once no step has failed and none waits for a person.
 

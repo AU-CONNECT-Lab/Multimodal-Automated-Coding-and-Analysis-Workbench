@@ -58,8 +58,24 @@ def analyze(
     names = [name.strip() for name in only.split(",") if name.strip()] if only else None
     outcomes = run_analyses(config, recording_ids, names, again=again)
     echo_outcomes(outcomes)
+    refresh_project_page(config)
     if any(outcome.failed for outcome in outcomes):
         raise typer.Exit(code=1)
+
+
+def refresh_project_page(config: Path) -> None:
+    """The QC page of the project, where one was written, again with where the analyses stand."""
+    from macaw.cli.qc import write_project_page
+    from macaw.project.layout import layout_for
+    from macaw.config.loader import resolve_config
+
+    resolved = resolve_config(config)
+    if not layout_for(resolved, create=False).qc_report_path().is_file():
+        return
+    try:
+        typer.echo(f"qc page {write_project_page(resolved, {})}")
+    except Exception as error:
+        typer.echo(f"note: the project's QC page was not written again ({type(error).__name__}: {error}); try `macaw qc --report`", err=True)
 
 
 def echo_outcomes(outcomes) -> None:

@@ -1103,6 +1103,18 @@ def _stamps(layout, recording_id: str) -> list[Path]:
     return list(layout.completion_path(recording_id, "x").parent.glob("*.key"))
 
 
+def _analyses(config: MacawConfig, links: dict[str, str]) -> list[dict]:
+    """Each analysis of the settings with where it stands, and each recording or segment it failed on with why."""
+    if not config.analysis:
+        return []
+    from macaw.analysis.status import standing
+
+    return [
+        {**entry, "failed": [{**failure, "href": links.get(failure["recording_id"])} for failure in entry["failed"]]}
+        for entry in standing(config)
+    ]
+
+
 def write_project_report(config: MacawConfig, pages: dict[str, tuple[Path, dict]]) -> Path:
     layout = layout_for(config, create=False)
     page = layout.qc_report_path()
@@ -1111,12 +1123,14 @@ def write_project_report(config: MacawConfig, pages: dict[str, tuple[Path, dict]
         for recording_id, (path, summary) in sorted(pages.items())
     ]
     rates = _frame_rates(config, sorted(pages))
+    analyses = _analyses(config, {rid: _href(path, page) for rid, (path, _) in pages.items()})
     context = _base(
         f"QC {config.project.name}", f"Quality review: {config.project.name}", f"{len(rows)} recording(s)",
-        [("Recordings", "Recordings")] + ([("Rates", "Frame rates")] if rates else []),
+        [("Recordings", "Recordings")] + ([("Rates", "Frame rates")] if rates else []) + ([("Analyses", "Analyses")] if analyses else []),
     )
     context["recordings"] = rows
     context["frame_rates"] = rates
+    context["analyses"] = analyses
     context["common_rate"] = _common_rate([float(row["fps"]) for row in rates]) if rates else None
     page.parent.mkdir(parents=True, exist_ok=True)
     page.write_text(_environment().get_template("project.html.j2").render(**context), encoding="utf-8")

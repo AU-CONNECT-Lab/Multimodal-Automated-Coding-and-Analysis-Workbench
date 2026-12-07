@@ -272,3 +272,18 @@ def test_a_sequence_of_codes_starts_at_the_segment_and_leaves_cut_cells_without_
     assert part.sequence("speech").empty
     with pytest.raises(Exception, match="no sequence of words"):
         part.sequence("words")
+
+
+def test_the_projects_qc_page_says_where_each_analysis_stands_and_what_failed(project):
+    from macaw.qc.report import write_project_report
+
+    project.scripts.mkdir()
+    (project.scripts / "fails.py").write_text(
+        "def picky(data):\n    if data.recording_id == '002':\n        raise ValueError('a <bad> value')\n    return {'n': 1}\n",
+        encoding="utf-8",
+    )
+    project.settings("analysis:\n  - name: picky\n    method: fails.picky\n")
+    analyze(project.path)
+    page = write_project_report(resolve_config(project.path), {}).read_text(encoding="utf-8")
+    assert 'id="Analyses"' in page and "fails.picky" in page
+    assert "002: ValueError: a &lt;bad&gt; value (line 3 of fails.py)" in page and "failed" in page

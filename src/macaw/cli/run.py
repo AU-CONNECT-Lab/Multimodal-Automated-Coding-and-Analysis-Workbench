@@ -117,12 +117,14 @@ def _analyses(config: Path, resolved, summary) -> None:
         typer.echo("analyses not run while steps failed or wait for a person; run `macaw analyze` once they are done")
         return
     from macaw.analysis.run import analyze
-    from macaw.cli.analyze import echo_outcomes
+    from macaw.cli.analyze import echo_outcomes, refresh_project_page
 
     try:
         echo_outcomes(analyze(config))
     except MacawError as error:
         typer.echo(f"analyses not run: {error}")
+        return
+    refresh_project_page(config)
 
 
 def _echo_setup_notes(resolved, recording_ids: list[str]) -> None:

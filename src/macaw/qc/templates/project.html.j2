@@ -26,4 +26,19 @@
   </tbody>
 </table>
 {% endif %}
+{% if analyses %}
+<h2 id="Analyses">Analyses</h2>
+<p class="desc">The project's own analyses (macaw analyze) and whether each table is up to date; a recording or segment an analysis failed on has no rows in its table.</p>
+<table class="flat">
+  <thead><tr><th>Analysis</th><th>Function</th><th>State</th><th class="num">Rows</th><th>Failed on</th></tr></thead>
+  <tbody>
+  {%- for entry in analyses %}
+  <tr><td>{{ entry.name }}</td><td><code>{{ entry.method }}</code></td>
+    <td>{% if entry.state == "current" %}{{ entry.state }}{% elif entry.state in ("failed", "cannot run") %}<span class="bad">{{ entry.state }}</span>{% else %}<span class="warn">{{ entry.state }}</span>{% endif %}: {{ entry.why }}</td>
+    <td class="num">{{ entry.rows if entry.rows is not none else "" }}</td>
+    <td>{%- for failure in entry.failed %}{% if not loop.first %}<br>{% endif %}{% if failure.href %}<a href="{{ failure.href }}">{{ failure.recording_id }}</a>{% else %}{{ failure.recording_id }}{% endif %}{% if failure.segment %}, {{ failure.segment }}{% endif %}: {{ failure.error }}{%- endfor %}</td></tr>
+  {%- endfor %}
+  </tbody>
+</table>
+{% endif %}
 {% endblock %}
