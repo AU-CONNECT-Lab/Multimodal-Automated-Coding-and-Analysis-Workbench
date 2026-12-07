@@ -480,6 +480,41 @@ def test_where_each_analysis_stands_notices_new_recordings_a_partial_run_and_new
     assert entry["state"] == "changed" and "recordings were added" in entry["why"]
 
 
+def test_analyses_wait_for_a_run_writing_the_same_results_and_the_page_says_so(project):
+    from macaw.exceptions import MacawError
+    from macaw.execution.lock import run_lock
+    from macaw.interface.pages import analysis
+
+    new_analysis(project)
+    with run_lock(project.layout.output_dir):
+        with pytest.raises(MacawError, match="another macaw run"):
+            analyze(project.path)
+    busy = SimpleNamespace(process=SimpleNamespace(poll=lambda: None))
+    monkey = {str(project.path): busy}
+    from macaw.interface.pages import run as run_page
+
+    original = dict(run_page._CURRENT)
+    run_page._CURRENT.update(monkey)
+    try:
+        assert "A run is going" in str(analysis.start(project.path))
+    finally:
+        run_page._CURRENT.clear()
+        run_page._CURRENT.update(original)
+
+
+def test_the_page_keeps_leading_zeros_and_the_tile_counts_an_analysis_that_cannot_run(project):
+    from macaw.analysis.status import standing
+    from macaw.interface.pages import analysis, overview
+
+    new_analysis(project)
+    analyze(project.path)
+    project.settings("  - name: gone\n    method: missing.function\n")
+    config = resolve_config(project.path)
+    table = str(analysis.shown_table(standing(config)[0]))
+    assert "Td('001'), Td('001')" in table
+    assert "1 cannot run" in str(overview.analyses_tile(config))
+
+
 def test_tables_past_the_memory_budget_are_read_again_when_wanted(project, monkeypatch):
     from macaw.analysis import data
     from macaw.analysis.data import RecordingData, Sources, Span

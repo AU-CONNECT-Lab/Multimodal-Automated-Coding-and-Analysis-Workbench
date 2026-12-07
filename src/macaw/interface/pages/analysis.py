@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +20,8 @@ SHOWN_ROWS = 200
 PILLS = {"current": "ok", "changed": "warn", "failed": "bad", "cannot run": "bad", "not run": "info"}
 # the macaw analyze started from this window, per project
 _STARTED: dict[str, cli_bridge.LaunchedCommand] = {}
+# two clicks at once start one
+_STARTING = threading.Lock()
 
 
 def layout(config_path: Path):
@@ -70,7 +73,9 @@ def shown_table(entry: dict | None):
     if entry is None or entry["rows"] is None or not Path(entry["table"]).is_file():
         return ui.empty("No table yet: run the analyses.")
     path = Path(entry["table"])
-    frame = pd.read_csv(path, dtype={"recording_id": str}, nrows=SHOWN_ROWS)
+    from macaw.analysis.run import IDENTITY
+
+    frame = pd.read_csv(path, dtype={column: str for column in IDENTITY}, nrows=SHOWN_ROWS)
     numeric = {column for column in frame.columns if pd.api.types.is_float_dtype(frame[column])}
     cells = [[_cell(value) for value in row] for row in frame.itertuples(index=False)]
     dictionary = path.with_name(f"{path.stem}_dictionary.csv")
@@ -107,23 +112,36 @@ def progress(config_path: Path):
     if started is None:
         return None
     code = cli_bridge.exit_code(started)
-    state = ui.pill("running", "warn") if code is None else ui.pill("finished" if code == 0 else f"stopped, exit {code}", "ok" if code == 0 else "bad")
+    said = cli_bridge.tail_log(started.log_path, n_lines=100_000)
+    lines = said[-30:]
+    if code is None:
+        state = ui.pill("running", "warn")
+    elif code == 0:
+        state = ui.pill("finished", "ok")
+    elif any(" failed on " in line for line in said):
+        state = ui.pill("finished, some parts failed", "bad")
+    else:
+        state = ui.pill(f"stopped, exit {code}", "bad")
     return html.Div([
         html.P([state, f" started {started.started_at}"]), ui.command(started.argv),
-        html.Pre("\n".join(cli_bridge.tail_log(started.log_path, n_lines=30)) or "(no output yet)", className="log"),
+        html.Pre("\n".join(lines) or "(no output yet)", className="log"),
     ])
 
 
 def start(config_path: Path):
     """macaw analyze in the background, its output to a log the page shows; one at a time."""
-    key = str(config_path)
-    if key in _STARTED and cli_bridge.is_running(_STARTED[key]):
-        return ui.note("The analyses are still running.", "warn")
+    from macaw.interface.pages.run import _CURRENT
     from macaw.project.layout import layout_for
 
-    argv = cli_bridge.build_command(["analyze"], config_path=config_path)
-    log = layout_for(resolve_config(config_path), create=False).work_dir / "gui" / f"analyze_{datetime.now():%Y%m%d-%H%M%S}.log"
-    _STARTED[key] = cli_bridge.launch(argv, log, cwd=config_path.parent)
+    key = str(config_path)
+    with _STARTING:
+        if key in _STARTED and cli_bridge.is_running(_STARTED[key]):
+            return ui.note("The analyses are still running.", "warn")
+        if key in _CURRENT and cli_bridge.is_running(_CURRENT[key]):
+            return ui.note("A run is going on the Run page; when it ends it brings the analyses up to date itself.", "warn")
+        argv = cli_bridge.build_command(["analyze"], config_path=config_path)
+        log = layout_for(resolve_config(config_path), create=False).work_dir / "gui" / f"analyze_{datetime.now():%Y%m%d-%H%M%S-%f}.log"
+        _STARTED[key] = cli_bridge.launch(argv, log, cwd=config_path.parent)
     return None
 
 

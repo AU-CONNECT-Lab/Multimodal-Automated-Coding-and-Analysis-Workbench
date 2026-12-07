@@ -127,13 +127,17 @@ def analyses_tile(config) -> list:
     """Only where the settings list analyses: how many of their tables are up to date."""
     if not config.analysis:
         return []
-    from macaw.analysis.status import CURRENT, FAILED, standing
+    from macaw.analysis.status import BROKEN, CURRENT, FAILED, standing
 
     found = standing(config)
     current = sum(entry["state"] == CURRENT for entry in found)
     failed = sum(entry["state"] == FAILED for entry in found)
-    sub = f"{failed} failed somewhere" if failed else ("all up to date" if current == len(found) else f"{len(found) - current} to run again")
-    return [_tile("Analyses", f"{current} of {len(found)}", sub, analysis.PATH, "Analysis", "bad" if failed else "", meter=current / len(found))]
+    broken = sum(entry["state"] == BROKEN for entry in found)
+    if broken or failed:
+        sub = ", ".join([*([f"{broken} cannot run"] if broken else []), *([f"{failed} failed somewhere"] if failed else [])])
+    else:
+        sub = "all up to date" if current == len(found) else f"{len(found) - current} to run again"
+    return [_tile("Analyses", f"{current} of {len(found)}", sub, analysis.PATH, "Analysis", "bad" if failed or broken else "", meter=current / len(found))]
 
 
 def setup_message(found: Standing):

@@ -229,6 +229,10 @@ def register(app, config_path: Path) -> None:
             return ui.card("Preview", ui.output(*cli_bridge.run_now([*argv, "--dry-run"], cwd=config_path.parent)))
         if current is not None and cli_bridge.is_running(current):
             return ui.note("A run is still going; stop it first.", "warn")
+        from macaw.interface.pages.analysis import _STARTED
+
+        if key in _STARTED and cli_bridge.is_running(_STARTED[key]):
+            return ui.note("The analyses are running on the Analysis page; start the run when they are done.", "warn")
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         log = layout_for(config, create=False).work_dir / "gui" / f"run_{stamp}.log"
         _CURRENT[key] = cli_bridge.launch(argv, log, cwd=config_path.parent)
