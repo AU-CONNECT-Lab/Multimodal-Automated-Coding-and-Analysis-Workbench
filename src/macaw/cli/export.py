@@ -580,46 +580,20 @@ def _export_sequence(config_path: Path, layout, recording_ids: list[str], step: 
 
 def _export_talk_sequence(config_path: Path, layout, recording_ids: list[str], of: str, step: float, out: Path | None) -> None:
     """Talk resampled over the whole task window, so silence before the first word counts too."""
-    from macaw.extractors.audio.content.asr import TRANSCRIPT_NAME, ASRExtractor, read_transcript
+    from macaw.extractors.audio.content.asr import TRANSCRIPT_NAME, ASRExtractor
     from macaw.extractors.prep import load_prep
-    from macaw.turns.segmentation import TURNS_NAME, TurnStructureExtractor, floor_turns, read_turns
+    from macaw.turns.segmentation import TURNS_NAME, TurnStructureExtractor
 
-    source, name, read = (
-        (ASRExtractor.name, TRANSCRIPT_NAME, read_transcript) if of == "speech"
-        else (TurnStructureExtractor.name, TURNS_NAME, read_turns)
-    )
+    source, name = (ASRExtractor.name, TRANSCRIPT_NAME) if of == "speech" else (TurnStructureExtractor.name, TURNS_NAME)
     pieces = []
     for recording_id in recording_ids:
         # each recording's talk by its own settings: its setup, segment and text
         config = resolve_config(config_path, recording_id=recording_id)
-        path = layout.artifacts_dir(recording_id, source) / name
-        if not path.is_file():
+        if not (layout.artifacts_dir(recording_id, source) / name).is_file():
             logger.warning("%s: no %s output, left out", recording_id, source)
             continue
-        table = read(path)
-        if of == "speech":
-            # on a shared microphone the voices say when each person talked, overlaps included
-            from macaw.extractors.audio.content.asr import load_words
-            from macaw.turns.talk import talk_spans, voices_time_talk
-
-            words = load_words(config, recording_id) if voices_time_talk(config, recording_id) else None
-            table = talk_spans(config, recording_id, table, words)[0]
-        else:
-            table = floor_turns(table)
-        table["recording_id"] = recording_id
-        intervals = speaking_intervals(table) if of == "speech" else floor_intervals(table)
         prep = load_prep(config, recording_id)
-        subjects = [subject.subject_id for subject in build_recording(recording_id, config).subjects]
-        series = to_state_sequence(
-            intervals, step_s=step, state_column="label",
-            series_columns=("subject_id",) if of == "speech" else ("series",),
-            t_start=prep.t_origin_s, t_end=prep.t_origin_s + prep.duration_s, cuts=prep.cuts,
-        )
-        if of == "speech":
-            grid = state_grid(prep.t_origin_s, prep.t_origin_s + prep.duration_s, step)
-            hidden = cut_cells(prep.t_origin_s, step, len(grid), prep.cuts)
-            series = _with_silent_people(series, subjects, recording_id, grid, hidden)
-        pieces.append(series)
+        pieces.append(talk_sequence(config, recording_id, of, step, prep.t_origin_s, prep.t_origin_s + prep.duration_s, prep.cuts))
     if not pieces:
         raise MacawError(f"No {source} output to export. Run it first.")
     sequence = pd.concat(pieces, ignore_index=True)
@@ -627,6 +601,41 @@ def _export_talk_sequence(config_path: Path, layout, recording_ids: list[str], o
     export_state_sequence(sequence, out)
     logger.info("%d steps of %.3f s", len(sequence), step)
     typer.echo(str(out))
+
+
+def talk_sequence(config, recording_id: str, of: str, step: float, start: float, end: float, cuts) -> pd.DataFrame | None:
+    """One recording's speech (a series per person) or floor on a grid from start to end; None before its step has run."""
+    from macaw.extractors.audio.content.asr import TRANSCRIPT_NAME, ASRExtractor, read_transcript
+    from macaw.turns.segmentation import TURNS_NAME, TurnStructureExtractor, floor_turns, read_turns
+
+    source, name, read = (
+        (ASRExtractor.name, TRANSCRIPT_NAME, read_transcript) if of == "speech"
+        else (TurnStructureExtractor.name, TURNS_NAME, read_turns)
+    )
+    path = layout_for(config, create=False).artifacts_dir(recording_id, source) / name
+    if not path.is_file():
+        return None
+    table = read(path)
+    if of == "speech":
+        # on a shared microphone the voices say when each person talked, overlaps included
+        from macaw.extractors.audio.content.asr import load_words
+        from macaw.turns.talk import talk_spans, voices_time_talk
+
+        words = load_words(config, recording_id) if voices_time_talk(config, recording_id) else None
+        table = talk_spans(config, recording_id, table, words)[0]
+    else:
+        table = floor_turns(table)
+    table["recording_id"] = recording_id
+    intervals = speaking_intervals(table) if of == "speech" else floor_intervals(table)
+    series = to_state_sequence(
+        intervals, step_s=step, state_column="label", series_columns=("subject_id",) if of == "speech" else ("series",),
+        t_start=start, t_end=end, cuts=cuts,
+    )
+    if of == "speech":
+        subjects = [subject.subject_id for subject in build_recording(recording_id, config).subjects]
+        grid = state_grid(start, end, step)
+        series = _with_silent_people(series, subjects, recording_id, grid, cut_cells(start, step, len(grid), cuts))
+    return series
 
 
 def _with_silent_people(sequence: pd.DataFrame, subjects: list[str], recording_id: str, grid, hidden=None) -> pd.DataFrame:

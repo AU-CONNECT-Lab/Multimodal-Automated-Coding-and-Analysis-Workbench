@@ -58,6 +58,9 @@ The function's first argument holds one recording, or one named segment of it:
 `data.table(name)`
 : One of the tables `macaw export -f` writes in a folder: `utterances`, `words`, `dropped`, `embeddings`, `turns`, `transitions`, `talk`, `voices`, `samples`, `units`, `warnings`, `candidates` or `marks`.
 
+`data.sequence(of, step_s)`
+: A state for each series on a grid of `step_s` seconds (1 s unless given) from the start of the span, as `macaw export -f sequence` gives it: `speech`, one series per participant, speaking or `none`; `floor`, whose turn it is or `overlap`; or `codes`, one series per participant and tier, the code covering most of each step. A step at least half in a stretch cut out has no state.
+
 `data.recording_id`, `data.segment`, `data.entities`, `data.people`
 : The recording, the named segment (`None` for the whole recording), the entities read from the recording's name (`group_id`, `session_id`, `task`, `run`) and the participants.
 
@@ -70,7 +73,7 @@ The function's first argument holds one recording, or one named segment of it:
 `data.describe(column, meaning, unit)`
 : Says what a column of the result means, for the data dictionary.
 
-Within a named segment, the measures are the segment's own summaries and the frames, events and windows that start inside it; codes are cut at the segment's edges; and a table keeps the rows that start inside it.
+Within a named segment, the measures are the segment's own summaries and the frames, events and windows that start inside it; codes are cut at the segment's edges; a table keeps the rows that start inside it; and a sequence starts at the segment's start.
 
 The function returns a table (a pandas `DataFrame`), a dictionary for a single row, or `None` for no rows. MACAW places `recording_id`, `group_id`, `session_id`, `task`, `run` and `segment` in front of the result, so the result does not use these names itself.
 

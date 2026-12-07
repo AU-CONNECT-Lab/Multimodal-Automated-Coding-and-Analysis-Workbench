@@ -248,3 +248,27 @@ def test_a_table_named_as_its_group_is_read_and_a_segment_keeps_the_rows_startin
     sources = Sources(project.path, ["001", "002"])
     assert len(RecordingData(sources, Span("001", None, 0.0, 10.0)).table("turns")) == 3
     assert RecordingData(sources, Span("001", "first half", 0.0, 5.0)).table("turns")["t_start"].tolist() == [1.0, 4.5]
+
+
+def test_a_sequence_of_codes_starts_at_the_segment_and_leaves_cut_cells_without_a_state(project):
+    from macaw.analysis.data import RecordingData, Sources, Span
+    from macaw.store.annotations import write_annotations
+    from macaw.store.schema import ANNOTATION_SCHEMA, coerce_frame
+
+    rows = pd.DataFrame({
+        "recording_id": "001", "subject_id": "child", "tier": "affect", "t_start": [0.5, 3.0], "t_end": [2.5, 4.0],
+        "label": ["happy", "upset"], "annotator": "ann", "layer": "C", "abstained": False, "needs_review": False,
+        "group_id": "001", "session_id": None, "task": None, "run": None, "confidence": np.nan, "execution_id": "x", "config_hash": "x",
+    })
+    write_annotations(coerce_frame(rows, ANNOTATION_SCHEMA, "annotations"), project.layout.step_annotations_path("001", "coding.import"))
+    sources = Sources(project.path, ["001", "002"])
+    part = RecordingData(sources, Span("001", "first half", 0.0, 5.0))
+    found = part.sequence("codes")
+    assert found["t"].tolist() == [0.0, 1.0, 2.0, 3.0, 4.0] and found["state"].tolist() == ["happy", "happy", "happy", "upset", "none"]
+    assert set(found["series"]) == {"child|affect"} and part.reads[-1].what == "sequence"
+    sources._loaded[("cuts", "001")] = [(1.0, 2.6)]
+    cut = RecordingData(sources, Span("001", "first half", 0.0, 5.0)).sequence("codes")["state"]
+    assert cut[0] == "happy" and cut[1:3].isna().all() and cut[3] == "upset"
+    assert part.sequence("speech").empty
+    with pytest.raises(Exception, match="no sequence of words"):
+        part.sequence("words")

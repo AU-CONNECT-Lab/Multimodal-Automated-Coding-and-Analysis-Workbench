@@ -21,6 +21,7 @@ TABLE_KINDS = {
     "warnings": "warnings", "candidates": "warnings",
     "marks": "marks",
 }
+SEQUENCES = ("speech", "floor", "codes")
 # the column a table's rows are placed in time by, the first of these it has
 _TIME_COLUMNS = ("t_start", "start_s", "t", "next_start")
 
@@ -232,6 +233,31 @@ class RecordingData:
             values = pd.to_numeric(frame[column], errors="coerce").to_numpy(dtype=float)
             frame = frame[(values >= self.start_s) & (values < self.end_s)]
         return self._noted("table", {"name": name}, frame.reset_index(drop=True))
+
+    def sequence(self, of: str = "speech", step_s: float = 1.0) -> pd.DataFrame:
+        """A state per series on a grid of step_s from the span's start, as `macaw export -f sequence` gives it: speech (a
+        series per person, speaking or none), floor (whose turn, or overlap) or codes (a series per person and tier); a
+        cell at least half cut out has no state."""
+        if of not in SEQUENCES:
+            raise MacawError(f"there is no sequence of {of}; there are {', '.join(SEQUENCES)}")
+        if step_s <= 0:
+            raise MacawError(f"step_s {step_s:g} has to be above 0")
+        cuts = self.cuts
+        if of == "codes":
+            from macaw.store.sequence import to_state_sequence
+
+            found = to_state_sequence(
+                self.sources.codes(self.recording_id).assign(recording_id=self.recording_id), step_s=step_s,
+                t_start=self.start_s, t_end=self.end_s, cuts=cuts,
+            )
+        else:
+            from macaw.cli.export import talk_sequence
+
+            found = talk_sequence(self.sources.own(self.recording_id), self.recording_id, of, step_s, self.start_s, self.end_s, cuts)
+        from macaw.store.sequence import SEQUENCE_COLUMNS
+
+        frame = pd.DataFrame(columns=list(SEQUENCE_COLUMNS)) if found is None else found.reset_index(drop=True)
+        return self._noted("sequence", {"of": of, "step_s": step_s}, frame)
 
     def others(self) -> Iterator[RecordingData]:
         """The project's other recordings, for a control such as pairs of people never recorded together: in a segment,
