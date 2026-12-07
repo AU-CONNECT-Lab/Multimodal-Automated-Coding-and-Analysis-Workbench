@@ -64,7 +64,7 @@ def export(
     of: str = typer.Option(
         "speech", "--of",
         help="Sequence format only: speech (one speaking/none series per person), floor (whose turn, or overlap) "
-        "or annotations.",
+        "or annotations (a series per person, tier and coder).",
     ),
     hide: str = typer.Option(
         "faces", "--hide",
@@ -131,7 +131,7 @@ def export(
     out.parent.mkdir(parents=True, exist_ok=True)
     units = resolved.project.units
     specs = {str(rid): recording_specs(layout, str(rid)) for rid in table["recording_id"].dropna().unique()}
-    table = _in_project_units(config, units, layout, table, out.parent, specs)
+    table = _in_project_units(_resolver(config), units, layout, table, out.parent, specs)
     exported = to_wide(table) if wide else with_segment(table)
     if format_ == "csv":
         exported.to_csv(out, index=False, encoding="utf-8")
@@ -149,17 +149,23 @@ def export(
         typer.echo(str(path))
 
 
-def recording_rows(config_path: Path, recording_id: str) -> pd.DataFrame:
+def recording_rows(config_path: Path, recording_id: str, resolve=None) -> pd.DataFrame:
     """One recording's measures as the export gives them, in its long layout: the whole recording's rows and each segment's,
-    with pixel and metre measures also in the project's unit; no rows where it has none yet."""
-    resolved = resolve_config(config_path)
+    with pixel and metre measures also in the project's unit; no rows where it has none yet. resolve(recording_id=None)
+    gives the settings, where a command's own flags change them."""
+    resolve = resolve or _resolver(config_path)
+    resolved = resolve()
     layout = layout_for(resolved, create=False)
     path = layout.long_table_path(recording_id)
     if not path.exists():
         return with_segment(concat_long_tables([]))
     table = _whole_and_segments(resolved, recording_id, read_long_table(path), None)
     specs = {recording_id: recording_specs(layout, recording_id)}
-    return _in_project_units(config_path, resolved.project.units, layout, table, None, specs)
+    return _in_project_units(resolve, resolved.project.units, layout, table, None, specs)
+
+
+def _resolver(config_path: Path):
+    return lambda recording_id=None: resolve_config(config_path, recording_id=recording_id)
 
 
 def _whole_and_segments(config, recording_id: str, rows: pd.DataFrame, scale: str | None) -> pd.DataFrame:
@@ -177,9 +183,10 @@ def _whole_and_segments(config, recording_id: str, rows: pd.DataFrame, scale: st
     return with_segment(pd.concat([with_segment(whole), parts], ignore_index=True))
 
 
-def _in_project_units(config_path: Path, units: str, layout, table: pd.DataFrame, out_dir: Path | None, specs: dict) -> pd.DataFrame:
+def _in_project_units(resolve, units: str, layout, table: pd.DataFrame, out_dir: Path | None, specs: dict) -> pd.DataFrame:
     """Features in metres again in the project's unit, and pixel features too for each recording with a scale;
-    scale.csv in out_dir, where one is given, says which scale. specs holds each recording's own feature specs."""
+    scale.csv in out_dir, where one is given, says which scale. specs holds each recording's own feature specs;
+    resolve(recording_id) gives a recording's settings."""
     from macaw.project.room import CM_PER_UNIT
     from macaw.project.scale import DEPTH_NOTE, converts, holds_on, pixel_power, recording_scale, suffix, unit_rows, unusable
     from macaw.qc.checks import RecordingResults
@@ -190,7 +197,7 @@ def _in_project_units(config_path: Path, units: str, layout, table: pd.DataFrame
         features = {name: spec.unit for name, spec in specs.get(recording_id, {}).items()}
         if not features:
             continue
-        own = resolve_config(config_path, recording_id=recording_id)
+        own = resolve(recording_id)
         scale = recording_scale(own, layout, recording_id)
         keypoints = RecordingResults(layout, recording_id).keypoints() if scale is not None else None
         problem = unusable(scale, own, recording_id, keypoints) if scale is not None else None
@@ -396,7 +403,7 @@ def _export_signals(config_path: Path, resolved, layout, recording_ids: list[str
         rows = read_long_table(path, scale=Scale.FRAME) if path.exists() else concat_long_tables([])
         specs = {recording_id: recording_specs(layout, recording_id)}
         if not rows.empty:
-            rows = _in_project_units(config_path, units, layout, rows, directory, specs)
+            rows = _in_project_units(_resolver(config_path), units, layout, rows, directory, specs)
         for item in files:
             clock = ready_clock(own, recording_id, item)
             try:

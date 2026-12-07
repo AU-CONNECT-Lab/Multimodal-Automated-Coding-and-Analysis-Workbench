@@ -18,7 +18,8 @@ SPEAKING_STATE = "speaking"
 OVERLAP_STATE = "overlap"
 SEQUENCE_COLUMNS = ("recording_id", "series", "t", "state")
 JOINT_COLUMNS = ("recording_id", "t", "state")
-DEFAULT_SERIES_COLUMNS = ("subject_id", "tier")
+# a coder of its own makes a series of its own, so two coders of one tier are never mixed in a cell
+DEFAULT_SERIES_COLUMNS = ("subject_id", "tier", "annotator")
 
 
 def _empty(columns: Sequence[str]) -> pd.DataFrame:

@@ -153,14 +153,28 @@ def test_two_entries_of_one_name_and_a_method_that_is_no_function_are_refused(pr
         analyze(project.path)
 
 
+def write_codes(project, rid: str, rows: list[tuple]) -> None:
+    from macaw.store.annotations import write_annotations
+    from macaw.store.schema import ANNOTATION_SCHEMA, coerce_frame
+
+    frame = pd.DataFrame(rows, columns=["t_start", "t_end", "label", "annotator"]).assign(
+        recording_id=rid, subject_id="child", tier="affect", layer="C", abstained=False, needs_review=False, group_id=rid,
+        session_id=None, task=None, run=None, confidence=np.nan, execution_id="x", config_hash="x",
+    )
+    write_annotations(coerce_frame(frame, ANNOTATION_SCHEMA, "annotations"), project.layout.step_annotations_path(rid, "coding.import"))
+
+
 def test_a_segment_reads_its_own_frames_and_codes_cut_at_its_edges(project):
     from macaw.analysis.data import RecordingData, Sources, Span
 
+    write_codes(project, "001", [(0.5, 2.5, "happy", "ann"), (4.0, 7.0, "upset", "ann"), (8.0, 9.0, "happy", "ann")])
     sources = Sources(project.path, ["001", "002"])
     part = RecordingData(sources, Span("001", "first half", 0.0, 5.0))
     frames = part.features(["motion_energy"], scale="frame")
     assert frames["t_start"].max() < 5.0 and len(frames) == 100 and set(frames["segment"]) == {"first half"}
-    assert part.codes().empty and [read.what for read in part.reads] == ["features", "codes"]
+    codes = part.codes()
+    assert codes[["t_start", "t_end", "label"]].values.tolist() == [[0.5, 2.5, "happy"], [4.0, 5.0, "upset"]]
+    assert [read.what for read in part.reads] == ["context", "features", "codes"]
 
 
 def test_the_methods_name_each_analysis_its_function_and_settings(project):
@@ -252,21 +266,14 @@ def test_a_table_named_as_its_group_is_read_and_a_segment_keeps_the_rows_startin
 
 def test_a_sequence_of_codes_starts_at_the_segment_and_leaves_cut_cells_without_a_state(project):
     from macaw.analysis.data import RecordingData, Sources, Span
-    from macaw.store.annotations import write_annotations
-    from macaw.store.schema import ANNOTATION_SCHEMA, coerce_frame
 
-    rows = pd.DataFrame({
-        "recording_id": "001", "subject_id": "child", "tier": "affect", "t_start": [0.5, 3.0], "t_end": [2.5, 4.0],
-        "label": ["happy", "upset"], "annotator": "ann", "layer": "C", "abstained": False, "needs_review": False,
-        "group_id": "001", "session_id": None, "task": None, "run": None, "confidence": np.nan, "execution_id": "x", "config_hash": "x",
-    })
-    write_annotations(coerce_frame(rows, ANNOTATION_SCHEMA, "annotations"), project.layout.step_annotations_path("001", "coding.import"))
+    write_codes(project, "001", [(0.5, 2.5, "happy", "ann"), (3.0, 4.0, "upset", "ann")])
     sources = Sources(project.path, ["001", "002"])
     part = RecordingData(sources, Span("001", "first half", 0.0, 5.0))
     found = part.sequence("codes")
     assert found["t"].tolist() == [0.0, 1.0, 2.0, 3.0, 4.0] and found["state"].tolist() == ["happy", "happy", "happy", "upset", "none"]
-    assert set(found["series"]) == {"child|affect"} and part.reads[-1].what == "sequence"
-    sources._loaded[("cuts", "001")] = [(1.0, 2.6)]
+    assert set(found["series"]) == {"child|affect|ann"} and part.reads[-1].what == "sequence"
+    sources._small[("cuts", "001")] = [(1.0, 2.6)]
     cut = RecordingData(sources, Span("001", "first half", 0.0, 5.0)).sequence("codes")["state"]
     assert cut[0] == "happy" and cut[1:3].isna().all() and cut[3] == "upset"
     assert part.sequence("speech").empty
@@ -302,3 +309,72 @@ def test_the_page_runs_the_analyses_in_the_background_and_shows_their_output(pro
     shown = str(analysis.progress(project.path))
     assert "finished" in shown and "movement_sync: 3 rows; 3 computed" in shown
     assert (project.layout.analysis_dir / "movement_sync.csv").is_file()
+
+
+def test_two_coders_of_one_tier_make_two_series_and_one_can_be_chosen(project):
+    from macaw.analysis.data import RecordingData, Sources, Span
+
+    write_codes(project, "001", [(0.0, 2.0, "happy", "coder"), (4.0, 6.0, "upset", "coder"), (0.0, 2.0, "upset", "judge"), (2.0, 6.0, "neutral", "judge")])
+    part = RecordingData(Sources(project.path), Span("001", None, 0.0, 6.0))
+    found = part.sequence("codes", 2.0)
+    assert found.groupby("series")["state"].apply(list).to_dict() == {
+        "child|affect|coder": ["happy", "none", "upset"], "child|affect|judge": ["upset", "neutral", "neutral"],
+    }
+    assert set(part.sequence("codes", 2.0, annotator="judge")["series"]) == {"child|affect|judge"}
+
+
+def test_a_part_runs_again_when_its_span_or_cut_stretches_change_though_its_reads_do_not(project):
+    project.scripts.mkdir()
+    (project.scripts / "span.py").write_text(
+        "def kept(data):\n    return {'kept_s': data.end_s - data.start_s - sum(b - a for a, b in data.cuts)}\n", encoding="utf-8"
+    )
+    project.settings("analysis:\n  - name: span\n    method: span.kept\n")
+    assert analyze(project.path)[0].computed == 3
+    segments = project.path.parent / "segments.csv"
+    segments.write_text("recording,segment,start_s,end_s\n001,first half,0,6.5\n", encoding="utf-8")
+    again = analyze(project.path)[0]
+    assert (again.computed, again.reused) == (1, 2)
+    folder = project.layout.artifacts_dir("001", MediaPrepExtractor.name)
+    prep = PrepInfo(recording_id="001", t_origin_s=0.0, duration_s=10.0, sample_rate=16000, cuts=[[2.0, 4.0]])
+    (folder / PREP_INFO_NAME).write_text(json.dumps(prep.to_dict()), encoding="utf-8")
+    cut = analyze(project.path)[0]
+    table = pd.read_csv(cut.table, dtype={"recording_id": str})
+    assert cut.computed == 2 and table["kept_s"].tolist() == [8.0, 4.5, 10.0]
+
+
+def test_a_control_runs_again_when_the_other_recordings_it_is_offered_change(project):
+    project.scripts.mkdir()
+    (project.scripts / "control.py").write_text(
+        "def count(data):\n    return {'others': len(list(data.others()))}\n", encoding="utf-8"
+    )
+    project.settings("analysis:\n  - name: control\n    method: control.count\n")
+    analyze(project.path)
+    (project.path.parent / "segments.csv").write_text(
+        "recording,segment,start_s,end_s\n001,first half,0,5\n002,first half,0,5\n", encoding="utf-8"
+    )
+    table = pd.read_csv(analyze(project.path)[0].table, dtype={"recording_id": str})
+    assert table[["recording_id", "others"]].values.tolist() == [["001", 1], ["001", 1], ["002", 1], ["002", 1]]
+
+
+def test_on_the_whole_recording_a_table_keeps_rows_with_no_time(project):
+    from macaw.analysis.data import RecordingData, Sources, Span
+
+    folder = project.layout.qc_dir("001")
+    folder.mkdir(parents=True, exist_ok=True)
+    said = [{"check": "a", "severity": "warn", "message": "whole", "t_start": None}, {"check": "b", "severity": "info", "message": "at 7", "t_start": 7.0}]
+    (folder / "warnings.json").write_text(json.dumps(said), encoding="utf-8")
+    sources = Sources(project.path)
+    assert RecordingData(sources, Span("001", None, 0.0, 10.0)).table("warnings")["message"].tolist() == ["whole", "at 7"]
+    assert RecordingData(sources, Span("001", "first half", 0.0, 5.0)).table("warnings").empty
+
+
+def test_tables_past_the_memory_budget_are_read_again_when_wanted(project, monkeypatch):
+    from macaw.analysis import data
+    from macaw.analysis.data import RecordingData, Sources, Span
+
+    monkeypatch.setattr(data, "MEMORY_BUDGET", 1)
+    sources = Sources(project.path)
+    first = RecordingData(sources, Span("001", None, 0.0, 10.0)).features(["motion_energy"], scale="frame")
+    RecordingData(sources, Span("002", None, 0.0, 10.0)).features(["motion_energy"], scale="frame")
+    assert len(sources._frames) == 1
+    assert RecordingData(sources, Span("001", None, 0.0, 10.0)).features(["motion_energy"], scale="frame").equals(first)
