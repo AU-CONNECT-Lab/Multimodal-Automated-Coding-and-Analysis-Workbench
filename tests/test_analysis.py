@@ -191,3 +191,43 @@ def test_a_run_brings_the_analyses_up_to_date_only_when_nothing_failed_or_waits(
     assert "analyses not run while steps failed" in said[-1] and not (project.layout.analysis_dir / "movement_sync.csv").exists()
     run_command._analyses(project.path, config, SimpleNamespace(n_failed=0, waiting=[]))
     assert (project.layout.analysis_dir / "movement_sync.csv").exists() and "3 computed" in said[-1]
+
+
+def test_where_each_analysis_stands_follows_its_settings_its_results_and_what_it_reads(project):
+    import os
+
+    from macaw.analysis.status import standing
+
+    new_analysis(project)
+    assert [entry["state"] for entry in standing(resolve_config(project.path))] == ["not run"]
+    analyze(project.path)
+    assert [entry["state"] for entry in standing(resolve_config(project.path))] == ["current"]
+    later = os.stat(project.path).st_mtime_ns + 10**9
+    write_motion(project.layout, "002", np.cos(TIMES), np.sin(TIMES))
+    for path in project.layout.long_table_path("002").iterdir():
+        os.utime(path, ns=(later, later))
+    entry = standing(resolve_config(project.path))[0]
+    assert entry["state"] == "changed" and "results it may read" in entry["why"]
+    analyze(project.path)
+    text = project.path.read_text(encoding="utf-8").replace("feature: motion_energy", "feature: wrist_speed")
+    project.path.write_text(text, encoding="utf-8")
+    entry = standing(resolve_config(project.path))[0]
+    assert entry["state"] == "changed" and "settings or its function" in entry["why"]
+
+
+def test_the_page_lists_each_analysis_and_shows_its_table(project):
+    from macaw.analysis.status import standing
+    from macaw.interface.pages import analysis, overview
+
+    assert "No analyses in the settings yet" in str(analysis.listing([]))
+    assert overview.analyses_tile(resolve_config(project.path)) == []
+    new_analysis(project)
+    analyze(project.path)
+    config = resolve_config(project.path)
+    found = standing(config)
+    shown = str(analysis.listing(found))
+    assert "movement_sync.movement_sync" in shown and "feature motion_energy" in shown and "current" in shown
+    table = str(analysis.shown_table(found[0]))
+    assert "Open its dictionary" in table and "first half" in table and "'1'" in table
+    tile = str(overview.analyses_tile(config))
+    assert "1 of 1" in tile and "all up to date" in tile

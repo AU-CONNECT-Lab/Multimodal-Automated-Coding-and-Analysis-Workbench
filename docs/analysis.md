@@ -80,6 +80,8 @@ The function returns a table (a pandas `DataFrame`), a dictionary for a single r
 
 A recording or segment is analysed again only where the entry's settings, the function's file or anything the function read has changed since; otherwise its earlier result is used. A change to another file that the function's file imports is not noticed: `macaw analyze --again` runs everything again. `macaw run` also brings the analyses up to date when it ends, once no step has failed and none waits for a person.
 
+The Analysis page of the workbench lists each analysis with its function and settings and whether its table is up to date: *current*, *changed* when its settings, its function or the results it may read have changed since it ran, *failed* with the recordings it failed on and why, or *not run*. **Run the analyses** runs `macaw analyze`, and below, the table of the analysis chosen shows its first rows, with links to the file and its data dictionary. Where the settings list analyses, the Overview has a tile counting those up to date.
+
 The Methods (`macaw methods`) name each analysis with its function and settings, and the recordings it was computed for; what the function computes is for the study to describe there.
 
 :::{important}

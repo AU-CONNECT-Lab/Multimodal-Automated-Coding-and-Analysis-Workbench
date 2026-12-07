@@ -13,7 +13,7 @@ from macaw.config.loader import resolve_config
 from macaw.exceptions import MacawError
 from macaw.execution.runner import Survey, resolve_recordings
 from macaw.interface import cli_bridge, ui
-from macaw.interface.pages import results, review, run, setup, signals
+from macaw.interface.pages import analysis, results, review, run, setup, signals
 from macaw.interface.step_labels import label, short
 from macaw.project.setup import setup_path
 from macaw.project.status import SPEECH_ACTS, check_states, people_waiting, task_grid
@@ -119,7 +119,21 @@ def tiles(config, found: Standing):
               run.PATH, "Run", "bad" if failed else ""),
         _tile("Waits for you", str(waits), f"{_plural(checks, 'check')}, {_plural(found.units_waiting, 'coded unit')}",
               REVIEW_PATH, "Review", "warn" if waits else ""),
+        *analyses_tile(config),
     ]
+
+
+def analyses_tile(config) -> list:
+    """Only where the settings list analyses: how many of their tables are up to date."""
+    if not config.analysis:
+        return []
+    from macaw.analysis.status import CURRENT, FAILED, standing
+
+    found = standing(config)
+    current = sum(entry["state"] == CURRENT for entry in found)
+    failed = sum(entry["state"] == FAILED for entry in found)
+    sub = f"{failed} failed somewhere" if failed else ("all up to date" if current == len(found) else f"{len(found) - current} to run again")
+    return [_tile("Analyses", f"{current} of {len(found)}", sub, analysis.PATH, "Analysis", "bad" if failed else "", meter=current / len(found))]
 
 
 def setup_message(found: Standing):

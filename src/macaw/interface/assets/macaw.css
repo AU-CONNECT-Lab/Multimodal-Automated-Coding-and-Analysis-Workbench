@@ -289,6 +289,10 @@ table.flat tr:last-child td { border-bottom: none; }
 table.flat td.num, table.flat th.num { text-align: right; white-space: nowrap; }
 table.flat.fit { width: auto; min-width: 22rem; }
 table.flat.fit th, table.flat.fit td { padding-right: 2.5rem; }
+/* a table of any width and length, as an analysis writes it, scrolls inside its card */
+.table-scroll { overflow: auto; max-height: 34rem; }
+.table-scroll table.flat td { white-space: nowrap; }
+ul.problems { margin: 0.8rem 0 0; padding-left: 1.2rem; color: var(--bad); font-size: 0.9rem; }
 .card-body:not(.flush) table.flat td:first-child, .card-body:not(.flush) table.flat th:first-child { padding-left: 0; }
 .card-body:not(.flush) table.flat td:last-child, .card-body:not(.flush) table.flat th:last-child { padding-right: 0; }
 

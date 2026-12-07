@@ -18,11 +18,11 @@ from macaw.exceptions import MacawError
 from macaw.execution.runner import resolve_recordings
 from macaw.interface import ui
 from macaw.interface.files import PREFIX, path_from_url
-from macaw.interface.pages import agreement, cameras, overview, results, review, run, segments, settings, setup, signals
+from macaw.interface.pages import agreement, analysis, cameras, overview, results, review, run, segments, settings, setup, signals
 
-PAGES = (overview, setup, cameras, run, review, agreement, segments, signals, results, settings)
+PAGES = (overview, setup, cameras, run, review, agreement, segments, signals, results, analysis, settings)
 # the tabs along the top; settings is reached by the gear, 3D and Signals show only where a project can use them
-TABS = (overview, setup, cameras, run, review, agreement, segments, signals, results)
+TABS = (overview, setup, cameras, run, review, agreement, segments, signals, results, analysis)
 # module scripts load only when served as JavaScript, which some Windows registries do not say of .js
 mimetypes.add_type("text/javascript", ".js")
 
