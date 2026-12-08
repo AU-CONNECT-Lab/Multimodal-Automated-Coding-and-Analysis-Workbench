@@ -65,6 +65,13 @@ class TestSlurmValues:
     def test_memory_in_slurm_units(self, text, megabytes):
         assert slurm._megabytes(text) == megabytes
 
+    def test_the_closing_job_has_room_by_default_for_the_tables_an_analysis_keeps(self):
+        from macaw.analysis.data import MEMORY_BUDGET
+        from macaw.config.hpc import HPC_PATH, resolve_profile
+
+        profile = resolve_profile(load_hpc_config(HPC_PATH), slurm.FINISH_PROFILE)
+        assert slurm._megabytes(profile.memory) * 2**20 >= 2 * MEMORY_BUDGET
+
     def test_flags_come_from_the_profile_and_its_extras(self):
         profile = ResourceProfile(partition="gpu_p", cpus_per_task=8, memory="32gb", time="12:00:00", gres="gpu:L4:1", additional_args=["--qos=short"])
         assert slurm.sbatch_flags(profile) == [

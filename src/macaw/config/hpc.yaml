@@ -21,7 +21,7 @@ defaults:
 # work runs wide. Omit it to leave the array unthrottled.
 resource_profiles:
   data_manage:                       # probing, muxing, anything mostly waiting on disk
-    memory: 2gb
+    memory: 4gb                      # also the closing job, whose analyses keep up to 1.5 GB of tables read
     time: "00:20:00"
     cpus_per_task: 16
     array_limit: 15
