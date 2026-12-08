@@ -18,6 +18,7 @@ from macaw.extractors.base import Gate, QCWarning
 from macaw.extractors.prep import PREP_INFO_NAME, MediaPrepExtractor, load_prep
 from macaw.media.align import describe_drift, drift_flagged, read_offset_table, review_reason
 from macaw.project.layout import layout_for
+from macaw.project.manifest import software_named
 from macaw.project.recording import build_recording
 from macaw.project.review_notes import note_tags, read_notes
 from macaw.exceptions import BackendNotAvailableError, MacawError
@@ -697,6 +698,9 @@ def _feature_notes(layout, recording_id: str) -> tuple[dict[str, dict], list[dic
             versions[spec["extractor"]] = {
                 key: spec.get(key) for key in ("extractor", "extractor_version", "backend", "backend_version")
             }
+            if spec.get("software"):
+                row = versions[spec["extractor"]]
+                row["backend_version"] = f"{row['backend_version'] or ''} ({software_named(spec['software'])})".strip()
     return notes, list(versions.values())
 
 

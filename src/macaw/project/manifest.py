@@ -35,6 +35,7 @@ class FeatureSpec:
     validation: str = "none"            # none | synthetic | against_reference | published
     primary: bool = False
     notes: str | None = None
+    software: dict = field(default_factory=dict)   # programs the backend ran, by name: their version and date; not settings
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -48,6 +49,10 @@ class FeatureSpec:
         if unexpected:
             raise MacawError(f"Manifest entry has unknown keys: {', '.join(sorted(unexpected))}")
         return cls(**{**data, "scale": Scale(data["scale"])})
+
+
+def software_named(software: dict | None) -> str:
+    return ", ".join(f"{name} {info.get('version')}" if info.get("version") else name for name, info in (software or {}).items())
 
 
 @dataclass

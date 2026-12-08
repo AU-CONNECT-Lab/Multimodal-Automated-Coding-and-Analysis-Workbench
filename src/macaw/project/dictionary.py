@@ -10,7 +10,7 @@ from pathlib import Path
 import pandas as pd
 
 from macaw import __version__
-from macaw.project.manifest import FeatureSpec
+from macaw.project.manifest import FeatureSpec, software_named
 from macaw.project.scale import in_unit, metre_power, pixel_power, suffix
 from macaw.store.schema import SEGMENT_TABLE_SCHEMA, Scale
 
@@ -167,6 +167,8 @@ def _specs_of(column, recordings, specs, units) -> tuple[dict[str, FeatureSpec],
 
 def _fields(spec: FeatureSpec) -> dict:
     backend = " ".join(part for part in (spec.backend, spec.backend_version) if part) or None
+    if backend and spec.software:
+        backend += f" ({software_named(spec.software)})"
     return {
         "meaning": spec.description, "unit": spec.unit, "aggregation": spec.aggregation, "missing": spec.missing or NOT_STATED,
         "step": f"{spec.extractor} {spec.extractor_version} ({PACKAGE})", "backend": backend,

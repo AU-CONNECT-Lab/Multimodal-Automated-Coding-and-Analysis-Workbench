@@ -86,7 +86,7 @@ When the voices on a shared microphone are reviewed and a further voice is found
 | `rows` | Which rows hold it: `frame`, `event`, `window`, `recording` (the whole analysed part) or `segment` (a named segment, {ref}`segments`). In the wide table a measure has no value in rows of another kind; a measure given per frame, for example, is empty in the row of the whole recording. |
 | `aggregation` | How the step proposes that values of the measure be combined over a longer span. |
 | `missing` | What an empty cell means in a row of the measure's own kind, for example that no face of the participant was found in that frame, as opposed to an action unit that was not active; for counts and proportions, also what a value of 0 means. |
-| `step`, `backend` | The step and the model or library that computed the measure, with their versions and the version of pymacaw that wrote the dictionary. |
+| `step`, `backend` | The step and the model or library that computed the measure, with their versions and the version of pymacaw that wrote the dictionary; a program the library ran, such as Praat, follows in parentheses with its version. |
 | `settings` | The settings of the step that bear on the measure. Where recordings were processed under settings of their own (`recordings/<recording>.yaml`), each variant is listed with its recordings. A note to the language model given by task is listed once, with the note of each task. |
 | `comparable_across_people` | Whether values may be compared between participants; loudness, for example, depends on each participant's distance to the microphone. |
 | `comparable_across_backends` | Whether values from different backends may be pooled; action units of different face models, for example, may not. |

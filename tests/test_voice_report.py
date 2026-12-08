@@ -124,6 +124,11 @@ def test_the_extractor_writes_one_row_per_turn_and_measure(tmp_path, monkeypatch
     result = VoiceReportExtractor(SimpleNamespace(prosody=ProsodySection(), text=TextSection())).run(recording, tmp_path)
     validate_frame(result.rows, LONG_TABLE_SCHEMA, "long table")
     assert {spec.name for spec in result.specs} == set(result.rows.feature)
+    import parselmouth
+
+    # the Praat that ran is recorded beside the settings, not among them
+    assert all(spec.software["Praat"]["version"] == parselmouth.PRAAT_VERSION for spec in result.specs)
+    assert all(set(spec.params) == {"frame_step_s"} for spec in result.specs)
     slope = result.rows[result.rows.feature == "turn_f0_slope_st_per_s"].sort_values("t_start")
     assert slope.t_start.tolist() == [10.0, 11.2, 12.0]
     assert slope.value.iloc[0] > 0 and np.isnan(slope.value.iloc[1]) and slope.value.iloc[2] < 0
@@ -157,3 +162,15 @@ def test_digital_silence_has_no_frame_intensity():
     audio = np.concatenate([np.zeros(sr), 0.3 * np.sin(2 * np.pi * 200 * t)])
     values = ParselmouthBackend().intensity(audio, sr, 0.01)
     assert np.isnan(values[20:80]).all() and np.isfinite(values[120:180]).all()
+
+
+def test_the_frame_step_records_the_praat_it_ran_beside_its_settings():
+    import parselmouth
+
+    from macaw.extractors.audio.prosody.frame import FrameProsodyExtractor
+
+    backend = SimpleNamespace(name="parselmouth", version="0.4.7", supports=lambda what: True)
+    specs = FrameProsodyExtractor(SimpleNamespace(prosody=ProsodySection()))._specs(backend)
+    assert {spec.name for spec in specs} >= {"f0_hz", "f1_hz"}
+    assert all(spec.software == {"Praat": {"version": parselmouth.PRAAT_VERSION, "date": parselmouth.PRAAT_VERSION_DATE}} for spec in specs)
+    assert not any("praat" in key for spec in specs for key in spec.params)

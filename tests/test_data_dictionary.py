@@ -133,6 +133,18 @@ def test_recordings_run_under_their_own_settings_show_each_variant():
     assert entry["meaning"] == "What hand_distance is."
 
 
+def test_the_program_a_backend_ran_is_named_with_the_backend_not_among_the_settings():
+    table = with_segment(concat_long_tables([one_row("f0_hz", value, recording) for value, recording in ((1.0, "a"), (2.0, "b"))]))
+    praat = {"Praat": {"version": "6.1.38", "date": "2 January 2021"}}
+    specs = {
+        "a": {"f0_hz": spec("f0_hz", "Hz", params={"frame_step_s": 0.01}, backend="parselmouth", backend_version="0.4.7", software=praat)},
+        "b": {"f0_hz": spec("f0_hz", "Hz", params={"frame_step_s": 0.01}, backend="parselmouth", backend_version="0.4.7", software=praat)},
+    }
+    (entry,) = feature_dictionary(table, ["f0_hz"], specs, "cm")
+    assert entry["backend"] == "parselmouth 0.4.7 (Praat 6.1.38)"
+    assert entry["settings"] == {"frame_step_s": 0.01}
+
+
 def test_a_measure_no_step_described_still_gets_an_entry(tmp_path):
     table = with_segment(concat_long_tables([one_row("mystery", 1.0)]))
     entries = feature_dictionary(table, ["recording_id", "mystery"], {}, "cm")
@@ -150,3 +162,16 @@ def test_recordings_with_their_own_settings_merge_into_one_manifest():
     other.add(spec("f0_hz", "Hz", extractor="prosody.voice_report"))
     with pytest.raises(MacawError, match="described by both"):
         merge_manifests([first, other])
+
+
+def test_the_quality_report_names_the_program_a_backend_ran_with_its_version(tmp_path):
+    from types import SimpleNamespace
+
+    from macaw.qc.report import _feature_notes
+
+    manifest = FeatureManifest()
+    manifest.add(spec("f0_hz", "Hz", extractor="prosody.frame", backend="parselmouth", backend_version="0.4.7", software={"Praat": {"version": "6.1.38"}}))
+    write_manifest(manifest, tmp_path / "prosody.frame.json")
+    layout = SimpleNamespace(manifest_fragment_path=lambda rid, name: tmp_path / name)
+    _, versions = _feature_notes(layout, "003")
+    assert versions == [{"extractor": "prosody.frame", "extractor_version": "0.6.0", "backend": "parselmouth", "backend_version": "0.4.7 (Praat 6.1.38)"}]

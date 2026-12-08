@@ -205,10 +205,8 @@ class VoiceReportExtractor(Extractor):
         import parselmouth
 
         backend, version = self.backend_info()
-        params = {
-            "frame_step_s": self.config.prosody.frame_step_s, "praat_version": parselmouth.PRAAT_VERSION,
-            "praat_date": parselmouth.PRAAT_VERSION_DATE,
-        }
+        params = {"frame_step_s": self.config.prosody.frame_step_s}
+        software = {"Praat": {"version": parselmouth.PRAAT_VERSION, "date": parselmouth.PRAAT_VERSION_DATE}}
         return [
             FeatureSpec(
                 name=name,
@@ -221,6 +219,7 @@ class VoiceReportExtractor(Extractor):
                 backend=backend,
                 backend_version=version,
                 params=params,
+                software=software,
                 aggregation="mean",
                 missing=_MISSING.get(name, _MISSING["periods"]),
                 comparable_across_subjects=comparable,

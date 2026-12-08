@@ -338,11 +338,12 @@ class FrameProsodyExtractor(Extractor):
     def _specs(self, backend: ProsodyBackend) -> list[FeatureSpec]:
         name, version = backend.name, str(backend.version)
         params = {"frame_step_s": self.config.prosody.frame_step_s}
+        software = {}
         if name == "parselmouth":
             import parselmouth
 
             # the Methods cite Praat by the version it ran and that version's year
-            params.update(praat_version=parselmouth.PRAAT_VERSION, praat_date=parselmouth.PRAAT_VERSION_DATE)
+            software = {"Praat": {"version": parselmouth.PRAAT_VERSION, "date": parselmouth.PRAAT_VERSION_DATE}}
         specs = [
             FeatureSpec(
                 name=feature,
@@ -355,6 +356,7 @@ class FrameProsodyExtractor(Extractor):
                 backend=name,
                 backend_version=version,
                 params=params,
+                software=software,
                 interpolation="none",
                 aggregation="mean",
                 missing=_MISSING[feature],
@@ -377,6 +379,7 @@ class FrameProsodyExtractor(Extractor):
                     extractor_version=self.version,
                     backend=name,
                     backend_version=version,
+                    software=software,
                     interpolation="none",
                     aggregation="mean",
                     missing=_MISSING["formant"],
@@ -396,6 +399,7 @@ class FrameProsodyExtractor(Extractor):
                 extractor_version=self.version,
                 backend=name,
                 backend_version=version,
+                software=software,
                 aggregation="mean",
                 missing=_MISSING[feature],
                 validation="none",

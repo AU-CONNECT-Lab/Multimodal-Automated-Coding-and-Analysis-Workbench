@@ -11,11 +11,15 @@ from macaw.qc.boilerplate import describe, load_references, render, write_method
 from macaw.store.schema import Scale
 
 
-def spec(extractor, name, backend=None, version=None, **params):
+def spec(extractor, name, backend=None, version=None, software=None, **params):
     return FeatureSpec(
         name=name, description="", unit=None, scale=Scale.EVENT, group=extractor.split(".")[0], extractor=extractor,
-        extractor_version="0.1.0", backend=backend, backend_version=version, params=params,
+        extractor_version="0.1.0", backend=backend, backend_version=version, params=params, software=software or {},
     )
+
+
+def praat(version, date=None):
+    return {"Praat": {"version": version, "date": date}}
 
 
 def config(**sections):
@@ -38,7 +42,7 @@ EVERYTHING = manifest(
     spec("prep.media", "n_media"), spec("prep.video", "n_videos"),
     spec("prosody.frame", "f0_hz", "parselmouth", "0.4.7"), spec("prosody.frame", "hnr_db", "parselmouth", "0.4.7"),
     spec("prosody.frame", "f1_hz", "parselmouth", "0.4.7"),
-    spec("prosody.voice_report", "jitter_local", "parselmouth", "0.4.7", praat_version="6.1.38"),
+    spec("prosody.voice_report", "jitter_local", "parselmouth", "0.4.7", software=praat("6.1.38")),
     spec("prosody.standard_sets", "egemaps_x", "opensmile", "2.6.0"), spec("prosody.standard_sets", "compare_x", "opensmile", "2.6.0"),
     spec("text.asr", "n_words", "whisperx", "3.4"),
     spec("text.features", "mlu_words", embedding_model="all-MiniLM-L6-v2"),
@@ -67,9 +71,10 @@ ALL_ON = config(
 
 
 def test_every_step_renders_and_every_citation_is_in_the_reference_list():
-    text, used = render(describe(EVERYTHING, ALL_ON), load_references())
+    references = boilerplate.with_versions(load_references(), EVERYTHING)
+    text, used = render(describe(EVERYTHING, ALL_ON), references)
     assert "[" not in re.sub(r"\(.*?\)", "", text.split("## References")[0])
-    assert set(used) <= set(load_references())
+    assert set(used) <= set(references) and "boersma_praat_6_1_38" in used
     assert {"bain2023", "radford2023", "eyben2016", "schuller2016", "reimers2019", "abdelrahman2023", "zhang2022"} <= set(used)
     assert "from 30 s to 630 s" in text and "child 150 to 600 Hz" in text and "yolo11x-pose.pt" in text
     assert "my.plugin 0.1.0 extractor, backend mine 1.0" in text
@@ -85,7 +90,7 @@ def test_only_what_ran_is_described():
 
 
 def test_neighbouring_citations_share_one_pair_of_brackets():
-    text, _ = render(describe(manifest(spec("prosody.voice_report", "x", "parselmouth", "0.4.7")), config()), load_references())
+    text, _ = render(describe(manifest(spec("prosody.voice_report", "x", "parselmouth", "0.0.1")), config()), load_references())
     assert "(Boersma & Weenink, n.d.; Jadoul et al., 2018)" in text
 
 
@@ -522,12 +527,28 @@ def test_the_recordings_cut_are_counted_from_their_preparation(tmp_path, monkeyp
 
 
 def test_praat_is_cited_by_the_version_the_steps_ran_and_its_year(tmp_path):
-    ran = manifest(spec("prosody.voice_report", "jitter_local", "parselmouth", "0.4.7", praat_version="6.4.13", praat_date="10 June 2024"))
+    ran = manifest(spec("prosody.voice_report", "jitter_local", "parselmouth", "0.4.7", software=praat("6.4.13", "10 June 2024")))
     methods, bib = write_methods(ran, config(), tmp_path)
     text = methods.read_text(encoding="utf-8")
     assert "Praat 6.4.13 through Parselmouth 0.4.7 (Boersma & Weenink, 2024; Jadoul et al., 2018)" in text
     assert "Boersma, P., & Weenink, D. (2024). Praat: doing phonetics by computer (Version 6.4.13). Computer program." in text
     assert "version = {6.4.13}" in bib.read_text(encoding="utf-8")
+
+
+def test_steps_that_ran_different_praat_versions_each_cite_their_own(tmp_path):
+    ran = manifest(
+        spec("prosody.frame", "f0_hz", "parselmouth", "0.4.5", software=praat("6.0.43", "8 September 2018")),
+        spec("prosody.voice_report", "jitter_local", "parselmouth", "0.5.0", software=praat("6.4.13", "10 June 2024")),
+    )
+    methods, bib = write_methods(ran, config(), tmp_path)
+    text = methods.read_text(encoding="utf-8")
+    assert "Praat 6.0.43 through Parselmouth 0.4.5 (Boersma & Weenink, 2018; Jadoul et al., 2018)" in text
+    assert "Praat 6.4.13 through Parselmouth 0.5.0 (Boersma & Weenink, 2024; Jadoul et al., 2018)" in text
+    assert "(2018). Praat: doing phonetics by computer (Version 6.0.43)." in text
+    assert "(2024). Praat: doing phonetics by computer (Version 6.4.13)." in text
+    entries = bib.read_text(encoding="utf-8")
+    assert "@misc{boersma_praat_6_0_43," in entries and "@misc{boersma_praat_6_4_13," in entries
+    assert "@misc{boersma_praat," not in entries
 
 
 def test_a_step_that_wrote_no_praat_date_takes_it_from_the_same_parselmouth_installed_here(tmp_path):

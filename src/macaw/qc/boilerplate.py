@@ -154,28 +154,38 @@ def write_methods(
 
 
 def with_versions(references: dict[str, dict], manifest: FeatureManifest) -> dict[str, dict]:
-    """Praat cited with the version the steps ran and that version's year."""
-    found = next((_praat_of(spec) for spec in manifest.specs.values() if spec.backend == "parselmouth" and _praat_of(spec)[0]), None)
-    if found is None:
-        return references
-    version, year = found
-    return {**references, "boersma_praat": {**references["boersma_praat"], "version": version, **({"year": int(year)} if year else {})}}
+    """Praat cited once for each version the steps ran, with that version's year."""
+    found: dict[str, str | None] = {}
+    for spec in manifest.specs.values():
+        version, year = _praat_of(spec) if spec.backend == "parselmouth" else (None, None)
+        if version:
+            found[version] = found.get(version) or year
+    entry = references["boersma_praat"]
+    return {
+        **references,
+        **{_praat_key(version): {**entry, "version": version, **({"year": int(year)} if year else {})} for version, year in found.items()},
+    }
 
 
 def _praat_of(spec: FeatureSpec) -> tuple[str | None, str | None]:
     """The Praat version and year a step ran, as it wrote them down, or from the Parselmouth installed here where it is the
     one the step ran; Parselmouth carries one Praat."""
-    version, date = spec.params.get("praat_version"), spec.params.get("praat_date")
-    if not date:
+    ran = spec.software.get("Praat") or {}
+    version, date = ran.get("version"), ran.get("date")
+    if not version:
         try:
             import parselmouth
         except ImportError:
-            return version, None
-        if str(parselmouth.VERSION) != str(spec.backend_version) or (version and version != parselmouth.PRAAT_VERSION):
-            return version, None
+            return None, None
+        if str(parselmouth.VERSION) != str(spec.backend_version):
+            return None, None
         version, date = parselmouth.PRAAT_VERSION, parselmouth.PRAAT_VERSION_DATE
-    year = re.search(r"\d{4}", str(date))
+    year = re.search(r"\d{4}", str(date or ""))
     return version, year.group(0) if year else None
+
+
+def _praat_key(version: str | None) -> str:
+    return f"boersma_praat_{re.sub(r'[^0-9a-z]+', '_', version.lower())}" if version else "boersma_praat"
 
 
 def describe(
@@ -632,7 +642,7 @@ def _backend(phrases: dict[str, str], spec: FeatureSpec, **extra) -> str:
 
 
 _PITCH = {
-    "parselmouth": "Praat{praat} through Parselmouth {version} [boersma_praat; jadoul2018]",
+    "parselmouth": "Praat{praat} through Parselmouth {version} [{praat_key}; jadoul2018]",
     "librosa": "librosa {version} [mcfee2015]",
     "builtin": "pymacaw's built-in autocorrelation pitch tracker",
 }
@@ -657,7 +667,7 @@ def _frame(config, spec, names) -> str:
     ) if spec.backend == "parselmouth" else ""
     return (
         f"{_where_voiced(config)}, {_listed(measured)} were measured every "
-        f"{config.prosody.frame_step_s * 1000:g} ms with {_backend(_PITCH, spec, praat=_praat_named(spec))}, searching pitch "
+        f"{config.prosody.frame_step_s * 1000:g} ms with {_backend(_PITCH, spec, praat=_praat_named(spec), praat_key=_praat_key(_praat_of(spec)[0]))}, searching pitch "
         f"{_f0_range(config.prosody)}.{gate} Intensity depends on the distance to the microphone and was only compared "
         "within a speaker."
     )
@@ -688,7 +698,7 @@ def _praat_named(spec: FeatureSpec) -> str:
 def _voice_report(config, spec, names) -> str:
     return (
         f"For every turn, a voice report was computed with Praat{_praat_named(spec)} through Parselmouth "
-        f"{spec.backend_version} [boersma_praat; jadoul2018]: pitch mean, median, standard deviation, minimum, maximum, "
+        f"{spec.backend_version} [{_praat_key(_praat_of(spec)[0])}; jadoul2018]: pitch mean, median, standard deviation, minimum, maximum, "
         "interquartile range, range in semitones and least-squares slope in semitones per second; the voiced fraction; "
         "the mean intensity, averaged as energy; "
         "five jitter measures (local, local absolute, RAP, PPQ5, DDP) and six shimmer measures (local, local dB, APQ3, "
