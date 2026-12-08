@@ -1288,7 +1288,8 @@ def _detect(config, spec, names) -> str:
     from macaw.extractors.video.pose.backends import BACKEND_GROUP
 
     pose = config.pose
-    chosen = pose.model or (getattr(get_backend(BACKEND_GROUP, spec.backend), "default_model", None) if spec.backend else None)
+    # the weights the step ran, as it wrote them down; the project's settings may have changed since
+    chosen = spec.params.get("model") or pose.model or (getattr(get_backend(BACKEND_GROUP, spec.backend), "default_model", None) if spec.backend else None)
     model = f" ({Path(chosen).name})" if chosen else ""
     family, key = _yolo_family(chosen)
     sized = f" at an input size of {pose.input_size} px" if spec.backend and get_backend(BACKEND_GROUP, spec.backend).takes_input_size else ""

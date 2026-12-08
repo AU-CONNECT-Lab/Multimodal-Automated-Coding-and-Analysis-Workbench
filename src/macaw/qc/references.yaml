@@ -152,14 +152,12 @@ jocher_yolov8:
   type: misc
   author: "Jocher, Glenn and Chaurasia, Ayush and Qiu, Jing"
   title: Ultralytics YOLOv8
-  version: 8.0.0
   howpublished: Software
   year: 2023
 jocher_yolo11:
   type: misc
   author: "Jocher, Glenn and Qiu, Jing"
   title: Ultralytics YOLO11
-  version: 11.0.0
   howpublished: Software
   year: 2024
 jocher2026:

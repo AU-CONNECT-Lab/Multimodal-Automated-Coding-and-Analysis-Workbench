@@ -118,6 +118,11 @@ class PoseBackend(Backend):
     def check_model(self, model: str | Path | None) -> None:
         """Stops before a run when the weights it would read are not there."""
 
+    def model_named(self, model: str | Path | None) -> str | None:
+        """The weights it reads for pose.model, by file name, so that the same weights on another machine read the same."""
+        chosen = model or getattr(self, "default_model", None)
+        return Path(str(chosen)).name if chosen else None
+
     def infer(
         self,
         video_path: Path,
@@ -264,6 +269,9 @@ class MediaPipeBackend(PoseBackend):
 
     def check_model(self, model: str | Path | None) -> None:
         self._model_path(model)
+
+    def model_named(self, model: str | Path | None) -> str | None:
+        return self._model_path(model).name
 
     def _model_path(self, model: str | Path | None) -> Path:
         """Task files are not shipped with the wheel and are not downloaded on demand, so the

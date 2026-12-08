@@ -73,6 +73,9 @@ class FakeBackend:
     def check_available(self):
         return None
 
+    def model_named(self, model):
+        return Path(model).name if model else None
+
     def infer(self, video_path, *, device, model=None, max_people=1, frames=None, input_size=None, source=None):
         self.calls.append({"path": video_path, "max_people": max_people, "frames": frames, "source": source})
         return PoseFrames(keypoints=self.frames)
@@ -205,6 +208,12 @@ class TestSharedCamera:
         """Every feature emitted is documented, and nothing documented is never emitted."""
         extractor, result = shared
         assert {spec.name for spec in result.specs} == set(result.rows.feature)
+
+    def test_both_steps_name_the_weights_that_ran_by_file_name(self, extractor, recording, tmp_path):
+        clicks(tmp_path, "room.mp4", 0.5, parent=(100.0, 200.0), child=(500.0, 200.0))
+        result = extractor(model=str(tmp_path / "weights" / "yolov8x-pose.pt")).run(recording([media()]), tmp_path)
+        assert {spec.params["model"] for spec in result.detected.specs} == {"yolov8x-pose.pt"}
+        assert {spec.params["model"] for spec in result.specs} == {"yolov8x-pose.pt"}
 
     def test_the_backend_is_asked_for_one_more_than_there_are_subjects(self, shared):
         """So that someone else coming into view is seen by a backend that stops at the number asked for."""

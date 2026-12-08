@@ -574,3 +574,11 @@ def test_each_yolo_generation_is_cited_by_its_own_entry(weights, expected):
     ran = manifest(spec("pose.detect", "n_videos_read", "yolo", "8.4"))
     text, _ = render(describe(ran, config(pose={"backend": "yolo", "model": f"models/{weights}"})), load_references())
     assert expected in text
+
+
+def test_yolo_is_cited_by_the_weights_the_step_ran_rather_than_the_projects_settings_now():
+    ran = manifest(spec("pose.detect", "n_videos_read", "yolo", "8.4", model="yolov8x-pose.pt"))
+    text, _ = render(describe(ran, config(pose={"backend": "yolo", "model": "models/yolo11x-pose.pt"})), load_references())
+    assert "Ultralytics YOLOv8 (yolov8x-pose.pt) (Jocher et al., 2023)" in text and "YOLO11" not in text
+    # the version a reference shows is only ever one that ran
+    assert "Jocher, G., Chaurasia, A., & Qiu, J. (2023). Ultralytics YOLOv8. Software." in text

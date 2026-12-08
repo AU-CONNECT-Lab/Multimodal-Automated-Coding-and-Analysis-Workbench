@@ -80,6 +80,9 @@ class PerFileBackend:
     def check_available(self):
         return None
 
+    def model_named(self, model):
+        return None
+
     def infer(self, video_path, **kwargs):
         return PoseFrames(keypoints=self.by_file[video_path.name])
 

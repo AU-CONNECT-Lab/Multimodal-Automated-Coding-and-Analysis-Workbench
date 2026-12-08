@@ -365,8 +365,12 @@ class PoseDetectExtractor(Extractor):
         if bodies:
             pd.concat(bodies, ignore_index=True).to_parquet(directory / BODY_DETECTIONS_NAME, index=False)
             artifacts[BODY_DETECTIONS_NAME] = directory / BODY_DETECTIONS_NAME
+        weights = backend.model_named(cfg.model)
         (directory / BACKEND_NAME).write_text(
-            json.dumps({"name": backend.name, "version": backend.version, "joint_set": backend.joint_set, "frame_sizes": frame_sizes}),
+            json.dumps({
+                "name": backend.name, "version": backend.version, "model": weights, "joint_set": backend.joint_set,
+                "frame_sizes": frame_sizes,
+            }),
             encoding="utf-8",
         )
         return ExtractorResult(
@@ -375,7 +379,8 @@ class PoseDetectExtractor(Extractor):
                 FeatureSpec(
                     name=name, description=description, unit=unit, scale=Scale.RECORDING, group=self.group,
                     extractor=self.name, extractor_version=self.version, backend=backend.name,
-                    backend_version=backend.version, missing=_DETECT_MISSING[name], validation="none",
+                    backend_version=backend.version, params={"model": weights} if weights else {},
+                    missing=_DETECT_MISSING[name], validation="none",
                 )
                 for name, (description, unit) in _DETECT_SPECS.items()
             ],
@@ -891,6 +896,7 @@ class PoseExtractor(Extractor):
             backend=backend["name"],
             backend_version=backend["version"],
             params={
+                **({"model": backend["model"]} if backend.get("model") else {}),
                 "joint_set": backend["joint_set"], "min_confidence": self.config.pose.min_confidence,
                 **({"min_confidence_by_role": self.config.pose.min_confidence_by_role} if self.config.pose.min_confidence_by_role else {}),
             },
