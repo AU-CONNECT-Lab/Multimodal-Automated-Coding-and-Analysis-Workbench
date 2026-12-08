@@ -68,8 +68,8 @@ def bring_up_to_date(config: Path, resolved, summary, overrides: dict | None = N
     macaw analyze otherwise. overrides: the run's flags besides the settings file, which the analyses read by too."""
     if not resolved.analysis:
         return
-    if summary.n_failed or summary.waiting:
-        typer.echo("analyses not run while steps failed or wait for a person; run `macaw analyze` once they are done")
+    if summary.n_failed or summary.unfinished or summary.waiting:
+        typer.echo("analyses not run while steps failed, did not finish or wait for a person; run `macaw analyze` once they are done")
         return
     from macaw.analysis.run import analyze as run_analyses
 

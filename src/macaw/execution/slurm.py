@@ -19,7 +19,9 @@ from macaw.project.layout import layout_for, new_execution_id
 
 JUDGE = "coding.judge"
 MAP_NAME = "recordings.tsv"
-# the tier the closing job asks for; it only merges files and counts
+# every recording the run was planned for, those with nothing left to run included, whose gates the closing job checks too
+PLANNED_NAME = "planned.txt"
+# the tier the closing job asks for: it merges files, writes the QC pages and brings the analyses up to date
 FINISH_PROFILE = "data_manage"
 
 _MEMORY = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)b?\s*$", re.IGNORECASE)
@@ -41,6 +43,7 @@ class Jobs:
     segments: list[Segment]
     recording_ids: list[str]
     notes: list[str] = field(default_factory=list)
+    held: list[str] = field(default_factory=list)   # recordings waiting for a person before some steps
 
 
 def needs_gpu(profile: ResourceProfile) -> bool:
@@ -177,7 +180,9 @@ def plan(config: MacawConfig, hpc: HPCConfig, recording_ids: list[str], wanted: 
         segment for segment in segments(config, hpc, dag, steps)
         if any((recording_id, name) in todo for recording_id in recording_ids for name in segment.extractors)
     ]
-    return Jobs(directory=None, segments=kept, recording_ids=sorted({recording_id for recording_id, _ in todo}), notes=notes)
+    return Jobs(
+        directory=None, segments=kept, recording_ids=sorted({recording_id for recording_id, _ in todo}), notes=notes, held=held
+    )
 
 
 def generate(config: MacawConfig, hpc: HPCConfig, recording_ids: list[str], wanted: list[str]) -> Jobs:
@@ -195,13 +200,15 @@ def generate(config: MacawConfig, hpc: HPCConfig, recording_ids: list[str], want
     config_path = Path(shutil.copyfile(archive_resolved(config, layout.output_dir), directory / "config.yaml"))
     mapping = build_map(jobs.recording_ids)
     map_path = write_map(mapping, directory / MAP_NAME)
+    planned = directory / PLANNED_NAME
+    planned.write_text("".join(f"{recording_id}\n" for recording_id in recording_ids), encoding="utf-8")
 
     run = ["--config", _quote(config_path), "--map", _quote(map_path), "--execution-id", execution_id]
     total = len(jobs.segments)
     for number, segment in enumerate(jobs.segments, start=1):
         _write(directory / f"segment_{number}.sh", segment_script(config, hpc, segment, f"{execution_id}, step {number} of {total}", run))
     steps = [name for segment in jobs.segments for name in segment.extractors]
-    _write(directory / "finish.sh", finish_script(hpc, steps, execution_id, run))
+    _write(directory / "finish.sh", finish_script(hpc, steps, execution_id, [*run, "--planned", _quote(planned)]))
     _write(directory / "submit.sh", submit_script(config, hpc, jobs.segments, mapping))
     jobs.directory = directory
     return jobs

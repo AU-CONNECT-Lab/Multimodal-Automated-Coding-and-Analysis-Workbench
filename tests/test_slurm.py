@@ -167,7 +167,9 @@ def test_an_element_without_its_index_refuses(project):
     assert result.exit_code != 0 and "SLURM_ARRAY_TASK_ID" in str(result.exception)
 
 
-def test_the_arrays_run_each_recording_through_and_a_second_generate_finds_nothing(project, write_wav, monkeypatch):
+@pytest.fixture
+def arrays(project, write_wav, monkeypatch):
+    """Two recordings submitted as two chained arrays, prep.media then segments.summary, with one analysis."""
     from macaw.exceptions import ExternalToolError
     from macaw.media.probe import require_ffmpeg
 
@@ -193,27 +195,81 @@ def test_the_arrays_run_each_recording_through_and_a_second_generate_finds_nothi
 
     invoke = lambda *args: CliRunner().invoke(app, list(args), catch_exceptions=False)  # noqa: E731
     # a CPU step after prep.media that needs no model
-    result = invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary")
+    generate = lambda: invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary")  # noqa: E731
+    result = generate()
     assert result.exit_code == 0, result.output
-    assert "1  gpu  data_manage  prep.media" in result.output and "2  cpu  " in result.output
-    assert "the closing job also brings the analyses up to date" in result.output
     directory = Path(result.output.split("bash ")[-1].splitlines()[0].strip()).parent
+
+    def last_line(name: str) -> list[str]:
+        return shlex.split((directory / name).read_text(encoding="utf-8").splitlines()[-1])[3:]
+
+    def element(number: int, index: str):
+        monkeypatch.setenv("SLURM_ARRAY_TASK_ID", index)
+        outcome = invoke(*last_line(f"segment_{number}.sh"))
+        assert outcome.exit_code == 0 and "done 1  " in outcome.output and "failed 0" in outcome.output, outcome.output
+
+    return SimpleNamespace(
+        generated=result.output, generate=generate, element=element, closing=lambda: invoke(*last_line("finish.sh")),
+        invoke=invoke, scripts=scripts, output_dir=project.resolved().project.output_dir, directory=directory, config=project.config,
+    )
+
+
+def test_the_arrays_run_each_recording_through_and_a_second_generate_finds_nothing(arrays, monkeypatch):
+    assert "1  gpu  data_manage  prep.media" in arrays.generated and "2  cpu  " in arrays.generated
+    assert "the closing job also brings the analyses up to date" in arrays.generated
+    assert (arrays.directory / slurm.PLANNED_NAME).read_text(encoding="utf-8") == "003\n004\n"
     for number in (1, 2):
-        command = shlex.split((directory / f"segment_{number}.sh").read_text(encoding="utf-8").splitlines()[-1])[3:]
         for index in ("0", "1"):
-            monkeypatch.setenv("SLURM_ARRAY_TASK_ID", index)
-            outcome = invoke(*command)
-            assert outcome.exit_code == 0 and "done 1  " in outcome.output and "failed 0" in outcome.output, outcome.output
-    closing = invoke(*shlex.split((directory / "finish.sh").read_text(encoding="utf-8").splitlines()[-1])[3:])
-    assert "failed 0" in closing.output and (project.resolved().project.output_dir / "manifest.json").is_file()
-    assert "people: 2 rows; 2 computed" in closing.output and (project.resolved().project.output_dir / "analysis" / "people.csv").is_file()
-    again = invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
+            arrays.element(number, index)
+    closing = arrays.closing()
+    assert "failed 0" in closing.output and "not finished" not in closing.output and (arrays.output_dir / "manifest.json").is_file()
+    assert "people: 2 rows; 2 computed" in closing.output and (arrays.output_dir / "analysis" / "people.csv").is_file()
+    again = arrays.generate().output
     assert "nothing left to run" in again and "not up to date" not in again
-    (scripts / "count.py").write_text("def people(data):\n    return {'people': len(data.people) + 1}\n", encoding="utf-8")
-    assert "analyses not up to date: people (changed)" in invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
-    (scripts / "count.py").write_text("def persons(data):\n    return None\n", encoding="utf-8")
-    gone = invoke("hpc", "generate", "-c", str(project.config), "-e", "prep.media", "-e", "segments.summary").output
+    (arrays.scripts / "count.py").write_text("def people(data):\n    return {'people': len(data.people) + 1}\n", encoding="utf-8")
+    assert "analyses not up to date: people (changed)" in arrays.generate().output
+    # a recording held at a gate from an earlier run: the analyses wait for it
+    with monkeypatch.context() as patch:
+        patch.setattr(runner_module, "task_states", states_where(set(), held={"003:segments.summary"}))
+        assert "once the recordings waiting for a person are cleared and run" in arrays.generate().output
+    (arrays.scripts / "count.py").write_text(
+        "def people(data):\n    if data.recording_id == '003':\n        raise ValueError('nobody here')\n    return {'people': 2}\n",
+        encoding="utf-8",
+    )
+    arrays.invoke("analyze", "-c", str(arrays.config))
+    failed = arrays.generate().output
+    assert "analysis people failed on 003: " in failed and "nobody here" in failed and "not up to date" not in failed
+    assert "runs people again on those, which fail again until the cause is fixed" in failed
+    (arrays.scripts / "count.py").write_text("def persons(data):\n    return None\n", encoding="utf-8")
+    gone = arrays.generate().output
     assert "analysis people cannot run:" in gone and "not up to date" not in gone
+
+
+def test_an_element_the_scheduler_stopped_counts_as_not_finished_and_the_analyses_wait(arrays):
+    for index in ("0", "1"):
+        arrays.element(1, index)
+    # the second array's element for 004 never ran, as when the first one ran out of time and was killed
+    arrays.element(2, "0")
+    closing = arrays.closing()
+    assert "failed 0" in closing.output and "not finished (1 step(s))" in closing.output, closing.output
+    assert "  004  segments.summary" in closing.output
+    assert "analyses not run while steps failed, did not finish or wait for a person" in closing.output
+    assert not (arrays.output_dir / "analysis" / "people.csv").exists()
+
+
+def test_the_closing_job_counts_who_waits_among_every_recording_planned(project, monkeypatch):
+    seen = {}
+
+    def check_gates(config, dag, recording_ids, finished=None, survey=None, keep_notes=True):
+        seen["recordings"] = list(recording_ids)
+        return [runner_module.GateWait("003", "pose.review", "who is who")], set(), {}
+
+    monkeypatch.setattr(runner_module, "check_gates", check_gates)
+    monkeypatch.setattr(runner_module, "completed_on_disk", lambda *args, **kwargs: set())
+    monkeypatch.setattr(runner_module, "task_states", lambda *args, **kwargs: {})
+    # only 004 had steps to submit; 003 waits at a gate from an earlier run
+    summary = runner_module.finish(project.resolved(), ["004"], ["prep.media"], "x", ["003", "004"])
+    assert seen["recordings"] == ["003", "004"] and [wait.recording_id for wait in summary.waiting] == ["003"]
 
 
 def test_prefetch_loads_each_model_once_into_the_shared_cache(project, monkeypatch):

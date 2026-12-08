@@ -34,7 +34,7 @@ def generate(
         typer.echo(f"note: {note}")
     if not jobs.segments:
         typer.echo("nothing left to run")
-        _echo_analyses(resolved)
+        _echo_analyses(resolved, bool(jobs.held))
         return
     for number, segment in enumerate(jobs.segments, start=1):
         typer.echo(f"{number}  {'gpu' if segment.gpu else 'cpu'}  {segment.profile}  {', '.join(segment.extractors)}")
@@ -44,17 +44,23 @@ def generate(
         typer.echo("the closing job also brings the analyses up to date, once no step failed and none waits for a person")
 
 
-def _echo_analyses(resolved) -> None:
-    """Where nothing is left to run: the analyses that are not up to date."""
+def _echo_analyses(resolved, held: bool) -> None:
+    """Where nothing is left to run: the analyses that are not up to date, and why where `macaw analyze` alone may not do."""
     if not resolved.analysis:
         return
-    from macaw.analysis.status import BROKEN, CURRENT, standing
+    from macaw.analysis.status import BROKEN, CURRENT, FAILED, standing
 
     found = standing(resolved)
-    behind = [f"{entry['name']} ({entry['state']})" for entry in found if entry["state"] not in (CURRENT, BROKEN)]
+    behind = [f"{entry['name']} ({entry['state']})" for entry in found if entry["state"] not in (CURRENT, BROKEN, FAILED)]
     if behind:
-        typer.echo(f"analyses not up to date: {', '.join(behind)}; `macaw analyze` brings them up to date (in a short job, or where the results are)")
+        when = "once the recordings waiting for a person are cleared and run" if held else "(in a short job, or where the results are)"
+        typer.echo(f"analyses not up to date: {', '.join(behind)}; `macaw analyze` brings them up to date {when}")
     for entry in found:
+        if entry["state"] == FAILED:
+            for failure in entry["failed"]:
+                where = failure["recording_id"] + (f", segment {failure['segment']}" if failure["segment"] else "")
+                typer.echo(f"analysis {entry['name']} failed on {where}: {failure['error']}")
+            typer.echo(f"`macaw analyze` runs {entry['name']} again on those, which fail again until the cause is fixed")
         if entry["state"] == BROKEN:
             typer.echo(f"analysis {entry['name']} cannot run: {entry['why']}")
 
@@ -112,23 +118,39 @@ def finish(
     map_path: Path = typer.Option(..., "--map"),
     execution_id: str = typer.Option(..., "--execution-id"),
     extractor: list[str] = typer.Option(..., "--extractor", "-e"),
+    planned: Path = typer.Option(..., "--planned"),
 ) -> None:
-    """The closing job: merges the feature manifest, lists what failed and who waits for a person, and writes the QC pages."""
+    """The closing job: merges the feature manifest, lists what failed, did not finish and who waits for a person,
+    and writes the QC pages."""
     from macaw.cli.qc import write_stale_pages
+    from macaw.project.recording import parse_recordings_input
 
     resolved = resolve_config(config)
-    summary = runner.finish(resolved, sorted(read_map(map_path)), list(extractor), execution_id)
+    summary = runner.finish(
+        resolved, sorted(read_map(map_path)), list(extractor), execution_id, parse_recordings_input(str(planned))
+    )
     write_stale_pages(resolved, sorted(read_map(map_path)))
     typer.echo(f"execution_id {execution_id}")
     typer.echo(f"tasks {summary.n_tasks}  done {summary.n_done}  cached {summary.n_cached}  failed {summary.n_failed}")
     for record in JobDB(layout_for(resolved, create=False).job_db_path).failed(execution_id):
         typer.echo(f"failed {record.task_id}: {record.message or ''}  log: {record.log_path or ''}")
+    if summary.unfinished:
+        typer.echo(
+            f"not finished ({len(summary.unfinished)} step(s)): stopped by the scheduler (a time or memory limit, scancel), "
+            "never started, or left to run by a change made while the arrays ran; the array logs in logs/ say which:"
+        )
+        steps: dict[str, list[str]] = {}
+        for task in summary.unfinished:
+            recording, _, step = task.partition(":")
+            steps.setdefault(recording, []).append(step)
+        for recording, names in steps.items():
+            typer.echo(f"  {recording}  {', '.join(names)}")
     if summary.waiting:
         typer.echo(f"waiting for a person ({len({wait.recording_id for wait in summary.waiting})} recording(s)):")
         for wait in summary.waiting:
             typer.echo(f"  {wait.recording_id}  {wait.gate}: {wait.message}")
-    if summary.n_failed or summary.waiting:
-        typer.echo("clear those, or fix what failed, then `macaw hpc generate` again; finished steps are left out")
+    if summary.n_failed or summary.unfinished or summary.waiting:
+        typer.echo("clear those, or fix what failed or ran out, then `macaw hpc generate` again; finished steps are left out")
     from macaw.cli.analyze import bring_up_to_date
 
     bring_up_to_date(config, resolved, summary)

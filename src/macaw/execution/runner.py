@@ -61,6 +61,8 @@ class RunSummary:
     warnings: list[QCWarning]
     output_dir: Path
     waiting: list[GateWait] = field(default_factory=list)
+    # tasks a cluster run left neither finished, failed nor waiting for a person: stopped by the scheduler, never started
+    unfinished: list[str] = field(default_factory=list)
 
 
 def task_id_for(recording_id: str, extractor: str) -> str:
@@ -548,13 +550,21 @@ def _run(
     )
 
 
-def finish(config: MacawConfig, recording_ids: list[str], extractors: list[str], execution_id: str) -> RunSummary:
-    """What a cluster run's arrays left once all are done, with the manifest merge they leave to this."""
+def finish(
+    config: MacawConfig, recording_ids: list[str], extractors: list[str], execution_id: str, planned: list[str] | None = None
+) -> RunSummary:
+    """What a cluster run's arrays left once all are done, with the manifest merge they leave to this.
+    planned: every recording the run was planned for, whose gates count too though none of its steps was submitted."""
     layout = layout_for(config)
     _merge_manifest_fragments(layout, recording_ids)
     dag = build_dag(config, extractors or None)
-    waiting, _, _ = check_gates(config, dag, recording_ids, completed_on_disk(config, dag, recording_ids))
-    counts = JobDB(layout.job_db_path).summary(execution_id)
+    everyone = sorted({*recording_ids, *(planned or ())})
+    survey = Survey(config, everyone)
+    waiting, _, _ = check_gates(config, dag, everyone, completed_on_disk(config, dag, everyone, survey), survey, keep_notes=False)
+    database = JobDB(layout.job_db_path)
+    counts = database.summary(execution_id)
+    failed = {record.task_id for record in database.query(execution_id=execution_id) if record.status in ("failed", "cancelled")}
+    states = task_states(config, dag, everyone, survey)
     return RunSummary(
         execution_id=execution_id,
         n_tasks=sum(counts.values()),
@@ -564,6 +574,7 @@ def finish(config: MacawConfig, recording_ids: list[str], extractors: list[str],
         warnings=_collect_warnings(layout, recording_ids),
         output_dir=layout.output_dir,
         waiting=[wait for wait in waiting if not wait.deferred],
+        unfinished=sorted(task for task, state in states.items() if state in ("stale", "new") and task not in failed),
     )
 
 

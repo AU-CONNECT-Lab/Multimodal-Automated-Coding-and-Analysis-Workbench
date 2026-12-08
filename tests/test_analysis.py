@@ -201,9 +201,11 @@ def test_a_run_brings_the_analyses_up_to_date_only_when_nothing_failed_or_waits(
     said = []
     monkeypatch.setattr(analyze_command.typer, "echo", said.append)
     config = resolve_config(project.path)
-    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, waiting=["a gate"]))
+    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, unfinished=[], waiting=["a gate"]))
     assert "analyses not run while steps failed" in said[-1] and not (project.layout.analysis_dir / "movement_sync.csv").exists()
-    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, waiting=[]))
+    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, unfinished=["004:pose.detect"], waiting=[]))
+    assert "did not finish" in said[-1] and not (project.layout.analysis_dir / "movement_sync.csv").exists()
+    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, unfinished=[], waiting=[]))
     assert (project.layout.analysis_dir / "movement_sync.csv").exists() and "3 computed" in said[-1]
 
 
@@ -451,7 +453,7 @@ def test_a_run_given_another_output_folder_runs_the_analyses_there(project, monk
     shutil.copytree(project.layout.output_dir, elsewhere)
     monkeypatch.setattr(analyze_command.typer, "echo", lambda *_: None)
     config = resolve_config(project.path, output_dir=elsewhere)
-    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, waiting=[]), {"output_dir": elsewhere})
+    analyze_command.bring_up_to_date(project.path, config, SimpleNamespace(n_failed=0, unfinished=[], waiting=[]), {"output_dir": elsewhere})
     assert (elsewhere / "analysis" / "movement_sync.csv").is_file() and not (project.layout.analysis_dir / "movement_sync.csv").exists()
 
 
