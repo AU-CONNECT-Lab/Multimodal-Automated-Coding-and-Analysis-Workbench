@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import errno
+import logging
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -103,6 +106,35 @@ class TestRunLock:
             pass
         with run_lock(tmp_path):
             pass
+
+    @pytest.mark.parametrize("code", [errno.ENOSYS, errno.EOPNOTSUPP, errno.ENOLCK])
+    def test_a_file_system_that_cannot_lock_lets_the_run_go_on_with_a_warning(self, tmp_path, monkeypatch, caplog, code):
+        import macaw.execution.lock as lock
+
+        def unsupported(handle):
+            raise OSError(code, os.strerror(code))
+
+        monkeypatch.setattr(lock, "_acquire", unsupported)
+        monkeypatch.setattr(logging.getLogger("macaw"), "propagate", True)
+        ran = False
+        with caplog.at_level(logging.WARNING, logger="macaw"):
+            with run_lock(tmp_path, "macaw analyze"):
+                ran = True
+        assert ran
+        assert "cannot lock files" in caplog.text
+        assert (tmp_path / lock.LOCK_NAME).read_text().startswith("macaw analyze (pid")
+
+    @pytest.mark.parametrize("code", [errno.EAGAIN, errno.EACCES, errno.EDEADLK])
+    def test_a_lock_held_elsewhere_still_refuses_the_run(self, tmp_path, monkeypatch, code):
+        import macaw.execution.lock as lock
+
+        def held(handle):
+            raise OSError(code, os.strerror(code))
+
+        monkeypatch.setattr(lock, "_acquire", held)
+        with pytest.raises(MacawError, match="is writing to"):
+            with run_lock(tmp_path):
+                pass
 
 
 def test_a_recording_with_its_own_settings_is_judged_by_them(tmp_path, monkeypatch):
