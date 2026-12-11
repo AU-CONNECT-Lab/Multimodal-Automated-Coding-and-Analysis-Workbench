@@ -4,6 +4,7 @@ import functools
 import json
 import math
 import re
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -485,6 +486,41 @@ def sentences_of(text: str, words: list[dict], count) -> list[tuple[str, list[di
     return [(sentence, words[a:b]) for sentence, a, b in zip(sentences, edges[:-1], edges[1:]) if b > a]
 
 
+def words_as_written(text: str, words: list[dict]) -> list[dict]:
+    """The aligner's words as text writes them, the marks around them included; unchanged where text does not hold them in order."""
+    spans, at = [], 0
+    for word in words:
+        start = None
+        for char in str(word["word"]):
+            while at < len(text) and text[at] != char:
+                if _aligned_char(text[at]):
+                    return words
+                at += 1
+            if at == len(text):
+                return words
+            start = at if start is None else start
+            at += 1
+        if start is None:
+            return words
+        spans.append((start, at))
+    if not spans or any(_aligned_char(char) for char in text[at:]):
+        return words
+    # marks between two words go to the first up to the last space; without a space an opening bracket or quote starts the second
+    cuts = [0]
+    for (_, end), (start, _) in zip(spans, spans[1:]):
+        gap = text[end:start]
+        space = max((i + 1 for i, char in enumerate(gap) if char.isspace()), default=None)
+        opening = next((i for i, char in enumerate(gap) if unicodedata.category(char) in ("Ps", "Pi")), len(gap))
+        cuts.append(end + (opening if space is None else space))
+    cuts.append(len(text))
+    return [{**word, "word": text[a:b].strip()} for word, a, b in zip(words, cuts, cuts[1:])]
+
+
+def _aligned_char(char: str) -> bool:
+    # the characters Qwen3-ForcedAligner keeps of a word
+    return char == "'" or unicodedata.category(char)[0] in "LN"
+
+
 def word_counter(processor, spoken: str | None):
     """How many words the aligner made of a part of a piece, split as it splits them in that language."""
     from transformers.models.qwen3_asr.processing_qwen3_asr import LANGUAGE_CODE_TO_NAME
@@ -589,6 +625,7 @@ class Qwen3ASRBackend(ASRBackend):
                 continue
             count = word_counter(processor, spoken) if processor else (lambda part: 0)
             for sentence, own in sentences_of(text, timed, count) if timed else [(text.strip(), [])]:
+                own = words_as_written(sentence, own)
                 index = len(rows)
                 rows.append({
                     "utterance_index": index,
@@ -696,7 +733,7 @@ def qwen3_key(config) -> str:
 @register_extractor
 class ASRExtractor(Extractor):
     name = "text.asr"
-    version = "0.13.0"
+    version = "0.14.0"
     scale = Scale.EVENT
     group = "text"
     config_sections = (
@@ -1272,7 +1309,7 @@ class SharedASRExtractor(Extractor):
     """Speech on a shared microphone recognised before anyone names the voices, so naming can read what each voice says."""
 
     name = SHARED_ASR
-    version = "0.4.0"
+    version = "0.5.0"
     scale = Scale.RECORDING
     group = "text"
     config_sections = (

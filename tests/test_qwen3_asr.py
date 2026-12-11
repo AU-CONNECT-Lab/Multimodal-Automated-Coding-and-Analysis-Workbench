@@ -5,6 +5,7 @@ import wave
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from macaw.config.schema import TextSection
@@ -101,7 +102,20 @@ class TestTranscribe:
         lines, words = backend.transcribe(track, language="en", word_timestamps=True)
         assert lines["text"].tolist() == ["Hello there.", "Fine.", "Bye."]
         assert lines["t_start"].tolist() == [1.2, 3.0, 21.0] and lines["language"].tolist() == ["en"] * 3
-        assert words.groupby("utterance_index")["word"].apply(list).tolist() == [["Hello", "there"], ["Fine"], ["Bye"]]
+        assert words.groupby("utterance_index")["word"].apply(list).tolist() == [["Hello", "there."], ["Fine."], ["Bye."]]
+
+    def test_a_question_split_between_two_voices_keeps_its_marks(self, track, monkeypatch):
+        monkeypatch.setitem(sys.modules, ALIGNER_NAMES, SimpleNamespace(LANGUAGE_CODE_TO_NAME={"en": "English"}))
+        monkeypatch.setattr(asr_module, "speech_pieces", lambda samples, joined=True: [(1.0, 5.0)])
+        backend = Qwen3ASRBackend(None, device="cpu")
+        monkeypatch.setattr(backend, "_recognise", lambda samples, pieces, language: [("Okay, ready? Yes!", "en")])
+        monkeypatch.setattr(backend, "_align", lambda samples, pieces, heard, name: [
+            [word("Okay", 1.0), word("ready", 1.4), word("Yes", 3.0)]])
+        backend._aligner = (SimpleNamespace(split_words_for_alignment=lambda text, language: text.split()), None)
+        lines, words = backend.transcribe(track, language="en", word_timestamps=True)
+        turns = pd.DataFrame({"t_start": [0.5, 1.2], "t_end": [1.2, 4.0], "label": ["A", "B"]})
+        split, _, _ = asr_module.split_by_voice(lines, words, turns, {"A": "A", "B": "B"})
+        assert split[["subject_id", "text"]].values.tolist() == [["A", "Okay,"], ["B", "ready?"], ["B", "Yes!"]]
 
     def test_without_word_times_each_stretch_of_speech_is_one_line(self, track, monkeypatch):
         stretches = [(1.0, 2.0), (25.0, 28.0)]
@@ -116,6 +130,25 @@ class TestTranscribe:
         monkeypatch.setattr(asr_module, "speech_pieces", lambda samples, joined=True: [])
         lines, words = Qwen3ASRBackend(None, device="cpu").transcribe(track, language="en", word_timestamps=True)
         assert lines.empty and words.empty and "utterance_index" in lines.columns
+
+
+class TestWordsAsWritten:
+    def forms(self, text, *aligned):
+        return [w["word"] for w in asr_module.words_as_written(text, [word(w, 0.0) for w in aligned])]
+
+    def test_marks_go_to_the_word_they_follow_and_an_opening_quote_to_the_next(self):
+        assert self.forms('¿Qué? "Stop," he said - no.', "Qué", "Stop", "he", "said", "no") == ["¿Qué?", '"Stop,"', "he", "said -", "no."]
+
+    def test_marks_inside_a_word_are_kept(self):
+        assert self.forms("A well-known U.S. city, isn’t it?", "A", "wellknown", "US", "city", "isnt", "it") == [
+            "A", "well-known", "U.S.", "city,", "isn’t", "it?"]
+
+    def test_without_spaces_an_opening_bracket_starts_the_next_word(self):
+        assert self.forms("他说：「你好」。", "他", "说", "你", "好") == ["他", "说：", "「你", "好」。"]
+
+    def test_words_the_text_does_not_hold_in_order_stay_as_the_aligner_gave_them(self):
+        assert self.forms("Hello there.", "there", "Hello") == ["there", "Hello"]
+        assert self.forms("Hello there friend.", "Hello", "there") == ["Hello", "there"]
 
 
 class TestTrackLanguage:
