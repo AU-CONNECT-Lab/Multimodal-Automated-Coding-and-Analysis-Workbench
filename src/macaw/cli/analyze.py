@@ -97,9 +97,13 @@ def refresh_project_page(config: Path, overrides: dict | None = None) -> None:
 
 
 def echo_outcomes(outcomes) -> None:
+    from macaw.analysis.builtin import condition_of
+
     for outcome in outcomes:
         typer.echo(str(outcome.table))
         typer.echo(f"{outcome.name}: {outcome.rows} rows; {outcome.computed} computed, {outcome.reused} unchanged")
+        if condition_of(outcome.method):
+            typer.echo(f"{outcome.name}: {condition_of(outcome.method)}")
         if outcome.waiting:
             typer.echo(f"{outcome.name}: not yet run for {', '.join(outcome.waiting)}, which macaw run has not prepared")
         for failure in outcome.failed:

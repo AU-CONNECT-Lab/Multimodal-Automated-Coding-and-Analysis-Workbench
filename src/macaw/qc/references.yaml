@@ -390,3 +390,36 @@ roth2020:
   pages: 4492--4496
   doi: 10.1109/ICASSP40776.2020.9053900
   year: 2020
+
+boker2002:
+  type: article
+  author: "Boker, Steven M. and Rotondo, Jennifer L. and Xu, Minquan and King, Kadijah"
+  title: "Windowed cross-correlation and peak picking for the analysis of variability in the association between behavioral time series"
+  journal: Psychological Methods
+  volume: 7
+  number: 3
+  pages: 338--355
+  doi: 10.1037/1082-989X.7.3.338
+  year: 2002
+
+kleinbub2021:
+  type: article
+  author: "Kleinbub, Johann R. and Ramseyer, Fabian T."
+  title: "rMEA: An R package to assess nonverbal synchronization in motion energy analysis time-series"
+  journal: Psychotherapy Research
+  volume: 31
+  number: 6
+  pages: 817--830
+  doi: 10.1080/10503307.2020.1844334
+  year: 2021
+
+bernieri1988:
+  type: article
+  author: "Bernieri, Frank J. and Reznick, J. Steven and Rosenthal, Robert"
+  title: "Synchrony, pseudosynchrony, and dissynchrony: Measuring the entrainment process in mother-infant interactions"
+  journal: Journal of Personality and Social Psychology
+  volume: 54
+  number: 2
+  pages: 243--253
+  doi: 10.1037/0022-3514.54.2.243
+  year: 1988

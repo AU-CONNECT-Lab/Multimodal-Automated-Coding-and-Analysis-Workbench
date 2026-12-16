@@ -147,9 +147,9 @@ def test_two_entries_of_one_name_and_a_method_that_is_no_function_are_refused(pr
     project.settings("analysis:\n  - name: a\n    method: x.y\n  - name: a\n    method: x.z\n")
     with pytest.raises(ConfigError, match="two entries named a"):
         resolve_config(project.path)
-    text = project.path.read_text(encoding="utf-8").replace("  - name: a\n    method: x.z\n", "").replace("method: x.y", "method: synchrony")
+    text = project.path.read_text(encoding="utf-8").replace("  - name: a\n    method: x.z\n", "").replace("method: x.y", "method: moving_together")
     project.path.write_text(text, encoding="utf-8")
-    with pytest.raises(ConfigError, match="method synchrony is not file.function"):
+    with pytest.raises(ConfigError, match=r"method moving_together is not a built-in \(.*synchrony.*\) or file.function"):
         analyze(project.path)
 
 

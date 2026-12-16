@@ -63,8 +63,10 @@ def listing(found: list[dict]):
         for entry in found for failure in entry["failed"]
     ]
     broken = [html.Li(f"{entry['name']}: {entry['why']}") for entry in found if entry["state"] == "cannot run"]
+    conditions = [html.Li(f"{entry['name']}: {entry['condition']}") for entry in found if entry.get("condition")]
     return [
         ui.table(["Name", "Function", "Settings", "State", "Rows", "Written (UTC)"], rows, numeric={"Rows"}),
+        *([html.Ul(conditions, className="hint")] if conditions else []),
         *([html.Ul(broken + failures, className="problems")] if broken or failures else []),
     ]
 

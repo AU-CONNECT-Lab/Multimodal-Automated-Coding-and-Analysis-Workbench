@@ -1,7 +1,46 @@
 (analysis)=
-# Analyses of your own
+# Analyses
 
-MACAW describes each recording. Indices that relate two series or reduce one to a number, such as the synchrony of two people's movement or how often one person responds to another within a few seconds, depend on choices that belong to the study: the window, the lag, the control they are compared with. Such an index is written as a Python function in the project's `scripts` folder, and `macaw analyze` runs it on every recording and on each of its named segments ({ref}`segments`), with the same measures, codes and tables that `macaw export` gives. Each analysis writes one table, with a data dictionary beside it.
+MACAW describes each recording. Indices that relate two series or reduce one to a number, such as the synchrony of two people's movement or how often one person responds to another within a few seconds, depend on choices that belong to the study: the window, the lag, the control they are compared with. MACAW provides the most common of them as built-in analyses, each with the settings most often reported in the literature as its defaults; any other is written as a Python function in the project's `scripts` folder. `macaw analyze` runs each analysis the settings list on every recording and on each of its named segments ({ref}`segments`), with the same measures, codes and tables that `macaw export` gives. Each analysis writes one table, with a data dictionary beside it. Each number is computed within one recording or segment; comparisons between recordings and the statistical models that make them remain with the study.
+
+## Built-in analyses
+
+A built-in analysis is named by its key in `method`; every other key of the entry is one of its settings, and a setting left out takes the default given below.
+
+```yaml
+analysis:
+  - name: movement_sync
+    method: synchrony
+    series: upper_body_speed
+```
+
+### Synchrony
+
+`method: synchrony` computes the synchrony of each two participants' series of one frame measure as windowed lagged cross-correlation (Boker et al., 2002; Kleinbub & Ramseyer, 2021). Each series is averaged to `rate_hz` and smoothed with a moving average over `smooth_s`, the average at the series' ends and next to gaps taken over the samples present. In consecutive non-overlapping windows of `window_s`, the Pearson correlation of the two series is computed at every lag up to `max_lag_s` in either direction, over the samples both series have, Fisher-z transformed, and taken as its absolute value. A window in which either series has less than `min_valid` of its samples, for instance because a person was out of view, is left out, and gaps are never filled in.
+
+`series`
+: The frame measure, such as `upper_body_speed` or `motion_energy` ({ref}`measures`). There is no default: the study states what is synchronised.
+
+`window_s`, `max_lag_s`
+: 30 s and 3 s.
+
+`rate_hz`, `smooth_s`
+: 10 Hz and 0.5 s; `smooth_s: 0` leaves the series unsmoothed.
+
+`min_valid`
+: 0.8, the share of a window's samples each series needs.
+
+`controls`
+: 1000, the largest number of shuffles and of pseudo pairs drawn for each control.
+
+One row per two participants gives `windows`, the windows used; `mean_z`, the mean over lags and windows; `peak_z`, the mean over windows of each window's largest value (Boker et al., 2002); and `peak_lag_s`, the median lag of that largest value, positive where `subject_id_b` follows `subject_id`. Each of `mean_z` and `peak_z` is compared with two controls, each giving a p value (the share of control values, the pair's own included, at or above the pair's) and an effect size (the pair's value less the controls' mean, over their standard deviation):
+
+- *shuffled* (`_shuffled_p`, `_shuffled_es`, `shuffles`): the pair's own windows shuffled so that every window of one person meets another window of the other (Ramseyer & Tschacher, 2011). With n windows there are no more than about n!/e shuffles, so a short recording cannot reach a small p.
+- *pseudo* (`_pseudo_p`, `_pseudo_es`, `pseudo_pairs`): a person of `subject_id`'s role and a person of `subject_id_b`'s role from two other families, in recordings of the same task and, within a named segment, the same segment (Bernieri et al., 1988). The family is the recording's `group_id` and the task its `task`, as the recording folder pattern names them; a recording that names no family counts as a family of its own.
+
+:::{important}
+The series has to measure each person alone: motion energy holds only where each person's region shows that person and nothing else that moves. The shuffled control holds only where the task gives the two people no timing in common. On a task that starts or proceeds the same way for everyone, windows matched in time are alike for that reason alone, and the shuffled control finds pairs synchronous more often than chance allows; the pseudo-pair control keeps this common timing in its pairs and holds there, but needs recordings of the same task from other families.
+:::
 
 ## Writing an analysis
 
@@ -92,8 +131,18 @@ The Analysis page of the workbench lists each analysis with its function and set
 The Analysis page, with three analyses of a project, one of them failed on a recording, and the table of the first.
 ```
 
-The Methods (`macaw methods`) name each analysis with the function and settings its table was computed with, and the recordings it was computed for; what the function computes is for the study to describe there.
+The Methods (`macaw methods`) name each analysis with the settings its table was computed with and the recordings it was computed for. For a built-in analysis they describe what was computed and cite the method; what a function of the project's own computes is for the study to describe there.
 
 :::{important}
 Every file in the `scripts` folder is executed as Python whenever MACAW reads the project ({ref}`extending`). An analysis reads only what `macaw export` gives; whether an index holds for the data, for example whether the measure is comparable across the recordings it is computed for, remains for the study to decide, and the data dictionary of each measure states the conditions under which it holds.
 :::
+
+## References
+
+Bernieri, F. J., Reznick, J. S., & Rosenthal, R. (1988). Synchrony, pseudosynchrony, and dissynchrony: Measuring the entrainment process in mother-infant interactions. *Journal of Personality and Social Psychology, 54*(2), 243–253.
+
+Boker, S. M., Rotondo, J. L., Xu, M., & King, K. (2002). Windowed cross-correlation and peak picking for the analysis of variability in the association between behavioral time series. *Psychological Methods, 7*(3), 338–355.
+
+Kleinbub, J. R., & Ramseyer, F. T. (2021). rMEA: An R package to assess nonverbal synchronization in motion energy analysis time-series. *Psychotherapy Research, 31*(6), 817–830.
+
+Ramseyer, F., & Tschacher, W. (2011). Nonverbal synchrony in psychotherapy: Coordinated body movement reflects relationship quality and outcome. *Journal of Consulting and Clinical Psychology, 79*(3), 284–295.

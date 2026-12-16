@@ -15,14 +15,12 @@ from typing import Callable
 
 import pandas as pd
 
-from macaw import __version__
+from macaw.analysis.builtin import BUILTIN, builtin_code
 from macaw.analysis.data import RecordingData, Sources, Span, read_again
 from macaw.exceptions import ConfigError, MacawError
 
 # the columns macaw puts first in every analysis table
 IDENTITY = ("recording_id", "group_id", "session_id", "task", "run", "segment")
-# built-in analyses by name; each a function of (data, **settings) like a project's own
-BUILTIN: dict[str, Callable] = {}
 PARTS = ".parts"
 STATUS = ".status"
 
@@ -43,12 +41,12 @@ class Outcome:
 
 
 def method_of(config, entry) -> tuple[Callable, str]:
-    """The function an entry names and what stands for its code: the script file's content, or the package's version."""
+    """The function an entry names and what stands for its code: the script file's content, or the built-ins'."""
     from macaw.config.hashing import hash_referenced_file
     from macaw.project_scripts import script_function, script_path
 
     if entry.method in BUILTIN:
-        return BUILTIN[entry.method], f"pymacaw {__version__}"
+        return BUILTIN[entry.method].function, builtin_code()
     folder = Path(config.project.scripts_dir)
     if "." not in entry.method:
         known = f"a built-in ({', '.join(sorted(BUILTIN))}) or " if BUILTIN else ""

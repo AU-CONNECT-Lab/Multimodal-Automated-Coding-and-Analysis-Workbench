@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from macaw.analysis.builtin import condition_of
 from macaw.analysis.run import entry_key, export_settings, method_of, read_status, status_path
 from macaw.exceptions import MacawError
 
@@ -24,6 +25,7 @@ def standing(config) -> list[dict]:
         row = {
             "name": entry.name, "method": entry.method, "settings": entry.settings(), "table": layout.analysis_dir / f"{entry.name}.csv",
             "rows": said["rows"] if said else None, "written": said["written"] if said else None, "failed": said["failed"] if said else [],
+            "condition": condition_of(entry.method),
         }
         try:
             key = entry_key(entry, method_of(config, entry)[1])

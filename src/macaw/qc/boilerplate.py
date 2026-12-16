@@ -273,6 +273,11 @@ def _analysis(found: dict) -> str:
     given = f", with {_listed([f'{key} {value}' for key, value in settings.items()])}" if settings else ""
     within = " and within each of its named segments" if found["segmented"] else ""
     each = "the recording" if found["recordings"] == 1 else f"each of the {_count(found['recordings'])} recordings"
+    from macaw.analysis.builtin import BUILTIN, effective
+
+    builtin = BUILTIN.get(found["method"])
+    if builtin is not None:
+        return f"The index {found['name']} was computed for {each}{within}. " + builtin.methods(effective(builtin.function, settings))
     return (
         f"The index {found['name']} was computed for {each}{within} from the measures described above by "
         f"{found['method']}, a function written for this study{given}."
