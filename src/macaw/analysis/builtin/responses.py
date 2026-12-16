@@ -34,9 +34,7 @@ def responses(data, window_s: float = 5.0, of: str = "speech", tier: str | None 
 
 
 def answered(bids: pd.DataFrame, answers: pd.DataFrame, window_s: float, data) -> tuple[np.ndarray, int]:
-    """For each bid that could be watched to its window's end, the latency of the answer (NaN where none came), and the
-    number of bids that could not: an answer is the other's talk or behaviour starting before the bid's end plus the
-    window and before the bidder starts again, and lasting past the bid's end."""
+    """Each watched bid's answer latency (NaN where none came), and the number of bids not watched to their window's end."""
     starts, ends = bids["t_start"].to_numpy(dtype=float), bids["t_end"].to_numpy(dtype=float)
     their_starts, their_ends = answers["t_start"].to_numpy(dtype=float), answers["t_end"].to_numpy(dtype=float)
     order = np.argsort(starts, kind="stable")

@@ -1,5 +1,4 @@
-"""Synchrony of two people's series of one frame measure: windowed lagged cross-correlation, compared with the pair's own
-windows shuffled and with pseudo pairs from other families recorded in the same task."""
+"""Synchrony of two people's series of one frame measure, against shuffled windows and against pseudo pairs."""
 
 from __future__ import annotations
 
@@ -59,8 +58,7 @@ class Grid:
         self.lags = np.arange(-lag, lag + 1)
 
     def series(self, data, name: str) -> dict[str, np.ndarray]:
-        """Each person's series on a grid of 1/rate_hz from the span's start: the frames of each step averaged, then a moving
-        average over smooth_s of the samples there are; a step without a frame stays empty."""
+        """Each person's series on a 1/rate_hz grid from the span's start, smoothed over the samples present; a step without a frame stays empty."""
         frames = data.features([name], scale="frame")
         if frames.empty or name not in frames.columns:
             return {}
@@ -91,8 +89,7 @@ class Grid:
         return np.arange(n) * self.win
 
     def pieces(self, line: np.ndarray, starts: np.ndarray, leads: bool) -> np.ndarray:
-        """(window, lag, sample): at lag l >= 0 the leading series reads its window as it is and the other reads it l
-        samples later; at a negative lag the two swap, as rMEA's MEAccf has it."""
+        """(window, lag, sample) pieces; at a negative lag the leading and following series swap, as rMEA's MEAccf has it."""
         shift = np.abs(self.lags)
         offset = np.where(self.lags >= 0, 0, shift) if leads else np.where(self.lags >= 0, shift, 0)
         index = starts[:, None, None] + offset[None, :, None] + np.arange(self.win)[None, None, :]
@@ -104,8 +101,7 @@ class Grid:
 
 
 def absolute_z(a: np.ndarray, b: np.ndarray, spec: str) -> np.ndarray:
-    """The absolute Fisher z of the Pearson correlation over the samples both pieces have, per window pairing and lag;
-    empty where fewer than three or either side does not vary."""
+    """|Fisher z| of the Pearson correlation over the samples both pieces have; empty below three samples or where one is flat."""
     present_a, present_b = np.isfinite(a), np.isfinite(b)
     a0, b0 = np.where(present_a, a, 0.0), np.where(present_b, b, 0.0)
     fa, fb = present_a.astype(float), present_b.astype(float)
@@ -172,8 +168,7 @@ def _pair(a, b, grid: Grid, controls: int, rng, pool_a: dict, pool_b: dict) -> d
 
 
 def _pseudo_pool(data, series: str, grid: Grid) -> dict[str, dict[str, tuple[str, np.ndarray]]]:
-    """For each role, its series in each other recording of the same task by another family: {role: {recording:
-    (family, series)}}; a recording that names no family is a family of its own."""
+    """Each role's series in the other recordings of the same task by other families: {role: {recording: (family, series)}}."""
     own = data.entities
     task = own.get("task")
     family = own.get("group_id") if _known(own.get("group_id")) else data.recording_id

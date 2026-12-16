@@ -24,8 +24,7 @@ def lag_sequences(data, of: str = "speech", tier: str | None = None, annotator: 
 
 
 def with_pauses(found: pd.DataFrame, pause_s: float | None, runs: np.ndarray) -> tuple[list[str], list[int]]:
-    """The events' labels in time order, a pause before each event that follows pause_s or more with nothing going on,
-    and each one's uncut stretch of the span."""
+    """The events' labels in time order with a pause before each that follows pause_s of nothing, and each one's uncut stretch."""
     labels, where = [], []
     busy_until, run_of = -np.inf, None
     for label, start, end, run in zip(found["label"], found["t_start"], found["t_end"], runs):
@@ -41,8 +40,7 @@ def with_pauses(found: pd.DataFrame, pause_s: float | None, runs: np.ndarray) ->
 
 
 def lag_table(labels: list[str], runs: list[int], lag: int) -> pd.DataFrame:
-    """For each given and target event, how often the target came lag events after the given one within an uncut stretch,
-    with the conditional probability, the adjusted residual and Yule's Q of the 2 x 2 table."""
+    """Counts, conditional probabilities, adjusted residuals and Yule's Q of each target lag events after each given event."""
     pairs = [(labels[i], labels[i + lag]) for i in range(len(labels) - lag) if runs[i] == runs[i + lag]]
     columns = ["given", "target", "lag", "count", "given_count", "target_count", "transitions", "probability", "expected", "adjusted_residual", "yules_q"]
     if not pairs:
@@ -77,8 +75,7 @@ def state_transitions(data, of: str = "speech", step_s: float = 0.5, tier: str |
 
 
 def transition_table(sequence: pd.DataFrame, step_s: float) -> pd.DataFrame:
-    """How often each joint state, every series' state at once, gave way to each in the next step, and the share of the
-    steps out of a state that went to each; a step without a state in some series breaks the chain."""
+    """Counts and probabilities of each joint state giving way to each in the next step; a step without a state breaks the chain."""
     columns = ["from_state", "to_state", "count", "probability"]
     if sequence.empty:
         return pd.DataFrame(columns=columns)

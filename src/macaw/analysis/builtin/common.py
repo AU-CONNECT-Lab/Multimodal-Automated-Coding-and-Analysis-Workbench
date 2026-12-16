@@ -15,8 +15,7 @@ SEED = 0
 
 
 def against(value: float, null: np.ndarray) -> tuple[float, float]:
-    """(p, effect size): the share of control values at or above the value, counting the value itself, and its distance
-    from their mean in their standard deviations."""
+    """(p, effect size) of a value against control values; p counts the value itself among them."""
     null = np.asarray(null, dtype=float)
     null = null[np.isfinite(null)]
     if not np.isfinite(value) or len(null) == 0:
@@ -41,8 +40,7 @@ def derangements(n: int, most: int, rng: np.random.Generator) -> np.ndarray:
 
 
 def events(data, of: str, tier: str | None, annotator: str | None) -> pd.DataFrame:
-    """subject_id, label, t_start, t_end of each stretch of talk (of speech) or coded interval (of codes), in time order,
-    those touching a stretch cut out left out, for they were not observed whole."""
+    """Each stretch of talk or coded interval as subject_id, label, t_start, t_end in time order, those touching a cut left out."""
     if of == "speech":
         if tier is not None or annotator is not None:
             raise MacawError("tier and annotator choose among codes; leave them out where of is speech")

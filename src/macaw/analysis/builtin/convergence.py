@@ -1,5 +1,4 @@
-"""Acoustic-prosodic entrainment between the turns on either side of each change of speaker: proximity, convergence and
-synchrony, for each direction and voice measure."""
+"""Acoustic-prosodic entrainment between the turns on either side of each change of speaker."""
 
 from __future__ import annotations
 
