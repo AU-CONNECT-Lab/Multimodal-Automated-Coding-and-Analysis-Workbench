@@ -56,6 +56,16 @@ The series has to measure each person alone: motion energy holds only where each
 
 One row per direction gives `bids`, the bids whose next `window_s` could be observed whole; `unobserved`, those whose window ran into a stretch cut out or past the end of the span, which are left out; `responded`; `rate`; and the median and mean latency from a bid's end to its answer, negative where the answer began before the bid ended.
 
+### Convergence
+
+`method: convergence` computes acoustic-prosodic entrainment (Levitan & Hirschberg, 2011) from the turns on either side of each change of speaker, as `prosody.turn_pairs` gives them ({ref}`measures`), for each direction and voice measure:
+
+- `proximity`: the mean absolute difference between the new speaker's turn and the previous speaker's turns at other changes (`nonadjacent_diff`), less that between the two adjacent turns (`adjacent_diff`); positive where a turn lies closer to the turn it answers than to the other speaker's turns in general.
+- `convergence_r`: the Pearson correlation of the adjacent difference, negated, with time; positive where the two speakers' turns grow closer over the span.
+- `synchrony_r`: the Pearson correlation between the two adjacent turns across the changes of speaker.
+
+`measures` lists the turn measures, such as `[turn_f0_mean_hz, turn_speech_rate_wps]`; all of them by default. Intensity, shimmer, the harmonics-to-noise ratio and cepstral peak prominence depend on the microphone and its distance from the speaker; they are standardised within each speaker first (`standardised`), so their differences are in that speaker's standard deviations.
+
 ## Writing an analysis
 
 ```console
@@ -158,5 +168,7 @@ Bernieri, F. J., Reznick, J. S., & Rosenthal, R. (1988). Synchrony, pseudosynchr
 Boker, S. M., Rotondo, J. L., Xu, M., & King, K. (2002). Windowed cross-correlation and peak picking for the analysis of variability in the association between behavioral time series. *Psychological Methods, 7*(3), 338–355.
 
 Kleinbub, J. R., & Ramseyer, F. T. (2021). rMEA: An R package to assess nonverbal synchronization in motion energy analysis time-series. *Psychotherapy Research, 31*(6), 817–830.
+
+Levitan, R., & Hirschberg, J. (2011). Measuring acoustic-prosodic entrainment with respect to multiple levels and dimensions. In *Proceedings of Interspeech 2011* (pp. 3081–3084).
 
 Ramseyer, F., & Tschacher, W. (2011). Nonverbal synchrony in psychotherapy: Coordinated body movement reflects relationship quality and outcome. *Journal of Consulting and Clinical Psychology, 79*(3), 284–295.

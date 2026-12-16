@@ -201,3 +201,27 @@ def test_responses_read_one_coder_s_codes_of_a_tier():
         responses(Fake(codes=codes), of="codes", tier="bids")
     table = responses(Fake(codes=codes), of="codes", tier="bids", annotator="ann").set_index("subject_id")
     assert table.loc["parent", "responded"] == 1 and table.loc["parent", "latency_median_s"] == pytest.approx(1.0)
+
+
+def test_convergence_compares_adjacent_turns_with_the_others_and_follows_them_over_time():
+    from macaw.analysis.builtin.convergence import convergence, entrainment
+
+    pairs = pd.DataFrame({"t_start": [1.0, 2.0, 3.0, 4.0], "x": [100.0, 200.0, 300.0, 400.0], "y": [110.0, 190.0, 305.0, 401.0]})
+    found = entrainment(pairs)
+    every = np.abs(pairs["y"].to_numpy()[:, None] - pairs["x"].to_numpy()[None, :])
+    assert found["adjacent_diff"] == pytest.approx(np.mean([10, 10, 5, 1]))
+    assert found["nonadjacent_diff"] == pytest.approx((every.sum() - np.trace(every)) / 12)
+    assert found["proximity"] > 0 and found["convergence_r"] > 0.9 and found["synchrony_r"] > 0.99
+    features = pd.DataFrame({
+        "subject_id": ["child"] * 4, "subject_id_b": ["parent"] * 4, "t_start": pairs["t_start"],
+        "prior_turn_f0_mean_hz": pairs["x"], "next_turn_f0_mean_hz": pairs["y"],
+        "prior_turn_intensity_db": [60.0, 62.0, 64.0, 66.0], "next_turn_intensity_db": [50.0, 52.0, 54.0, 56.0],
+    })
+    table = convergence(Fake(features=features), measures=["turn_f0_mean_hz", "turn_intensity_db"]).set_index(["subject_id", "measure"])
+    assert table.loc[("child", "turn_f0_mean_hz"), "adjacent_diff"] == pytest.approx(6.5)
+    # intensity depends on the microphone: each speaker's own scale, so the 10 dB between the microphones is gone
+    loud = table.loc[("child", "turn_intensity_db")]
+    assert bool(loud["standardised"]) and loud["adjacent_diff"] == pytest.approx(0.0)
+    assert table.loc[("parent", "turn_f0_mean_hz"), "pairs"] == 0
+    with pytest.raises(Exception, match="not among the turn measures"):
+        convergence(Fake(features=features), measures=["loudness"])

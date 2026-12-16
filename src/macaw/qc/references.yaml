@@ -423,3 +423,12 @@ bernieri1988:
   pages: 243--253
   doi: 10.1037/0022-3514.54.2.243
   year: 1988
+
+levitan2011:
+  type: inproceedings
+  author: "Levitan, Rivka and Hirschberg, Julia"
+  title: "Measuring acoustic-prosodic entrainment with respect to multiple levels and dimensions"
+  booktitle: Proceedings of Interspeech 2011
+  pages: 3081--3084
+  doi: 10.21437/Interspeech.2011-771
+  year: 2011
