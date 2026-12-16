@@ -36,7 +36,8 @@ def synchrony(
         raise MacawError(f"a window of {window_s:g} s at {rate_hz:g} Hz holds {win} samples; it needs at least 3 and more than the {lag} of max_lag_s")
     grid = Grid(win, lag, rate_hz, smooth_s, min_valid)
     own = grid.series(data, series)
-    if not own:
+    # a named segment may lie where nothing was observed; the whole recording says whether the measure exists
+    if not own and data.segment is None:
         raise MacawError(f"series {series}: the recording has no frames of a measure of that name")
     rng = np.random.default_rng(SEED)
     pool = _pseudo_pool(data, series, grid)

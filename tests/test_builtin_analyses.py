@@ -128,6 +128,16 @@ def test_synchrony_says_so_where_the_recording_has_no_such_measure(families):
     assert "series upper_body_speed: the recording has no frames of a measure of that name" in outcome.failed[0]["error"]
 
 
+def test_synchrony_gives_empty_rows_for_a_segment_where_nothing_was_observed(families):
+    (families.path.parent / "segments.csv").write_text("recording,segment,start_s,end_s\nf2_play,late,70,80\n", encoding="utf-8")
+    synchrony_entry(families)
+    outcome = analyze(families.path)[0]
+    assert not outcome.failed
+    table = pd.read_csv(outcome.table)
+    late = table[table["segment"] == "late"]
+    assert len(late) == 1 and late["windows"].iloc[0] == 0 and np.isnan(late["mean_z"].iloc[0])
+
+
 def test_the_methods_describe_a_built_in_with_its_settings_and_cite_the_method():
     from macaw.qc.boilerplate import _analysis, load_references, render
 
