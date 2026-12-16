@@ -432,3 +432,11 @@ levitan2011:
   pages: 3081--3084
   doi: 10.21437/Interspeech.2011-771
   year: 2011
+
+bakeman2011:
+  type: book
+  author: "Bakeman, Roger and Quera, Vicenç"
+  title: "Sequential analysis and observational methods for the behavioral sciences"
+  publisher: Cambridge University Press
+  doi: 10.1017/CBO9781139017343
+  year: 2011

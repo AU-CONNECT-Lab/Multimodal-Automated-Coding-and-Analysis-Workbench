@@ -225,3 +225,34 @@ def test_convergence_compares_adjacent_turns_with_the_others_and_follows_them_ov
     assert table.loc[("parent", "turn_f0_mean_hz"), "pairs"] == 0
     with pytest.raises(Exception, match="not among the turn measures"):
         convergence(Fake(features=features), measures=["loudness"])
+
+
+def test_lag_sequences_count_what_follows_with_pauses_and_never_across_a_cut():
+    from macaw.analysis.builtin.sequences import lag_sequences
+
+    data = Fake(talk([("child", 0, 1), ("parent", 1.5, 2), ("child", 2.5, 3), ("parent", 6, 7), ("child", 7.5, 8), ("parent", 95, 96)]), cuts=[(20, 30)])
+    table = lag_sequences(data).set_index(["given", "target"])
+    # child parent child pause parent child | cut | parent
+    assert table.loc[("child", "parent"), "count"] == 1 and table.loc[("parent", "child"), "count"] == 2
+    assert table.loc[("child", "pause"), "count"] == 1 and table.loc[("pause", "parent"), "count"] == 1
+    assert table["transitions"].iloc[0] == 5 and table.loc[("parent", "child"), "probability"] == pytest.approx(1.0)
+    assert table.loc[("parent", "child"), "yules_q"] == pytest.approx(1.0)
+    n_g, n_t, n = 2, 2, 5
+    expected = n_g * n_t / n
+    assert table.loc[("parent", "child"), "adjusted_residual"] == pytest.approx((2 - expected) / np.sqrt(expected * (1 - n_g / n) * (1 - n_t / n)))
+    assert lag_sequences(data, pause_s=None).set_index(["given", "target"]).loc[("child", "parent"), "count"] == 2
+
+
+def test_state_transitions_count_joint_states_step_to_step():
+    from macaw.analysis.builtin.sequences import state_transitions
+
+    t = np.arange(6) * 0.5
+    sequence = pd.concat([
+        pd.DataFrame({"series": "parent", "t": t, "state": ["speech", "speech", "none", "none", None, "none"]}),
+        pd.DataFrame({"series": "child", "t": t, "state": ["none", "none", "speech", "speech", "none", "none"]}),
+    ])
+    table = state_transitions(Fake(sequence=sequence)).set_index(["from_state", "to_state"])
+    talking, answering = "child=none; parent=speech", "child=speech; parent=none"
+    assert table.loc[(talking, talking), "count"] == 1 and table.loc[(talking, answering), "count"] == 1
+    # the step without a state breaks the chain
+    assert table["count"].sum() == 3 and table.loc[(answering, answering), "probability"] == pytest.approx(1.0)

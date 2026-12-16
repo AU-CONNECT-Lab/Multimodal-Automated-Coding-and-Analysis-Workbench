@@ -66,6 +66,16 @@ One row per direction gives `bids`, the bids whose next `window_s` could be obse
 
 `measures` lists the turn measures, such as `[turn_f0_mean_hz, turn_speech_rate_wps]`; all of them by default. Intensity, shimmer, the harmonics-to-noise ratio and cepstral peak prominence depend on the microphone and its distance from the speaker; they are standardised within each speaker first (`standardised`), so their differences are in that speaker's standard deviations.
 
+### Lag sequences
+
+`method: lag_sequences` is a lag sequential analysis (Bakeman & Quera, 2011) of events in the order they start: each stretch of talk, named by its speaker (`of: speech`), or each coded interval of one tier, named by its participant and code (`of: codes`, with `tier` and, where the tier has several coders, `annotator`). Where nothing goes on for `pause_s` or longer (2 s; `null` for none), a `pause` event is placed between the events, as in measures of reciprocal vocal contingency, so that two utterances far apart in time are not read as one following the other. No sequence crosses a stretch cut out.
+
+For each two kinds of event, the table gives how often the `target` came `lag` events after the `given` one (`lag` 1 by default), the conditional probability, the count expected were the two unrelated, the adjusted residual, read as a z score, and Yule's Q.
+
+### State transitions
+
+`method: state_transitions` reads the joint state of the participants in steps of `step_s` (0.5 s), as `data.sequence` gives it: who is speaking (`of: speech`), whose turn it is (`of: floor`) or each participant's code in a tier (`of: codes`). For each two joint states, the table gives how often one gave way to the other in the next step, staying in a state included, and the share of the steps out of the first state that went to the second. A step at least half cut out breaks the chain. The probabilities depend on `step_s`: the shorter the step, the more often a state follows itself.
+
 ## Writing an analysis
 
 ```console
@@ -162,6 +172,8 @@ Every file in the `scripts` folder is executed as Python whenever MACAW reads th
 :::
 
 ## References
+
+Bakeman, R., & Quera, V. (2011). *Sequential analysis and observational methods for the behavioral sciences*. Cambridge University Press.
 
 Bernieri, F. J., Reznick, J. S., & Rosenthal, R. (1988). Synchrony, pseudosynchrony, and dissynchrony: Measuring the entrainment process in mother-infant interactions. *Journal of Personality and Social Psychology, 54*(2), 243–253.
 

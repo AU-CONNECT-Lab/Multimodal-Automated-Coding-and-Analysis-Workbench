@@ -24,12 +24,14 @@ def condition_of(method: str) -> str:
 
 
 def _registry() -> dict[str, Builtin]:
-    from macaw.analysis.builtin import convergence, responses, synchrony
+    from macaw.analysis.builtin import convergence, responses, sequences, synchrony
 
     return {
         "synchrony": synchrony.BUILTIN,
         "responses": responses.BUILTIN,
         "convergence": convergence.BUILTIN,
+        "lag_sequences": sequences.LAG_SEQUENCES,
+        "state_transitions": sequences.STATE_TRANSITIONS,
     }
 
 

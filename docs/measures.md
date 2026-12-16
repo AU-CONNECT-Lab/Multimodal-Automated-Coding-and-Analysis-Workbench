@@ -172,11 +172,11 @@ divides each listed length or speed by the person's shoulder width, the 95th per
 (synchrony)=
 ## Synchrony, convergence and response rates
 
-MACAW leaves indices of synchrony and convergence to dedicated tools, or to an analysis of the project's own ({ref}`analysis`), since each involves choices (window, lag, normalisation) that belong to the study. It provides the series and the paired values these take.
+MACAW computes movement synchrony, response rates, prosodic convergence and sequences of what follows what as built-in analyses ({ref}`analysis`), with the settings most often reported in the literature as defaults. Since each involves choices (window, lag, normalisation) that belong to the study, it also provides the series and the paired values these rest on, for dedicated tools or an analysis of the project's own.
 
 ### Movement synchrony with rMEA or SUSY
 
-Motion energy ({ref}`motion`) is measured in every video frame, and therefore at a constant rate. Export the frames with `macaw export --scale frame`, then give each recording's two series to the R package rMEA:
+The built-in analysis `synchrony` computes windowed lagged cross-correlation with two controls ({ref}`analysis`). To use rMEA or SUSY instead: motion energy ({ref}`motion`) is measured in every video frame, and therefore at a constant rate. Export the frames with `macaw export --scale frame`, then give each recording's two series to the R package rMEA:
 
 ```r
 library(dplyr)
@@ -215,7 +215,7 @@ Other series at the frame rate, such as wrist speed or head angles, can be passe
 
 ### Prosodic convergence
 
-At each change of speaker, the results set the voice measures of the turn just handed over beside those of the turn that took the floor: `prior_<measure>` for the previous speaker's turn and `next_<measure>` for the new one, on one row per change, where `subject_id` is the new speaker and `subject_id_b` the previous one. The measures are those computed for every turn: pitch (mean, median, spread, range and slope), the voiced fraction, mean intensity, jitter, shimmer, harmonics-to-noise ratio, cepstral peak prominence, and speech rate in words per second. Indices of entrainment, such as the difference between adjacent turns or its change over the session, are computed from these pairs. Intensity and the amplitude measures depend on the microphone and its distance from the speaker, so they are usually standardised within each speaker before being compared.
+At each change of speaker, the results set the voice measures of the turn just handed over beside those of the turn that took the floor: `prior_<measure>` for the previous speaker's turn and `next_<measure>` for the new one, on one row per change, where `subject_id` is the new speaker and `subject_id_b` the previous one. The measures are those computed for every turn: pitch (mean, median, spread, range and slope), the voiced fraction, mean intensity, jitter, shimmer, harmonics-to-noise ratio, cepstral peak prominence, and speech rate in words per second. Indices of entrainment, such as the difference between adjacent turns or its change over the session, are computed from these pairs; the built-in analysis `convergence` gives proximity, convergence and synchrony for each measure ({ref}`analysis`). Intensity and the amplitude measures depend on the microphone and its distance from the speaker, so they are usually standardised within each speaker before being compared.
 
 ### Lexical overlap
 
@@ -223,22 +223,7 @@ For each turn taken directly after another participant's, `lexical_overlap` give
 
 ### Responses within a time window
 
-The proportion of one participant's turns that the other answers within a few seconds, as in the conversational turn counts of LENA, depends on the window, which varies between studies (2, 3 or 5 s). MACAW therefore gives, for every change of speaker, the floor transfer offset `fto_s` (the gap before the new turn, negative when it overlaps the previous one), and the rate is computed from it. For a 5 s window:
-
-```r
-features <- readr::read_csv("exports/features.csv", show_col_types = FALSE)
-turns <- features |>
-  filter(!is.na(turn_duration_s)) |>
-  count(recording_id, subject_id, name = "turns")
-answered <- features |>
-  filter(!is.na(fto_s), fto_s <= 5) |>
-  count(recording_id, subject_id = subject_id_b, name = "answered_within_5s")
-turns |>
-  left_join(answered, by = c("recording_id", "subject_id")) |>
-  mutate(answered_within_5s = coalesce(answered_within_5s, 0L), response_rate = answered_within_5s / turns)
-```
-
-The counts differ from those of LENA itself, which segments the audio in its own way.
+The built-in analysis `responses` ({ref}`analysis`) gives the share of one participant's stretches of talk, or coded intervals, that the other answers within a window, 5 s by default as in the conversational turn counts of LENA; the window varies between studies (2, 3 or 5 s). The counts differ from those of LENA itself, which segments the audio in its own way. For every change of speaker, the results also give the floor transfer offset `fto_s`, the gap before the new turn, negative when it overlaps the previous one.
 
 (measures)=
 ## Custom body measures
