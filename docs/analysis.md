@@ -12,6 +12,8 @@ analysis:
   - name: movement_sync
     method: synchrony
     series: upper_body_speed
+  - name: answers
+    method: responses
 ```
 
 ### Synchrony
@@ -41,6 +43,18 @@ One row per two participants gives `windows`, the windows used; `mean_z`, the me
 :::{important}
 The series has to measure each person alone: motion energy holds only where each person's region shows that person and nothing else that moves. The shuffled control holds only where the task gives the two people no timing in common. On a task that starts or proceeds the same way for everyone, windows matched in time are alike for that reason alone, and the shuffled control finds pairs synchronous more often than chance allows; the pseudo-pair control keeps this common timing in its pairs and holds there, but needs recordings of the same task from other families.
 :::
+
+### Responses
+
+`method: responses` counts, for each two participants and each direction, how often one answered the other within a window. Each stretch of talk of `subject_id_b` (`of: speech`), or each of their intervals in a tier of codes (`of: codes`), is a bid. A bid is answered where `subject_id`'s next stretch or interval starts before the bid's end plus `window_s`, and before `subject_id_b` starts again, and lasts past the bid's end: an answer that starts while the bid is still under way, such as an overlapping reply, counts, and one that lies within it, such as a backchannel, does not.
+
+`window_s`
+: 5 s, the window within which LENA counts a conversational turn.
+
+`of`, `tier`, `annotator`
+: `speech` reads the stretches of talk the turns rest on (the `talk` table that `macaw export -f turns` writes); `codes` reads the intervals of one tier, by one coder where the tier has several.
+
+One row per direction gives `bids`, the bids whose next `window_s` could be observed whole; `unobserved`, those whose window ran into a stretch cut out or past the end of the span, which are left out; `responded`; `rate`; and the median and mean latency from a bid's end to its answer, negative where the answer began before the bid ended.
 
 ## Writing an analysis
 

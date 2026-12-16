@@ -24,10 +24,11 @@ def condition_of(method: str) -> str:
 
 
 def _registry() -> dict[str, Builtin]:
-    from macaw.analysis.builtin import synchrony
+    from macaw.analysis.builtin import responses, synchrony
 
     return {
         "synchrony": synchrony.BUILTIN,
+        "responses": responses.BUILTIN,
     }
 
 

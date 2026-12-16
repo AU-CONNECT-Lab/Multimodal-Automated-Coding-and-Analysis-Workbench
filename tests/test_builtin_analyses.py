@@ -136,3 +136,68 @@ def test_the_methods_describe_a_built_in_with_its_settings_and_cite_the_method()
     rendered, used = render({"Analyses": [text]}, load_references())
     assert {"boker2002", "kleinbub2021", "ramseyer2011", "bernieri1988"} <= set(used)
     assert "(Boker et al., 2002" in rendered or "(Boker, Rotondo" in rendered
+
+
+class Fake:
+    """Enough of an analysis's data for the built-ins that read events, pairs or sequences."""
+
+    def __init__(self, talk=None, codes=None, features=None, sequence=None, people=("parent", "child"), start_s=0.0, end_s=100.0, cuts=()):
+        self.people, self.start_s, self.end_s, self.cuts = list(people), start_s, end_s, list(cuts)
+        self._talk, self._codes, self._features, self._sequence = talk, codes, features, sequence
+        self.described = {}
+
+    def table(self, name):
+        assert name == "talk"
+        return self._talk
+
+    def codes(self, tier=None, annotator=None):
+        found = self._codes[self._codes["tier"] == tier]
+        return found if annotator is None else found[found["annotator"] == annotator]
+
+    def features(self, names=None, scale=None):
+        return self._features
+
+    def sequence(self, of, step_s, tier=None, annotator=None):
+        return self._sequence
+
+    def describe(self, column, meaning, unit=None):
+        self.described[column] = (meaning, unit)
+
+
+def talk(rows):
+    return pd.DataFrame(rows, columns=["subject_id", "t_start", "t_end"]).assign(kept=True)
+
+
+def test_an_answer_starts_within_the_window_before_the_bidder_speaks_again_and_outlasts_the_bid():
+    from macaw.analysis.builtin.responses import responses
+
+    data = Fake(talk([
+        ("child", 0, 2), ("parent", 3, 4),            # answered 1 s after
+        ("child", 10, 12), ("parent", 11, 13),         # answered by overlapping talk, -1 s
+        ("child", 20, 25), ("parent", 21, 22),         # a backchannel inside the bid is no answer
+        ("child", 30, 31), ("child", 32, 33), ("parent", 34, 35),  # the child spoke again first: only the second is answered
+        ("child", 50, 51),                             # nothing for 5 s
+        ("child", 60, 61), ("parent", 70, 71),         # too late
+        ("child", 97, 98),                             # its window runs past the end
+    ]), cuts=[(80, 90)])
+    table = responses(data).set_index(["subject_id", "subject_id_b"])
+    row = table.loc[("parent", "child")]
+    assert (row["bids"], row["unobserved"], row["responded"]) == (7, 1, 3)
+    assert row["rate"] == pytest.approx(3 / 7) and row["latency_median_s"] == pytest.approx(1.0)
+    assert row["latency_mean_s"] == pytest.approx((1 - 1 + 1) / 3)
+    # the parent's talk before the cut cannot be followed through it
+    cut = Fake(talk([("parent", 76, 77)]), cuts=[(80, 90)])
+    assert responses(cut).set_index("subject_id").loc["child", "unobserved"] == 1
+
+
+def test_responses_read_one_coder_s_codes_of_a_tier():
+    from macaw.analysis.builtin.responses import responses
+
+    codes = pd.DataFrame(
+        [("child", "bids", 0, 1, "points", "ann"), ("parent", "bids", 2, 3, "names", "ann"), ("parent", "bids", 2, 3, "names", "other")],
+        columns=["subject_id", "tier", "t_start", "t_end", "label", "annotator"],
+    ).assign(abstained=False)
+    with pytest.raises(Exception, match="give annotator"):
+        responses(Fake(codes=codes), of="codes", tier="bids")
+    table = responses(Fake(codes=codes), of="codes", tier="bids", annotator="ann").set_index("subject_id")
+    assert table.loc["parent", "responded"] == 1 and table.loc["parent", "latency_median_s"] == pytest.approx(1.0)
