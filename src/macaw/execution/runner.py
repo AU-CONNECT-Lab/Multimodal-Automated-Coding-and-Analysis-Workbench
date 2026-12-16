@@ -551,16 +551,19 @@ def _run(
 
 
 def finish(
-    config: MacawConfig, recording_ids: list[str], extractors: list[str], execution_id: str, planned: list[str] | None = None
+    config: MacawConfig, recording_ids: list[str], extractors: list[str], execution_id: str, planned: list[str] | None = None,
+    wanted: list[str] | None = None,
 ) -> RunSummary:
     """What a cluster run's arrays left once all are done, with the manifest merge they leave to this.
-    planned: every recording the run was planned for, whose gates count too though none of its steps was submitted."""
+    planned and wanted: every recording and the steps (none: pipeline.run) the run was generated for, whose gates
+    count too where none of the steps submitted lies upstream of them."""
     layout = layout_for(config)
     _merge_manifest_fragments(layout, recording_ids)
     dag = build_dag(config, extractors or None)
     everyone = sorted({*recording_ids, *(planned or ())})
     survey = Survey(config, everyone)
-    waiting, _, _ = check_gates(config, dag, everyone, completed_on_disk(config, dag, everyone, survey), survey, keep_notes=False)
+    whole = build_dag(config, wanted or None)
+    waiting, _, _ = check_gates(config, whole, everyone, completed_on_disk(config, whole, everyone, survey), survey, keep_notes=False)
     database = JobDB(layout.job_db_path)
     counts = database.summary(execution_id)
     failed = {record.task_id for record in database.query(execution_id=execution_id) if record.status in ("failed", "cancelled")}

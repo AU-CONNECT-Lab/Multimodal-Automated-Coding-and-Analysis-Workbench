@@ -208,7 +208,8 @@ def generate(config: MacawConfig, hpc: HPCConfig, recording_ids: list[str], want
     for number, segment in enumerate(jobs.segments, start=1):
         _write(directory / f"segment_{number}.sh", segment_script(config, hpc, segment, f"{execution_id}, step {number} of {total}", run))
     steps = [name for segment in jobs.segments for name in segment.extractors]
-    _write(directory / "finish.sh", finish_script(hpc, steps, execution_id, [*run, "--planned", _quote(planned)]))
+    planned_steps = [part for name in wanted for part in ("--wanted", _quote(name))]
+    _write(directory / "finish.sh", finish_script(hpc, steps, execution_id, [*run, "--planned", _quote(planned), *planned_steps]))
     _write(directory / "submit.sh", submit_script(config, hpc, jobs.segments, mapping))
     jobs.directory = directory
     return jobs

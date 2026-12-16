@@ -223,8 +223,9 @@ def arrays(project, write_wav, monkeypatch):
 
 def test_the_arrays_run_each_recording_through_and_a_second_generate_finds_nothing(arrays, monkeypatch):
     assert "1  gpu  data_manage  prep.media" in arrays.generated and "2  cpu  " in arrays.generated
-    assert "the closing job also brings the analyses up to date" in arrays.generated
+    assert "the closing job also brings the analyses up to date, once every step finished and none waits" in arrays.generated
     assert (arrays.directory / slurm.PLANNED_NAME).read_text(encoding="utf-8") == "003\n004\n"
+    assert "--wanted prep.media --wanted segments.summary" in (arrays.directory / "finish.sh").read_text(encoding="utf-8")
     for number in (1, 2):
         for index in ("0", "1"):
             arrays.element(number, index)
@@ -264,19 +265,28 @@ def test_an_element_the_scheduler_stopped_counts_as_not_finished_and_the_analyse
     assert not (arrays.output_dir / "analysis" / "people.csv").exists()
 
 
-def test_the_closing_job_counts_who_waits_among_every_recording_planned(project, monkeypatch):
+@pytest.mark.parametrize(("wanted", "waits"), [(None, ["003"]), (["prep.media"], [])])
+def test_the_closing_job_counts_who_waits_among_every_recording_and_step_planned(project, monkeypatch, wanted, waits):
     seen = {}
 
+    # a gate is only seen where the graph handed over has it
     def check_gates(config, dag, recording_ids, finished=None, survey=None, keep_notes=True):
         seen["recordings"] = list(recording_ids)
-        return [runner_module.GateWait("003", "pose.review", "who is who")], set(), {}
+        found = [runner_module.GateWait("003", "text.review", "check the transcript")] if "text.review" in dag.nodes else []
+        return found, set(), {}
+
+    def task_states(config, dag, recording_ids, survey=None):
+        seen["states"] = set(dag.nodes)
+        return {}
 
     monkeypatch.setattr(runner_module, "check_gates", check_gates)
     monkeypatch.setattr(runner_module, "completed_on_disk", lambda *args, **kwargs: set())
-    monkeypatch.setattr(runner_module, "task_states", lambda *args, **kwargs: {})
-    # only 004 had steps to submit; 003 waits at a gate from an earlier run
-    summary = runner_module.finish(project.resolved(), ["004"], ["prep.media"], "x", ["003", "004"])
-    assert seen["recordings"] == ["003", "004"] and [wait.recording_id for wait in summary.waiting] == ["003"]
+    monkeypatch.setattr(runner_module, "task_states", task_states)
+    # only 004 had steps to submit, and only prep.media; 003 waits at a gate of the plan from an earlier run
+    summary = runner_module.finish(project.resolved(), ["004"], ["prep.media"], "x", ["003", "004"], wanted)
+    assert seen["recordings"] == ["003", "004"] and [wait.recording_id for wait in summary.waiting] == waits
+    # what did not finish is still told among the steps submitted
+    assert "text.asr" not in seen["states"]
 
 
 def test_prefetch_loads_each_model_once_into_the_shared_cache(project, monkeypatch):

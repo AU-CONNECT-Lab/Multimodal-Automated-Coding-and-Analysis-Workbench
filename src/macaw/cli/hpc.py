@@ -41,7 +41,7 @@ def generate(
     typer.echo(f"{len(jobs.recording_ids)} recording(s), one array element each")
     typer.echo(f"submit from a login node: bash {jobs.directory.as_posix()}/submit.sh")
     if resolved.analysis:
-        typer.echo("the closing job also brings the analyses up to date, once no step failed and none waits for a person")
+        typer.echo("the closing job also brings the analyses up to date, once every step finished and none waits for a person")
 
 
 def _echo_analyses(resolved, held: bool) -> None:
@@ -119,6 +119,7 @@ def finish(
     execution_id: str = typer.Option(..., "--execution-id"),
     extractor: list[str] = typer.Option(..., "--extractor", "-e"),
     planned: Path = typer.Option(..., "--planned"),
+    wanted: list[str] = typer.Option(None, "--wanted"),
 ) -> None:
     """The closing job: merges the feature manifest, lists what failed, did not finish and who waits for a person,
     and writes the QC pages."""
@@ -127,7 +128,7 @@ def finish(
 
     resolved = resolve_config(config)
     summary = runner.finish(
-        resolved, sorted(read_map(map_path)), list(extractor), execution_id, parse_recordings_input(str(planned))
+        resolved, sorted(read_map(map_path)), list(extractor), execution_id, parse_recordings_input(str(planned)), list(wanted or ())
     )
     write_stale_pages(resolved, sorted(read_map(map_path)))
     typer.echo(f"execution_id {execution_id}")
