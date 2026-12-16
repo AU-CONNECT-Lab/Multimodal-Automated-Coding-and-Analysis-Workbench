@@ -265,7 +265,7 @@ class PoseDetectExtractor(Extractor):
     not run the model again."""
 
     name = "pose.detect"
-    version = "0.2.0"
+    version = "0.2.1"
     scale = Scale.FRAME
     group = "pose"
     config_sections = (
@@ -423,7 +423,7 @@ class PoseExtractor(Extractor):
     needs no click while it never sees two people at once."""
 
     name = "pose.keypoints"
-    version = "0.13.0"
+    version = "0.13.1"
     scale = Scale.FRAME
     group = "pose"
     config_sections = ("pose", "setup.cameras", "setup.ignore")
