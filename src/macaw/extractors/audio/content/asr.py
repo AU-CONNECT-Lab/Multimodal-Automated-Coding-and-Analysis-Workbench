@@ -57,6 +57,8 @@ VOICE_PITCH_NAME = "voice_pitch.json"
 WORDS_NAME = "words.parquet"
 DROPPED_NAME = "dropped.parquet"
 BLEED_NAME = "bleed.parquet"
+# an optional column a backend's utterances may carry: True where the words do not spell the sentence and so lack its marks
+BARE_WORDS = "bare_words"
 
 # text cannot live in the long table, whose value column is a float, so the transcript is an
 # artifact and only the countable quantities derived from it become features
@@ -521,6 +523,30 @@ def _aligned_char(char: str) -> bool:
     return char == "'" or unicodedata.category(char)[0] in "LN"
 
 
+def spells(text: str, words: list[dict]) -> bool:
+    """Whether the words put together, spaces aside, are the text."""
+    return "".join("".join(str(word["word"]) for word in words).split()) == "".join(text.split())
+
+
+def bare_words_warnings(utterances: pd.DataFrame, recording_id: str, subject_id: str | None, offset_s: float) -> tuple[pd.DataFrame, list[QCWarning]]:
+    """The utterances without a backend's bare-words column, and a warning where it marks any."""
+    if BARE_WORDS not in utterances:
+        return utterances, []
+    bare = utterances[BARE_WORDS].fillna(False).astype(bool)
+    utterances = utterances.drop(columns=BARE_WORDS)
+    if not bare.any():
+        return utterances, []
+    first = float(utterances.loc[bare, "t_start"].min()) + offset_s
+    return utterances, [QCWarning(
+        check="asr_bare_words", recording_id=recording_id, subject_id=subject_id, severity="warn",
+        message=(
+            f"The words of {int(bare.sum())} of {len(bare)} sentence(s), the first at {first:.1f} s, could not be matched to the sentence "
+            "as recognised and stay as the aligner gave them, without punctuation. A line made of these words, as on a shared microphone "
+            "or where a line is cut, carries none, and counts that read punctuation, such as questions per minute, miss it."
+        ),
+    )]
+
+
 def word_counter(processor, spoken: str | None):
     """How many words the aligner made of a part of a piece, split as it splits them in that language."""
     from transformers.models.qwen3_asr.processing_qwen3_asr import LANGUAGE_CODE_TO_NAME
@@ -632,10 +658,11 @@ class Qwen3ASRBackend(ASRBackend):
                     "t_start": own[0]["t_start"] if own else start,
                     "t_end": own[-1]["t_end"] if own else end,
                     "text": sentence, "confidence": np.nan, "avg_logprob": np.nan, "no_speech_prob": np.nan, "language": spoken,
+                    BARE_WORDS: bool(own) and not spells(sentence, own),
                 })
                 words += [{"utterance_index": index, **word, "score": np.nan} for word in own]
         empty_rows, empty_words = _empty_parts()
-        return (pd.DataFrame(rows, columns=empty_rows.columns) if rows else empty_rows,
+        return (pd.DataFrame(rows, columns=[*empty_rows.columns, BARE_WORDS]) if rows else empty_rows,
                 pd.DataFrame(words, columns=empty_words.columns) if words else empty_words)
 
     def _recognise(self, samples: np.ndarray, pieces: list[tuple[float, float]], language: str | None) -> list[tuple[str, str | None]]:
@@ -1030,6 +1057,8 @@ class ASRExtractor(Extractor):
                 word_timestamps=cfg.word_timestamps,
             )
             utterances, words, outside = within_track(utterances, words, prep.duration_s)
+            utterances, bare = bare_words_warnings(utterances, recording.recording_id, subject.subject_id, prep.t_origin_s)
+            warnings += bare
             if len(outside):
                 self._keep_dropped(outside.assign(
                     subject_id=subject.subject_id, reason="outside track", detail=f"the prepared track ends at {prep.duration_s:.1f} s",
@@ -1365,7 +1394,8 @@ class SharedASRExtractor(Extractor):
             path, language=self.config.text.language, word_timestamps=True
         )
         utterances, words, outside = within_track(utterances, words, prep.duration_s)
-        warnings = [] if outside.empty else [
+        utterances, warnings = bare_words_warnings(utterances, rid, None, prep.t_origin_s)
+        warnings += [] if outside.empty else [
             QCWarning(
                 check="asr_outside_track", recording_id=rid, subject_id=None, severity="info",
                 message=f"{len(outside)} utterance(s) the backend returned lie outside the prepared track and were dropped.",

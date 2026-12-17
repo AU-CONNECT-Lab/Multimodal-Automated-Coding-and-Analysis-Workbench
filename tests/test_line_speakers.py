@@ -105,6 +105,24 @@ def test_what_the_recogniser_gave_past_the_shared_track_reaches_the_dropped_utte
     assert "late" in pd.concat(extractor._dropped)["text"].tolist()
     assert heard / SHARED_OUTSIDE_NAME in extractor.inputs_for(build_recording("003", config))
 
+def test_sentences_the_recogniser_left_in_bare_words_are_reported_and_not_kept_as_a_column(project, monkeypatch, tmp_path):
+    from macaw.extractors.audio.content.asr import BARE_WORDS, SharedASRExtractor
+
+    class Recogniser:
+        def transcribe(self, path, *, language, word_timestamps):
+            lines = pd.DataFrame({"utterance_index": [0, 1], "t_start": [1.0, 3.0], "t_end": [2.0, 4.0], "text": ["Hi.", "Ready?"],
+                                  "confidence": np.nan, "language": ["en"] * 2, BARE_WORDS: [False, True]})
+            return lines, pd.DataFrame(columns=["utterance_index", "t_start", "t_end", "word", "score"])
+
+    monkeypatch.setattr(ASRExtractor, "backend", lambda self: Recogniser())
+    monkeypatch.setattr(asr_module, "voice_pitch", lambda config, path, turns: {})
+    config = project.resolved()
+    result = SharedASRExtractor(config).run(build_recording("003", config), tmp_path)
+    bare = [warning for warning in result.warnings if warning.check == "asr_bare_words"]
+    assert len(bare) == 1 and "1 of 2 sentence(s), the first at 13.0 s" in bare[0].message
+    assert BARE_WORDS not in pd.read_parquet(result.artifacts[SHARED_UTTERANCES_NAME]).columns
+
+
 def macaw(project, *args):
     return CliRunner().invoke(app, [*args, "-c", str(project.config), "-r", "003", "--by", "ann"])
 

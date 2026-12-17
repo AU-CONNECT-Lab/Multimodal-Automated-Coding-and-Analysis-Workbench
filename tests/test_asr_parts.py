@@ -212,7 +212,7 @@ class TestKeptRecords:
         text = SimpleNamespace(diarization="per_track", crosstalk_margin_db=6.0, language="en", word_timestamps=False)
         extractor = ASRExtractor(SimpleNamespace(text=text))
         recording = SimpleNamespace(recording_id="r", subjects=[SimpleNamespace(subject_id="parent")])
-        prep = SimpleNamespace(duration_s=20.0, tracks={"parent": "p.wav"}, track_path=lambda subject: f"{subject}.wav")
+        prep = SimpleNamespace(duration_s=20.0, t_origin_s=0.0, tracks={"parent": "p.wav"}, track_path=lambda subject: f"{subject}.wav")
         warnings = []
         kept, _ = extractor._from_own_tracks(recording, prep, self.Recogniser(), warnings)
         assert kept["text"].tolist() == ["hi"]
@@ -224,6 +224,29 @@ class TestKeptRecords:
         assert checked[["utterance_index", "louder_by_db"]].values.tolist() == [[0, -9.0], [1, 8.0]]
         assert checked["dropped_as"].fillna("").tolist() == ["", "crosstalk"]
         assert {warning.check for warning in warnings} == {"asr_outside_track", "asr_crosstalk"}
+
+    def test_own_tracks_report_sentences_left_in_bare_words(self, monkeypatch):
+        from macaw.extractors.audio.content import asr as asr_module
+
+        class Recogniser(self.Recogniser):
+            def transcribe(self, path, *, language, word_timestamps):
+                utterances, words = super().transcribe(path, language=language, word_timestamps=word_timestamps)
+                return utterances.assign(**{asr_module.BARE_WORDS: [False, True, False]}), words
+
+        class Diarizer:
+            def attribute(self, segments, tracks, *, margin_db):
+                return segments.assign(is_crosstalk=False, louder_on=None, louder_by_db=np.nan)
+
+        monkeypatch.setattr(asr_module, "resolve_diarization", lambda recording, mode: Diarizer())
+        text = SimpleNamespace(diarization="per_track", crosstalk_margin_db=6.0, language="en", word_timestamps=True)
+        extractor = ASRExtractor(SimpleNamespace(text=text))
+        recording = SimpleNamespace(recording_id="r", subjects=[SimpleNamespace(subject_id="parent")])
+        prep = SimpleNamespace(duration_s=20.0, t_origin_s=5.0, tracks={"parent": "p.wav"}, track_path=lambda subject: f"{subject}.wav")
+        warnings = []
+        kept, _ = extractor._from_own_tracks(recording, prep, Recogniser(), warnings)
+        assert asr_module.BARE_WORDS not in kept.columns and kept["text"].tolist() == ["hi", "yes"]
+        bare = [warning for warning in warnings if warning.check == "asr_bare_words"]
+        assert [warning.subject_id for warning in bare] == ["parent"] and "1 of 2 sentence(s), the first at 9.0 s" in bare[0].message
 
     def test_the_room_check_joins_the_crosstalk_check(self):
         extractor = ASRExtractor(SimpleNamespace(text=SimpleNamespace()))

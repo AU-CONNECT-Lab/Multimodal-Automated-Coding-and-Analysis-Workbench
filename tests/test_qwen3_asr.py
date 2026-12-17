@@ -117,6 +117,18 @@ class TestTranscribe:
         split, _, _ = asr_module.split_by_voice(lines, words, turns, {"A": "A", "B": "B"})
         assert split[["subject_id", "text"]].values.tolist() == [["A", "Okay,"], ["B", "ready?"], ["B", "Yes!"]]
 
+    def test_sentences_whose_words_cannot_be_written_as_heard_are_marked(self, track, monkeypatch):
+        monkeypatch.setitem(sys.modules, ALIGNER_NAMES, SimpleNamespace(LANGUAGE_CODE_TO_NAME={"en": "English"}))
+        monkeypatch.setattr(asr_module, "speech_pieces", lambda samples, joined=True: [(1.0, 5.0)])
+        backend = Qwen3ASRBackend(None, device="cpu")
+        monkeypatch.setattr(backend, "_recognise", lambda samples, pieces, language: [("Ready? Okay then.", "en")])
+        # the aligner changed a word of the second sentence, so its words cannot be put back into it
+        monkeypatch.setattr(backend, "_align", lambda samples, pieces, heard, name: [[word("Ready", 1.0), word("OK", 2.0), word("then", 2.4)]])
+        backend._aligner = (SimpleNamespace(split_words_for_alignment=lambda text, language: text.split()), None)
+        lines, words = backend.transcribe(track, language="en", word_timestamps=True)
+        assert lines[["text", asr_module.BARE_WORDS]].values.tolist() == [["Ready?", False], ["Okay then.", True]]
+        assert words["word"].tolist() == ["Ready?", "OK", "then"]
+
     def test_without_word_times_each_stretch_of_speech_is_one_line(self, track, monkeypatch):
         stretches = [(1.0, 2.0), (25.0, 28.0)]
         monkeypatch.setattr(asr_module, "speech_pieces", lambda samples, joined=True: asr_module.joined_stretches(stretches) if joined else stretches)
@@ -149,6 +161,25 @@ class TestWordsAsWritten:
     def test_words_the_text_does_not_hold_in_order_stay_as_the_aligner_gave_them(self):
         assert self.forms("Hello there.", "there", "Hello") == ["there", "Hello"]
         assert self.forms("Hello there friend.", "Hello", "there") == ["Hello", "there"]
+
+    def test_words_spell_their_sentence_only_with_every_mark(self):
+        assert asr_module.spells("Well — said “hi”.", [word("Well —", 0.0), word("said", 0.0), word("“hi”.", 0.0)])
+        assert not asr_module.spells("Hello there.", [word("Hello", 0.0), word("there", 0.0)])
+
+
+class TestBareWordsWarning:
+    def test_counts_the_marked_sentences_and_gives_the_first_on_the_recording_clock(self):
+        utterances = pd.DataFrame({"t_start": [1.0, 4.0, 2.5], "text": ["a.", "b?", "c."], asr_module.BARE_WORDS: [False, True, True]})
+        kept, warnings = asr_module.bare_words_warnings(utterances, "r", "parent", 10.0)
+        assert asr_module.BARE_WORDS not in kept and kept["text"].tolist() == ["a.", "b?", "c."]
+        assert [(w.check, w.subject_id, w.severity) for w in warnings] == [("asr_bare_words", "parent", "warn")]
+        assert "2 of 3 sentence(s), the first at 12.5 s" in warnings[0].message
+
+    def test_nothing_marked_or_no_mark_at_all_says_nothing(self):
+        utterances = pd.DataFrame({"t_start": [1.0], "text": ["a."]})
+        assert asr_module.bare_words_warnings(utterances.assign(**{asr_module.BARE_WORDS: [False]}), "r", None, 0.0)[1] == []
+        kept, warnings = asr_module.bare_words_warnings(utterances, "r", None, 0.0)
+        assert warnings == [] and kept is utterances
 
 
 class TestTrackLanguage:
