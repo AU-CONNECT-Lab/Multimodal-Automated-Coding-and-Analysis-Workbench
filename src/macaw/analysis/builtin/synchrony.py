@@ -34,7 +34,7 @@ def synchrony(
     if win < 3 or lag >= win:
         raise MacawError(f"a window of {window_s:g} s at {rate_hz:g} Hz holds {win} samples; it needs at least 3 and more than the {lag} of max_lag_s")
     grid = Grid(win, lag, rate_hz, smooth_s, min_valid)
-    own = grid.series(data, series)
+    own = grid.series(data, series, check=True)
     # a named segment may lie where nothing was observed; the whole recording says whether the measure exists
     if not own and data.segment is None:
         raise MacawError(f"series {series}: the recording has no frames of a measure of that name")
@@ -57,11 +57,13 @@ class Grid:
         self.smooth = max(1, int(round(smooth_s * rate_hz)))
         self.lags = np.arange(-lag, lag + 1)
 
-    def series(self, data, name: str) -> dict[str, np.ndarray]:
+    def series(self, data, name: str, check: bool = False) -> dict[str, np.ndarray]:
         """Each person's series on a 1/rate_hz grid from the span's start, smoothed over the samples present; a step without a frame stays empty."""
         frames = data.features([name], scale="frame")
         if frames.empty or name not in frames.columns:
             return {}
+        if check:
+            self._check_rate(frames, name)
         length = int(np.floor((data.end_s - data.start_s) * self.rate_hz))
         steps = np.floor((frames["t_start"].to_numpy(dtype=float) - data.start_s) * self.rate_hz).astype(int)
         values = pd.to_numeric(frames[name], errors="coerce").to_numpy(dtype=float)
@@ -73,6 +75,19 @@ class Grid:
             line[means.index.to_numpy()] = means.to_numpy()
             out[str(person)] = self._smoothed(line)
         return out
+
+    def _check_rate(self, frames: pd.DataFrame, name: str) -> None:
+        gaps = [np.diff(np.unique(times.to_numpy(dtype=float))) for _, times in frames.groupby(frames["subject_id"].astype(str))["t_start"]]
+        gaps = np.concatenate(gaps) if gaps else np.array([])
+        if not len(gaps):
+            return
+        step = float(np.median(gaps))
+        filled = 1 / (step * self.rate_hz)
+        if filled < self.min_valid:
+            raise MacawError(
+                f"series {name} has a frame about every {step:.3g} s, so at rate_hz {self.rate_hz:g} only about {filled:.0%} of the steps "
+                f"hold one, below min_valid {self.min_valid:.0%}, and every window would be left out; set rate_hz to at most {1 / step:.3g}"
+            )
 
     def _smoothed(self, line: np.ndarray) -> np.ndarray:
         present = np.isfinite(line)
@@ -159,7 +174,7 @@ def _pair(a, b, grid: Grid, controls: int, rng, pool_a: dict, pool_b: dict) -> d
             null = np.nanmean(per[statistic][diagonal[None, :], orders], axis=1)
             out[f"{statistic}_shuffled_p"], out[f"{statistic}_shuffled_es"] = against(real[statistic], null)
         out["shuffles"] = int(len(orders))
-    null = _pseudo_null(pool_a, pool_b, grid, controls, rng)
+    null = _pseudo_null(pool_a, pool_b, grid, controls, rng, starts)
     if len(null):
         for statistic in STATISTICS:
             out[f"{statistic}_pseudo_p"], out[f"{statistic}_pseudo_es"] = against(real[statistic], null[statistic])
@@ -189,15 +204,15 @@ def _known(value) -> bool:
     return value is not None and not (isinstance(value, float) and np.isnan(value)) and value != ""
 
 
-def _pseudo_null(pool_a: dict, pool_b: dict, grid: Grid, controls: int, rng) -> dict[str, np.ndarray]:
-    """The statistics of pseudo pairs: one role from one family, the other from another, both other than the pair's own."""
+def _pseudo_null(pool_a: dict, pool_b: dict, grid: Grid, controls: int, rng, own: np.ndarray) -> dict[str, np.ndarray]:
+    """Pseudo pairs' statistics (each role from another family, the two families different) over those of the pair's windows they have."""
     combos = [(ra, rb) for ra, rb in itertools.product(sorted(pool_a), sorted(pool_b)) if ra != rb and pool_a[ra][0] != pool_b[rb][0]]
     if len(combos) > controls:
         combos = [combos[i] for i in sorted(rng.choice(len(combos), size=controls, replace=False))]
     values = {statistic: [] for statistic in STATISTICS}
     for ra, rb in combos:
         a, b = pool_a[ra][1], pool_b[rb][1]
-        starts = grid.starts(min(len(a), len(b)))
+        starts = own[own + grid.win + grid.lag <= min(len(a), len(b))]
         starts = starts[grid.valid(a, starts) & grid.valid(b, starts)]
         if not len(starts):
             continue
@@ -223,7 +238,8 @@ def _describe(data, series: str, window_s: float, max_lag_s: float, min_valid: f
         data.describe(f"{statistic}_shuffled_es", f"The pair's {said} less the shuffles' mean, over their standard deviation.")
         data.describe(f"{statistic}_pseudo_p", (
             f"Share of the pseudo pairs, counting the pair itself, whose {said} is at least the pair's: a person of subject_id's role "
-            "and one of subject_id_b's role from two other families, recorded in the same task (and, in a named segment, the same segment)."
+            "and one of subject_id_b's role from two other families, recorded in the same task (and, in a named segment, the same segment), "
+            "over those of the pair's windows both have."
         ))
         data.describe(f"{statistic}_pseudo_es", f"The pair's {said} less the pseudo pairs' mean, over their standard deviation.")
     data.describe("shuffles", "Shuffles of the windows the shuffled control drew; with n windows there are no more than about n!/e.", "count")
@@ -243,7 +259,7 @@ def _methods(settings: dict) -> str:
         "compared with two controls: the pair's windows shuffled against each other, every window of one person with another "
         f"window of the other (up to {settings['controls']} shuffles), which holds only where the task gives the two "
         "people no timing in common [ramseyer2011]; and pseudo pairs, a person of each role from two other families recorded in "
-        f"the same task (up to {settings['controls']}) [bernieri1988]. The p value was the share of the control values, the "
+        f"the same task (up to {settings['controls']}), over those of the pair's own windows both had [bernieri1988]. The p value was the share of the control values, the "
         "pair's own included, at or above the pair's, and the effect size the pair's value less their mean over their standard "
         "deviation."
     )

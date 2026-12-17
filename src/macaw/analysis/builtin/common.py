@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import itertools
-import math
 
 import numpy as np
 import pandas as pd
@@ -29,7 +28,7 @@ def derangements(n: int, most: int, rng: np.random.Generator) -> np.ndarray:
     """Orders of n items that leave none in its place: all of them where there are at most `most`, else `most` drawn."""
     if n < 2 or most < 1:
         return np.empty((0, n), dtype=int)
-    if round(math.factorial(n) / math.e) <= most:
+    if derangement_count(n, most) <= most:
         return np.array([p for p in itertools.permutations(range(n)) if all(p[i] != i for i in range(n))], dtype=int).reshape(-1, n)
     found: list[np.ndarray] = []
     while len(found) < most:
@@ -37,6 +36,16 @@ def derangements(n: int, most: int, rng: np.random.Generator) -> np.ndarray:
         if np.all(order != np.arange(n)):
             found.append(order)
     return np.array(found, dtype=int)
+
+
+def derangement_count(n: int, above: int) -> int:
+    """The number of orders of n items, n at least 1, that leave none in its place, counted only until it passes above."""
+    previous, count = 1, 0
+    for k in range(2, n + 1):
+        previous, count = count, (k - 1) * (count + previous)
+        if count > above:
+            return count
+    return count
 
 
 def events(data, of: str, tier: str | None, annotator: str | None) -> pd.DataFrame:

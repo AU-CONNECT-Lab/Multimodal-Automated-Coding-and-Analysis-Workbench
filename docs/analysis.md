@@ -27,7 +27,7 @@ analysis:
 : 30 s and 3 s.
 
 `rate_hz`, `smooth_s`
-: 10 Hz and 0.5 s; `smooth_s: 0` leaves the series unsmoothed.
+: 10 Hz and 0.5 s; `smooth_s: 0` leaves the series unsmoothed. `rate_hz` may not exceed the measure's own frame rate: the steps between its frames would stay empty and every window would be left out, so the analysis stops and says so.
 
 `min_valid`
 : 0.8, the share of a window's samples each series needs.
@@ -38,7 +38,7 @@ analysis:
 One row per two participants gives `windows`, the windows used; `mean_z`, the mean over lags and windows; `peak_z`, the mean over windows of each window's largest value (Boker et al., 2002); and `peak_lag_s`, the median lag of that largest value, positive where `subject_id_b` follows `subject_id`. Each of `mean_z` and `peak_z` is compared with two controls, each giving a p value (the share of control values, the pair's own included, at or above the pair's) and an effect size (the pair's value less the controls' mean, over their standard deviation):
 
 - *shuffled* (`_shuffled_p`, `_shuffled_es`, `shuffles`): the pair's own windows shuffled so that every window of one person meets another window of the other (Ramseyer & Tschacher, 2011). With n windows there are no more than about n!/e shuffles, so a short recording cannot reach a small p.
-- *pseudo* (`_pseudo_p`, `_pseudo_es`, `pseudo_pairs`): a person of `subject_id`'s role and a person of `subject_id_b`'s role from two other families, in recordings of the same task and, within a named segment, the same segment (Bernieri et al., 1988). The family is the recording's `group_id` and the task its `task`, as the recording folder pattern names them; a recording that names no family counts as a family of its own.
+- *pseudo* (`_pseudo_p`, `_pseudo_es`, `pseudo_pairs`): a person of `subject_id`'s role and a person of `subject_id_b`'s role from two other families, in recordings of the same task and, within a named segment, the same segment (Bernieri et al., 1988), over those of the pair's own windows that both of them have, so that the pair and the pseudo pairs are averaged over the same times. The family is the recording's `group_id` and the task its `task`, as the recording folder pattern names them; a recording that names no family counts as a family of its own.
 
 :::{important}
 The series has to measure each person alone: motion energy holds only where each person's region shows that person and nothing else that moves. The shuffled control holds only where the task gives the two people no timing in common. On a task that starts or proceeds the same way for everyone, windows matched in time are alike for that reason alone, and the shuffled control finds pairs synchronous more often than chance allows; the pseudo-pair control keeps this common timing in its pairs and holds there, but needs recordings of the same task from other families.

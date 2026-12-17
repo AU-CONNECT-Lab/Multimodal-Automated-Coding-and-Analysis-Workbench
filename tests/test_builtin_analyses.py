@@ -120,6 +120,34 @@ def test_synchrony_leaves_out_windows_a_series_mostly_lacks_and_counts_the_rest(
     assert table.loc["f2_play", "windows"] == 3
 
 
+def test_pseudo_pairs_are_averaged_over_the_pair_s_own_windows():
+    from macaw.analysis.builtin import synchrony as sync
+
+    rng = np.random.default_rng(3)
+    a, b = rng.normal(size=600), rng.normal(size=600)
+    grid = sync.Grid(100, 20, 10.0, 0.0, 0.8)
+    # the pair kept only its first and third windows
+    null = sync._pseudo_null({"r3": ("f3", a)}, {"r4": ("f4", b)}, grid, 10, np.random.default_rng(0), np.array([0, 200]))
+    assert null["mean_z"] == pytest.approx([rmea_mean_abs_z(a, b, 100, 20)[[0, 2]].mean()], abs=1e-9)
+
+
+def test_shuffles_are_drawn_for_a_pair_with_many_windows():
+    from macaw.analysis.builtin.common import derangements
+
+    assert derangements(200, 5, np.random.default_rng(0)).shape == (5, 200)
+    assert derangements(4, 1000, np.random.default_rng(0)).shape == (9, 4)
+
+
+def test_synchrony_stops_where_rate_hz_is_above_the_measure_s_frame_rate(families):
+    parent, child = families.series["f2_play"]
+    every = slice(None, None, 2)
+    write_frames(families.layout, "f2_play", {"parent": parent[every], "child": child[every]}, times=TIMES[every])
+    synchrony_entry(families)
+    outcome = analyze(families.path)[0]
+    assert [failure["recording_id"] for failure in outcome.failed] == ["f2_play"]
+    assert "frame about every 0.2 s" in outcome.failed[0]["error"] and "set rate_hz to at most 5" in outcome.failed[0]["error"]
+
+
 def test_synchrony_says_so_where_the_recording_has_no_such_measure(families):
     project = families
     project.settings("analysis:\n  - name: sync\n    method: synchrony\n    series: upper_body_speed\n")
