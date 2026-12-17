@@ -127,7 +127,7 @@ A few simple summaries per person complement the measures every run gives. Each 
 
 ### Questions and listed words
 
-Each person's sentences ending in a question mark are counted per minute (`questions_per_minute`). Sentences are cut after a full stop, question mark or exclamation mark followed by a space, so the count rests on the punctuation of the transcript: the recogniser's own, or that of the person who corrected it. On a shared microphone each person's lines are made of the recogniser's words; where the words of a sentence cannot be matched back to it, the lines made of them carry no punctuation, and the quality report says how many sentences this concerns.
+Each person's sentences ending in a question mark are counted per minute (`questions_per_minute`). Sentences are cut after a full stop, question mark or exclamation mark followed by a space, so the count rests on the punctuation of the transcript: the recogniser's own, or that of the person who corrected it. On a shared microphone each person's lines are made of the recogniser's words, and a sentence the voices split between two people is counted as the question of whoever said most of its words (on a tie, of the one who said its last word), so a word or two heard in the next speaker's voice does not move the question to them; where the words of a sentence cannot be matched back to it, the lines made of them carry no punctuation, and the quality report says how many sentences this concerns.
 
 Lists of words or phrases in the project folder, one entry per line, give the number of sentences per minute that hold at least one entry:
 

@@ -452,7 +452,7 @@ def transcript_file(path, spans):
     from macaw.extractors.audio.content.asr import TRANSCRIPT_SCHEMA
 
     rows = [{"recording_id": RID, "subject_id": "parent", "utterance_index": i, "t_start": a, "t_end": b, "text": "hi",
-             "n_words": 1, "confidence": 1.0, "avg_logprob": np.nan, "no_speech_prob": np.nan, "language": "en"}
+             "n_words": 1, "confidence": 1.0, "avg_logprob": np.nan, "no_speech_prob": np.nan, "language": "en", "shared_index": None}
             for i, (a, b) in enumerate(spans)]
     coerce_frame(pd.DataFrame(rows), TRANSCRIPT_SCHEMA, "transcript").to_parquet(path)
     return path
@@ -524,7 +524,7 @@ def two_person_transcript(path, spans):
     from macaw.extractors.audio.content.asr import TRANSCRIPT_SCHEMA
 
     rows = [{"recording_id": RID, "subject_id": subject, "utterance_index": i, "t_start": a, "t_end": b, "text": "hi",
-             "n_words": 1, "confidence": 1.0, "avg_logprob": np.nan, "no_speech_prob": np.nan, "language": "en"}
+             "n_words": 1, "confidence": 1.0, "avg_logprob": np.nan, "no_speech_prob": np.nan, "language": "en", "shared_index": None}
             for subject, items in spans.items() for i, (a, b) in enumerate(items)]
     coerce_frame(pd.DataFrame(rows), TRANSCRIPT_SCHEMA, "transcript").to_parquet(path)
     return path

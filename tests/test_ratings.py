@@ -151,7 +151,7 @@ def transcript_frame(talk, rid="r1"):
     for column in ("confidence", "avg_logprob", "no_speech_prob"):
         frame[column] = float("nan")
     frame["language"] = "en"
-    return frame[list(TRANSCRIPT_SCHEMA)]
+    return frame.reindex(columns=list(TRANSCRIPT_SCHEMA))
 
 
 def words_frame(talk, rid="r1"):

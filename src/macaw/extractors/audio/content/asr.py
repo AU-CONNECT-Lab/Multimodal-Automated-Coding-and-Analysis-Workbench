@@ -59,6 +59,7 @@ DROPPED_NAME = "dropped.parquet"
 BLEED_NAME = "bleed.parquet"
 # an optional column a backend's utterances may carry: True where the words do not spell the sentence and so lack its marks
 BARE_WORDS = "bare_words"
+SHARED_INDEX = "shared_index"
 
 # text cannot live in the long table, whose value column is a float, so the transcript is an
 # artifact and only the countable quantities derived from it become features
@@ -74,6 +75,8 @@ TRANSCRIPT_SCHEMA: dict[str, str] = {
     "avg_logprob": "float64",     # faster-whisper only
     "no_speech_prob": "float64",  # faster-whisper only
     "language": "string",
+    # on a shared microphone, the recogniser's utterance a voice's line was cut from; empty for any other line
+    SHARED_INDEX: "int64_nullable",
 }
 
 WORD_SCHEMA: dict[str, str] = {
@@ -760,7 +763,7 @@ def qwen3_key(config) -> str:
 @register_extractor
 class ASRExtractor(Extractor):
     name = "text.asr"
-    version = "0.14.0"
+    version = "0.15.0"
     scale = Scale.EVENT
     group = "text"
     config_sections = (
@@ -1338,7 +1341,7 @@ class SharedASRExtractor(Extractor):
     """Speech on a shared microphone recognised before anyone names the voices, so naming can read what each voice says."""
 
     name = SHARED_ASR
-    version = "0.5.0"
+    version = "0.6.0"
     scale = Scale.RECORDING
     group = "text"
     config_sections = (
@@ -1523,6 +1526,8 @@ def _keep_utterances(words: pd.DataFrame, utterances: pd.DataFrame) -> pd.DataFr
 
 
 def write_transcript(df: pd.DataFrame, path: Path) -> Path:
+    # only lines cut from a shared recogniser's utterance have one
+    df = df if SHARED_INDEX in df.columns else df.assign(**{SHARED_INDEX: pd.NA})
     return _io.write_file(df, Path(path), TRANSCRIPT_SCHEMA, "transcript")
 
 
@@ -1609,7 +1614,7 @@ def split_by_voice(
     one person's words inside a recogniser segment is one utterance. Words of people in elsewhere
     are left to their own microphone. Also returns the words, or without word times the segments, no named voice took,
     with the voice each fell in as label."""
-    columns = [column for column in utterances.columns if column not in {"utterance_index", "t_start", "t_end", "text", "confidence"}]
+    columns = [column for column in utterances.columns if column not in {"utterance_index", "t_start", "t_end", "text", "confidence", SHARED_INDEX}]
     if words.empty:
         # a backend without word times can only be split at its segments
         placed = assign_voices(utterances, turns)
@@ -1617,6 +1622,7 @@ def split_by_voice(
         unplaced = placed[placed["subject_id"].isna()].rename(columns={"text": "word"})
         placed = placed.drop(columns="label")
         kept = placed[placed["subject_id"].notna() & ~placed["subject_id"].isin(elsewhere)].copy()
+        kept[SHARED_INDEX] = kept["utterance_index"]
         kept["utterance_index"] = kept.sort_values("t_start").groupby("subject_id").cumcount()
         return kept, words.assign(subject_id=pd.Series(dtype="string")), unplaced
 
@@ -1640,10 +1646,11 @@ def split_by_voice(
             "t_end": float(part["t_end"].max()),
             "text": " ".join(part["word"].astype(str)),
             "confidence": float(part["score"].mean()) if part["score"].notna().any() else np.nan,
+            SHARED_INDEX: int(part["utterance_index"].iloc[0]),
             **{column: source[column] for column in columns},
         })
     # no word may be left for anyone to keep, as when every named voice has a microphone of its own
-    split = pd.DataFrame(rows, columns=["subject_id", "run", "t_start", "t_end", "text", "confidence", *columns])
+    split = pd.DataFrame(rows, columns=["subject_id", "run", "t_start", "t_end", "text", "confidence", SHARED_INDEX, *columns])
     split["utterance_index"] = split.groupby("subject_id").cumcount()
     index = split.set_index("run")["utterance_index"]
     placed["utterance_index"] = placed["run"].map(index)

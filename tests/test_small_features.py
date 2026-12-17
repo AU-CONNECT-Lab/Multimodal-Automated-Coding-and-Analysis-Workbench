@@ -41,6 +41,21 @@ class TestSentences:
         assert not any_phrase(tokenize("so very nervous, annoyedly"), phrases)
 
 
+def test_a_question_the_voices_split_is_asked_by_whoever_said_most_of_it():
+    from macaw.extractors.audio.content.features import questions_asked
+
+    lines = pd.DataFrame({
+        "subject_id": ["parent", "child", "child", "parent", "child", "parent", "child"],
+        "t_start": [0.0, 1.8, 5.0, 7.0, 8.0, 10.0, 10.5],
+        "t_end": [1.8, 3.0, 6.0, 8.0, 9.0, 10.5, 11.0],
+        # the child's "ready?" is the parent's question; a word each goes to whoever said the last
+        "text": ["Are you", "ready?", "Yes. Why?", "So what do we", "write? Okay.", "Done", "now?"],
+        "shared_index": pd.array([0, 0, pd.NA, 2, 2, 3, 3], dtype="Int64"),
+    })
+    assert questions_asked(lines) == {"parent": 2, "child": 2}
+    assert questions_asked(lines.drop(columns="shared_index")) == {"parent": 0, "child": 4}
+
+
 def run_text(monkeypatch, tmp_path, rows, **text):
     from macaw.turns import segmentation
 

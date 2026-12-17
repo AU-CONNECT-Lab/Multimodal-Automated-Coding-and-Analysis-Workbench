@@ -10,7 +10,7 @@ import pandas as pd
 from macaw.exceptions import BackendNotAvailableError, InputNotFoundError
 from macaw.extractors import register_extractor
 from macaw.extractors.audio.content.asr import (
-    TRANSCRIPT_NAME, ASRExtractor, load_transcript, resolve_device, transcript_saved,
+    SHARED_INDEX, TRANSCRIPT_NAME, ASRExtractor, load_transcript, resolve_device, transcript_saved,
 )
 from macaw.extractors.audio.content.diarization import OTHER
 from macaw.extractors.base import Extractor, ExtractorResult
@@ -45,13 +45,16 @@ _SPECS = {
     ),
     "questions_per_minute": (
         "Sentences this speaker ended with a question mark, per minute of the analysed part; it rests on the transcript's "
-        f"punctuation. {TIME_NOT_COUNTED}",
+        "punctuation. On a shared microphone a sentence split between voices is the question of whoever said most of its words, "
+        f"of the one who said its last word on a tie. {TIME_NOT_COUNTED}",
         "1/min",
     ),
 }
 # a sentence ends where . ! or ? is followed by a space; 3.5 does not end one
 _SENTENCE_END = re.compile(r"(?:(?<=[.!?])|(?<=[.!?][\"')\]]))\s+")
 _CLOSING = re.compile(r"[.!?\"')\]\s]*$")
+# a word after which _SENTENCE_END would cut
+_ENDS_SENTENCE = re.compile(r"[.!?][\"')\]]?$")
 
 # a row per change of speaker and its mean per pair, subject_id taking the floor from subject_id_b
 _OVERLAP_SPECS = {
@@ -116,7 +119,7 @@ _INSTALL = (
 @register_extractor
 class TextFeatureExtractor(Extractor):
     name = "text.features"
-    version = "0.7.0"
+    version = "0.8.0"
     scale = Scale.RECORDING
     group = "text"
     config_sections = (
@@ -219,6 +222,7 @@ class TextFeatureExtractor(Extractor):
         )
         lists = {name: read_phrases(path) for name, path in text.word_lists.items()}
         minutes = kept_seconds(cuts, *window) / 60.0
+        asked = questions_asked(transcript)
         frames = []
         for subject_id, spoken in transcript.groupby("subject_id", observed=True):
             tokens = [token for tokens in spoken["tokens"] for token in tokens]
@@ -233,7 +237,7 @@ class TextFeatureExtractor(Extractor):
                     "type_token_ratio": [type_token_ratio(tokens)],
                     "unigram_entropy_bits": [unigram_entropy(tokens)],
                     "first_use_share": [first.get(str(subject_id), np.nan)],
-                    "questions_per_minute": [_per_minute(sum(map(is_question, said)), minutes)],
+                    "questions_per_minute": [_per_minute(asked.get(str(subject_id), 0), minutes)],
                     **{
                         f"{name}_per_minute": [_per_minute(sum(any_phrase(tokenize(sentence), phrases) for sentence in said), minutes)]
                         for name, phrases in lists.items()
@@ -373,6 +377,27 @@ def sentences(text: str) -> list[str]:
 
 def is_question(sentence: str) -> bool:
     return "?" in _CLOSING.search(sentence).group(0)
+
+
+def questions_asked(transcript: pd.DataFrame) -> dict[str, int]:
+    """Sentences each person ended with a question mark; one a shared microphone's voices split is asked by whoever said most of its words."""
+    asked: dict[str, int] = {}
+    split = transcript[SHARED_INDEX].notna() if SHARED_INDEX in transcript.columns else pd.Series(False, index=transcript.index)
+    for subject_id, text in zip(transcript.loc[~split, "subject_id"], transcript.loc[~split, "text"].fillna("").astype(str)):
+        asked[str(subject_id)] = asked.get(str(subject_id), 0) + sum(map(is_question, sentences(text)))
+    for _, lines in (transcript[split].sort_values(["t_start", "t_end"], kind="stable").groupby(SHARED_INDEX, sort=False) if split.any() else ()):
+        words = [(str(who), word) for who, text in zip(lines["subject_id"], lines["text"].fillna("").astype(str)) for word in text.split()]
+        start = 0
+        for end, (_, word) in enumerate(words, start=1):
+            if end < len(words) and not _ENDS_SENTENCE.search(word):
+                continue
+            sentence, start = words[start:end], end
+            if is_question(" ".join(word for _, word in sentence)):
+                said = pd.Series([who for who, _ in sentence]).value_counts()
+                # on a tie, the one of them who spoke last
+                asker = next(who for who, _ in reversed(sentence) if said[who] == said.max())
+                asked[asker] = asked.get(asker, 0) + 1
+    return asked
 
 
 def read_phrases(path: Path) -> list[tuple[str, ...]]:

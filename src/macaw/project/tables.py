@@ -27,6 +27,7 @@ _TRANSCRIPT = {
     "avg_logprob": ("faster-whisper's mean log probability of the utterance's tokens.", None, "Empty with any other recogniser."),
     "no_speech_prob": ("faster-whisper's probability that the stretch holds no speech.", None, "Empty with any other recogniser."),
     "language": ("The language the utterance was recognised in.", None, "Empty where the recogniser gave none."),
+    "shared_index": ("On a shared microphone, the number of the recogniser's utterance the line was cut from: lines with the same number were one utterance, split between the voices that said its words.", None, "Empty where each line is an utterance of its own (a microphone per person, a corrected transcript)."),
     "louder_on": ("The other person's own microphone that was loudest over the utterance.", None, f"{_OWN_MIC}, and where there is one microphone."),
     "louder_by_db": (
         "How much louder the utterance was on that microphone than on the speaker's own, each measured against its own loud level; "

@@ -116,6 +116,8 @@ class TestTranscribe:
         turns = pd.DataFrame({"t_start": [0.5, 1.2], "t_end": [1.2, 4.0], "label": ["A", "B"]})
         split, _, _ = asr_module.split_by_voice(lines, words, turns, {"A": "A", "B": "B"})
         assert split[["subject_id", "text"]].values.tolist() == [["A", "Okay,"], ["B", "ready?"], ["B", "Yes!"]]
+        # the line of each voice says which of the recogniser's sentences it was cut from
+        assert split["shared_index"].tolist() == [0, 0, 1]
 
     def test_sentences_whose_words_cannot_be_written_as_heard_are_marked(self, track, monkeypatch):
         monkeypatch.setitem(sys.modules, ALIGNER_NAMES, SimpleNamespace(LANGUAGE_CODE_TO_NAME={"en": "English"}))

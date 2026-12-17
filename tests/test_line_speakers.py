@@ -77,7 +77,7 @@ def project(tmp_path, monkeypatch):
         {"recording_id": "003", "subject_id": None, "utterance_index": index, "t_start": start + 0.7 * k, "t_end": start + 0.7 * k + 0.5, "word": word, "score": 0.9}
         for index, (start, text) in enumerate(said) for k, word in enumerate(text.split())
     ])
-    write_transcript(utterances[list(TRANSCRIPT_SCHEMA)], heard / SHARED_UTTERANCES_NAME)
+    write_transcript(utterances, heard / SHARED_UTTERANCES_NAME)
     _io.write_file(words, heard / SHARED_WORDS_NAME, WORD_SCHEMA, "words")
     return SimpleNamespace(config=config, resolved=lambda: resolve_config(config), layout=layout, prep=prep)
 
