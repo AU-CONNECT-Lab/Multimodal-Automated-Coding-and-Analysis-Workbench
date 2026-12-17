@@ -48,8 +48,8 @@ def derangement_count(n: int, above: int) -> int:
     return count
 
 
-def events(data, of: str, tier: str | None, annotator: str | None) -> pd.DataFrame:
-    """Each stretch of talk or coded interval as subject_id, label, t_start, t_end in time order, those touching a cut left out."""
+def events(data, of: str, tier: str | None, annotator: str | None, touching: bool = False) -> pd.DataFrame:
+    """Each stretch of talk or coded interval as subject_id, label, t_start, t_end in time order, those touching a cut left out or, with touching, marked in touches_cut."""
     if of == "speech":
         if tier is not None or annotator is not None:
             raise MacawError("tier and annotator choose among codes; leave them out where of is speech")
@@ -71,12 +71,11 @@ def events(data, of: str, tier: str | None, annotator: str | None) -> pd.DataFra
         raise MacawError(f"of is speech or codes, not {of}")
     found = found[found["subject_id"].astype(str).isin(data.people)]
     found = found[["subject_id", "label", "t_start", "t_end"]].astype({"subject_id": str, "label": str, "t_start": float, "t_end": float})
-    if data.cuts and len(found):
-        starts, ends = found["t_start"].to_numpy(), found["t_end"].to_numpy()
-        touched = np.zeros(len(found), dtype=bool)
-        for a, b in data.cuts:
-            touched |= (starts < b) & (ends > a)
-        found = found[~touched]
+    starts, ends = found["t_start"].to_numpy(), found["t_end"].to_numpy()
+    touched = np.zeros(len(found), dtype=bool)
+    for a, b in data.cuts:
+        touched |= (starts < b) & (ends > a)
+    found = found.assign(touches_cut=touched) if touching else found[~touched]
     return found.sort_values(["t_start", "t_end", "label"], kind="stable").reset_index(drop=True)
 
 

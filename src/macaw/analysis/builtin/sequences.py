@@ -17,18 +17,23 @@ def lag_sequences(data, of: str = "speech", tier: str | None = None, annotator: 
         raise MacawError(f"lag {lag} has to be a whole number of events, 1 or more")
     if pause_s is not None and pause_s <= 0:
         raise MacawError(f"pause_s {pause_s:g} has to be above 0, or null for no pauses")
-    found = events(data, of, tier, annotator)
+    found = events(data, of, tier, annotator, touching=True)
     labels, runs = with_pauses(found, pause_s, runs_between_cuts(data, found["t_start"].to_numpy(dtype=float)))
     _describe_lags(data, of, pause_s)
     return lag_table(labels, runs, int(lag))
 
 
 def with_pauses(found: pd.DataFrame, pause_s: float | None, runs: np.ndarray) -> tuple[list[str], list[int]]:
-    """The events' labels in time order with a pause before each that follows pause_s of nothing, and each one's uncut stretch."""
+    """Event labels in time order, a pause before each after pause_s of nothing (an event touching a cut counts as something), and each one's uncut stretch."""
     labels, where = [], []
     busy_until, run_of = -np.inf, None
-    for label, start, end, run in zip(found["label"], found["t_start"], found["t_end"], runs):
-        if pause_s is not None and run == run_of and start - busy_until >= pause_s:
+    cut_until: dict[int, float] = {}
+    gone = found["touches_cut"].to_numpy(dtype=bool) if "touches_cut" in found.columns else np.zeros(len(found), dtype=bool)
+    for label, start, end, run, cut in zip(found["label"], found["t_start"], found["t_end"], runs, gone):
+        if cut:
+            cut_until[run] = max(cut_until.get(run, -np.inf), float(end))
+            continue
+        if pause_s is not None and run == run_of and start - max(busy_until, cut_until.get(run, -np.inf)) >= pause_s:
             labels.append(PAUSE)
             where.append(run)
         if run != run_of:

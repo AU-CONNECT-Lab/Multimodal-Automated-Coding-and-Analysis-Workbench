@@ -299,6 +299,15 @@ def test_lag_sequences_count_what_follows_with_pauses_and_never_across_a_cut():
     assert plain.loc[("child", "parent"), "adjusted_residual"] == pytest.approx((2 - expected) / np.sqrt(expected * (1 - n_g / n) * (1 - n_t / n)))
 
 
+def test_talk_running_into_a_cut_is_left_out_but_still_keeps_a_pause_from_being_read_while_it_lasts():
+    from macaw.analysis.builtin.sequences import lag_sequences
+
+    # the parent talks from 8 s into the cut at 20 s, while the child speaks twice
+    data = Fake(talk([("child", 5, 7), ("parent", 8, 25), ("child", 12, 13), ("parent", 40, 41)]), cuts=[(20, 30)])
+    table = lag_sequences(data)
+    assert "pause" not in set(table["given"]) and table.set_index(["given", "target"]).loc[("child", "child"), "count"] == table["count"].sum() == 1
+
+
 def test_a_pause_never_follows_a_pause_so_that_cell_is_ruled_out_of_the_expected_counts():
     from macaw.analysis.builtin.sequences import PAUSE, lag_table
 
