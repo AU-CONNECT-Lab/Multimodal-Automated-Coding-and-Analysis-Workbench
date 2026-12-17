@@ -74,7 +74,7 @@ For each two kinds of event, the table gives how often the `target` came `lag` e
 
 ### State transitions
 
-`method: state_transitions` reads the joint state of the participants in steps of `step_s` (0.5 s), as `data.sequence` gives it: who is speaking (`of: speech`), whose turn it is (`of: floor`) or each participant's code in a tier (`of: codes`). For each two joint states, the table gives how often one gave way to the other in the next step, staying in a state included, and the share of the steps out of the first state that went to the second. A step at least half cut out breaks the chain. The probabilities depend on `step_s`: the shorter the step, the more often a state follows itself.
+`method: state_transitions` reads the joint state of the participants in steps of `step_s` (0.5 s), as `data.sequence` gives it: who is speaking (`of: speech`), whose turn it is (`of: floor`) or each participant's code in a tier (`of: codes`, with `tier` and, where the tier has several coders, `annotator`; a participant with no code in the span is in the state `none`, so the states are named alike in every recording). For each two joint states, the table gives how often one gave way to the other in the next step, staying in a state included, and the share of the steps out of the first state that went to the second. A step at least half cut out breaks the chain. The probabilities depend on `step_s`: the shorter the step, the more often a state follows itself.
 
 ## Writing an analysis
 

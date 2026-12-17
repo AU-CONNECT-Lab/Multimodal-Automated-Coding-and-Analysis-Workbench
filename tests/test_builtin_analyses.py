@@ -318,6 +318,27 @@ def test_a_pause_never_follows_a_pause_so_that_cell_is_ruled_out_of_the_expected
     assert "fitted with that cell ruled out" in said[1] and "ruled out" not in said[2]
 
 
+def test_state_transitions_of_codes_name_each_participant_and_read_one_coder():
+    from macaw.analysis.builtin.sequences import state_transitions
+    from macaw.store.sequence import to_state_sequence
+
+    codes = pd.DataFrame(
+        [("child", "affect", "ann", 0.0, 1.0, "pos"), ("child", "affect", "model", 0.0, 2.0, "neg")],
+        columns=["subject_id", "tier", "annotator", "t_start", "t_end", "label"],
+    ).assign(abstained=False)
+
+    class Coded(Fake):
+        def sequence(self, of, step_s, tier=None, annotator=None):
+            return to_state_sequence(self.codes(tier, annotator).assign(recording_id="r"), step_s=step_s, t_start=self.start_s, t_end=self.end_s, cuts=self.cuts)
+
+    with pytest.raises(Exception, match="give annotator"):
+        state_transitions(Coded(codes=codes, end_s=2.0), of="codes", tier="affect")
+    # the parent was never coded here: still a participant, in state none, under the same names as anywhere else
+    table = state_transitions(Coded(codes=codes, end_s=2.0), of="codes", tier="affect", annotator="ann").set_index(["from_state", "to_state"])
+    assert table.loc[("child=pos; parent=none", "child=none; parent=none"), "count"] == 1
+    assert table["count"].sum() == 3
+
+
 def test_state_transitions_count_joint_states_step_to_step():
     from macaw.analysis.builtin.sequences import state_transitions
 

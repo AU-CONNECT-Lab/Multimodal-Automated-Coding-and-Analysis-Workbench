@@ -111,9 +111,31 @@ def yules_q(table: np.ndarray, expected: np.ndarray) -> np.ndarray:
 def state_transitions(data, of: str = "speech", step_s: float = 0.5, tier: str | None = None, annotator: str | None = None):
     if of == "codes" and tier is None:
         raise MacawError("of codes needs a tier: the tier whose codes make the states")
+    if of == "codes":
+        coders = sorted(data.codes(tier, annotator)["annotator"].dropna().astype(str).unique())
+        if len(coders) > 1:
+            raise MacawError(f"tier {tier} has codes by {', '.join(coders)}; give annotator, the coder whose codes make the states")
     sequence = data.sequence(of, step_s, tier, annotator)
+    if of == "codes":
+        sequence = by_person(sequence, data, step_s)
     _describe_states(data, of, step_s)
     return transition_table(sequence, step_s)
+
+
+def by_person(sequence: pd.DataFrame, data, step_s: float) -> pd.DataFrame:
+    """A tier's series named by participant, one never coded in the span all none but where a stretch was cut out."""
+    from macaw.store.sequence import EMPTY_STATE, cut_cells, state_grid
+
+    if len(sequence):
+        sequence = sequence.assign(series=sequence["series"].astype(str).str.split("|").str[0])
+        sequence = sequence[sequence["series"].isin(data.people)]
+    grid = state_grid(data.start_s, data.end_s, step_s)
+    hidden = cut_cells(data.start_s, step_s, len(grid), data.cuts)
+    filler = [
+        pd.DataFrame({"series": person, "t": grid, "state": [None if cut else EMPTY_STATE for cut in hidden]})
+        for person in data.people if sequence.empty or person not in set(sequence["series"])
+    ]
+    return pd.concat([sequence, *filler], ignore_index=True) if filler else sequence
 
 
 def transition_table(sequence: pd.DataFrame, step_s: float) -> pd.DataFrame:
