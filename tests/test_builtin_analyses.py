@@ -290,10 +290,32 @@ def test_lag_sequences_count_what_follows_with_pauses_and_never_across_a_cut():
     assert table.loc[("child", "pause"), "count"] == 1 and table.loc[("pause", "parent"), "count"] == 1
     assert table["transitions"].iloc[0] == 5 and table.loc[("parent", "child"), "probability"] == pytest.approx(1.0)
     assert table.loc[("parent", "child"), "yules_q"] == pytest.approx(1.0)
-    n_g, n_t, n = 2, 2, 5
+    plain = lag_sequences(data, pause_s=None).set_index(["given", "target"])
+    assert plain.loc[("child", "parent"), "count"] == 2
+    # without a pause nothing is ruled out, and the residual is the adjusted residual of the independence model
+    n_g, n_t, n = 2, 2, 4
     expected = n_g * n_t / n
-    assert table.loc[("parent", "child"), "adjusted_residual"] == pytest.approx((2 - expected) / np.sqrt(expected * (1 - n_g / n) * (1 - n_t / n)))
-    assert lag_sequences(data, pause_s=None).set_index(["given", "target"]).loc[("child", "parent"), "count"] == 2
+    assert plain.loc[("child", "parent"), "expected"] == pytest.approx(expected)
+    assert plain.loc[("child", "parent"), "adjusted_residual"] == pytest.approx((2 - expected) / np.sqrt(expected * (1 - n_g / n) * (1 - n_t / n)))
+
+
+def test_a_pause_never_follows_a_pause_so_that_cell_is_ruled_out_of_the_expected_counts():
+    from macaw.analysis.builtin.sequences import PAUSE, lag_table
+
+    labels = "A B pause A A B pause B A pause A B B A pause B B A A pause A B A B pause A A".split()
+    table = lag_table(labels, [0] * len(labels), 1).set_index(["given", "target"])
+    # the fitted counts and standardized Pearson residuals of the Poisson model of rows and columns without that cell
+    assert table.loc[(PAUSE, PAUSE), "expected"] == 0 and np.isnan(table.loc[(PAUSE, PAUSE), "adjusted_residual"])
+    assert table.loc[(PAUSE, "A"), "expected"] == pytest.approx(3.3) and table.loc[("A", "A"), "expected"] == pytest.approx(4.235)
+    assert table.loc[(PAUSE, "A"), "adjusted_residual"] == pytest.approx(0.6865714, abs=1e-6)
+    assert table.loc[("A", "B"), "adjusted_residual"] == pytest.approx(1.3054806, abs=1e-6)
+    assert table.groupby(level="given")["expected"].sum().to_dict() == pytest.approx(table.groupby(level="given")["count"].sum().to_dict())
+    # at lag 2 a pause may follow a pause
+    assert lag_table(labels, [0] * len(labels), 2).set_index(["given", "target"]).loc[(PAUSE, PAUSE), "expected"] > 0
+    from macaw.qc.boilerplate import _analysis
+
+    said = {lag: _analysis({"name": "seq", "method": "lag_sequences", "settings": {"lag": lag}, "recordings": 3, "segmented": False}) for lag in (1, 2)}
+    assert "fitted with that cell ruled out" in said[1] and "ruled out" not in said[2]
 
 
 def test_state_transitions_count_joint_states_step_to_step():

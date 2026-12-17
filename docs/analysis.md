@@ -70,7 +70,7 @@ One row per direction gives `bids`, the bids whose next `window_s` could be obse
 
 `method: lag_sequences` is a lag sequential analysis (Bakeman & Quera, 2011) of events in the order they start: each stretch of talk, named by its speaker (`of: speech`), or each coded interval of one tier, named by its participant and code (`of: codes`, with `tier` and, where the tier has several coders, `annotator`). Where nothing goes on for `pause_s` or longer (2 s; `null` for none), a `pause` event is placed between the events, as in measures of reciprocal vocal contingency, so that two utterances far apart in time are not read as one following the other. No sequence crosses a stretch cut out.
 
-For each two kinds of event, the table gives how often the `target` came `lag` events after the `given` one (`lag` 1 by default), the conditional probability, the count expected were the two unrelated, the adjusted residual, read as a z score, and Yule's Q.
+For each two kinds of event, the table gives how often the `target` came `lag` events after the `given` one (`lag` 1 by default), the conditional probability, the count expected were the two unrelated, the adjusted residual, read as a z score, and Yule's Q. A pause comes only before an event, so at lag 1 a pause never follows a pause; that cell is ruled out, the expected counts are fitted without it by iterative proportional fitting (quasi-independence; Bakeman & Quera, 2011), the adjusted residuals are the standardized residuals of that fit, and Yule's Q is taken relative to the odds ratio the expected counts give. Without pauses, or at a larger lag, these are the usual expected counts, adjusted residuals and Yule's Q.
 
 ### State transitions
 

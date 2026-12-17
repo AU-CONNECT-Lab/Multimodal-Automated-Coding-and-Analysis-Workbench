@@ -50,13 +50,16 @@ def lag_table(labels: list[str], runs: list[int], lag: int) -> pd.DataFrame:
     table = counts.to_numpy(dtype=float)
     total = table.sum()
     given, target = table.sum(axis=1, keepdims=True), table.sum(axis=0, keepdims=True)
-    expected = given * target / total
+    # a pause comes only before an event, so one never follows the next
+    zero = np.zeros(table.shape, dtype=bool)
+    if lag == 1 and PAUSE in names:
+        zero[names.index(PAUSE), names.index(PAUSE)] = True
+    expected = quasi_independence(table, zero)
     with np.errstate(invalid="ignore", divide="ignore"):
         probability = np.where(given > 0, table / given, np.nan)
-        residual = (table - expected) / np.sqrt(expected * (1 - given / total) * (1 - target / total))
-        a, b, c = table, given - table, target - table
-        d = total - given - target + table
-        q = (a * d - b * c) / (a * d + b * c)
+        residual = (table - expected) / np.sqrt(expected * np.clip(1 - leverage(expected, zero), 0.0, None))
+        residual[zero] = np.nan
+        q = yules_q(table, expected)
     grid = np.meshgrid(np.arange(len(names)), np.arange(len(names)), indexing="ij")
     return pd.DataFrame({
         "given": [names[i] for i in grid[0].ravel()], "target": [names[j] for j in grid[1].ravel()], "lag": lag,
@@ -64,6 +67,45 @@ def lag_table(labels: list[str], runs: list[int], lag: int) -> pd.DataFrame:
         "target_count": np.broadcast_to(target, table.shape).ravel().astype(int), "transitions": int(total),
         "probability": probability.ravel(), "expected": expected.ravel(), "adjusted_residual": residual.ravel(), "yules_q": q.ravel(),
     })
+
+
+def quasi_independence(table: np.ndarray, zero: np.ndarray, sweeps: int = 1000) -> np.ndarray:
+    """Expected counts keeping the row and column totals with none in the cells ruled out, by iterative proportional fitting."""
+    rows, columns = table.sum(axis=1), table.sum(axis=0)
+    expected = (~zero).astype(float)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        for _ in range(sweeps):
+            expected *= np.where(expected.sum(axis=1) > 0, rows / expected.sum(axis=1), 0.0)[:, None]
+            expected *= np.where(expected.sum(axis=0) > 0, columns / expected.sum(axis=0), 0.0)[None, :]
+            if np.allclose(expected.sum(axis=1), rows, rtol=0.0, atol=1e-9 * max(1.0, table.sum())):
+                break
+    return expected
+
+
+def leverage(expected: np.ndarray, zero: np.ndarray) -> np.ndarray:
+    """Each cell's leverage in the log-linear model of rows and columns fitted to the cells that can occur."""
+    cells = np.argwhere(~zero & (expected > 0))
+    design = np.zeros((len(cells), sum(expected.shape)))
+    design[np.arange(len(cells)), cells[:, 0]] = 1.0
+    design[np.arange(len(cells)), expected.shape[0] + cells[:, 1]] = 1.0
+    weight = expected[cells[:, 0], cells[:, 1]]
+    inverse = np.linalg.pinv(design.T @ (weight[:, None] * design))
+    out = np.zeros(expected.shape)
+    out[cells[:, 0], cells[:, 1]] = weight * np.einsum("ij,jk,ik->i", design, inverse, design)
+    return out
+
+
+def yules_q(table: np.ndarray, expected: np.ndarray) -> np.ndarray:
+    """Yule's Q of each cell's 2 x 2 table, its odds ratio taken over that of the expected counts, which is 1 where no cell is ruled out."""
+    def two_by_two(counts):
+        given, target, total = counts.sum(axis=1, keepdims=True), counts.sum(axis=0, keepdims=True), counts.sum()
+        return counts, given - counts, target - counts, total - given - target + counts
+
+    a, b, c, d = two_by_two(table)
+    ea, eb, ec, ed = two_by_two(expected)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        odds, chance = a * d * eb * ec, b * c * ea * ed
+        return np.where(ea > 0, (odds - chance) / (odds + chance), np.nan)
 
 
 def state_transitions(data, of: str = "speech", step_s: float = 0.5, tier: str | None = None, annotator: str | None = None):
@@ -104,9 +146,18 @@ def _describe_lags(data, of: str, pause_s: float | None) -> None:
     data.describe("target_count", "Transitions ending in the target.", "count")
     data.describe("transitions", "All transitions of the span at this lag.", "count")
     data.describe("probability", "count over given_count: the probability of the target lag events after the given one.")
-    data.describe("expected", "given_count times target_count over transitions: the count were the two unrelated.", "count")
-    data.describe("adjusted_residual", "count less expected over its standard error, read as a z score: above 1.96 the target follows the given event more often than chance at p < .05.")
-    data.describe("yules_q", "Yule's Q of the 2 x 2 table of given or not against target or not, from -1 to 1; 0 where the two are unrelated.")
+    data.describe("expected", (
+        "The count were the two unrelated: given_count times target_count over transitions, except at lag 1 with pauses, where a "
+        "pause cannot follow a pause and the counts are fitted with that cell ruled out (quasi-independence)."
+    ), "count")
+    data.describe("adjusted_residual", (
+        "count less expected over its standard error, the standardized residual of the model behind expected, read as a z score: "
+        "above 1.96 the target follows the given event more often than chance at p < .05. Empty for a pause after a pause at lag 1."
+    ))
+    data.describe("yules_q", (
+        "Yule's Q of the 2 x 2 table of given or not against target or not, from -1 to 1, its odds ratio taken over that of the "
+        "expected counts (1 except at lag 1 with pauses); 0 where the two are unrelated."
+    ))
 
 
 def _describe_states(data, of: str, step_s: float) -> None:
@@ -126,6 +177,12 @@ def _lag_methods(settings: dict) -> str:
         f"A lag sequential analysis [bakeman2011] was run on {what}, in the order they started{pause}, no sequence crossing a "
         f"stretch cut out: for each two kinds of event, the count of the second coming {settings['lag']} event"
         f"{'' if settings['lag'] == 1 else 's'} after the first, its conditional probability, its adjusted residual and Yule's Q."
+        + (
+            " As a pause could not follow a pause, the expected counts were fitted with that cell ruled out by iterative proportional "
+            "fitting (quasi-independence) [bakeman2011], the adjusted residuals were the standardized residuals of that fit, and "
+            "Yule's Q was taken relative to the odds ratio of the expected counts."
+            if settings["lag"] == 1 and settings.get("pause_s") is not None else ""
+        )
     )
 
 
