@@ -226,6 +226,21 @@ def test_an_answer_starts_within_the_window_before_the_bidder_speaks_again_and_o
     # the parent's talk before the cut cannot be followed through it
     cut = Fake(talk([("parent", 76, 77)]), cuts=[(80, 90)])
     assert responses(cut).set_index("subject_id").loc["child", "unobserved"] == 1
+    # a window not watched whole is left out answered or not, so the rate is not of the answered ones only
+    for near in ([("child", 96, 97), ("parent", 98, 99)], [("parent", 76, 77), ("child", 78, 79)]):
+        rows = responses(Fake(talk(near), cuts=[(80, 90)])).set_index("subject_id_b")
+        bidder = near[0][0]
+        assert (rows.loc[bidder, "bids"], rows.loc[bidder, "unobserved"], rows.loc[bidder, "responded"]) == (0, 1, 0)
+
+
+def test_a_code_without_length_is_answered_like_any_other():
+    from macaw.analysis.builtin.responses import responses
+
+    codes = pd.DataFrame(
+        [("child", "bids", 10, 10, "points"), ("parent", "bids", 11, 12, "names")], columns=["subject_id", "tier", "t_start", "t_end", "label"],
+    ).assign(annotator="ann", abstained=False)
+    row = responses(Fake(codes=codes), of="codes", tier="bids").set_index("subject_id").loc["parent"]
+    assert (row["bids"], row["responded"], row["latency_median_s"]) == (1, 1, 1.0)
 
 
 def test_responses_read_one_coder_s_codes_of_a_tier():

@@ -41,15 +41,14 @@ def answered(bids: pd.DataFrame, answers: pd.DataFrame, window_s: float, data) -
     sorted_starts = starts[order]
     latencies, censored = [], 0
     for start, end in zip(starts, ends):
-        again = sorted_starts[np.searchsorted(sorted_starts, end, side="left"):]
+        # a bid without length does not start again where it starts
+        again = sorted_starts[np.searchsorted(sorted_starts, end, side="right" if end <= start else "left"):]
         limit = min(end + window_s, again[0] if len(again) else np.inf)
-        hit = (their_starts >= start) & (their_starts <= limit) & (their_ends > end)
-        if hit.any():
-            latencies.append(float(their_starts[hit].min() - end))
-        elif unobserved(data, end, limit):
+        if unobserved(data, end, limit):
             censored += 1
-        else:
-            latencies.append(np.nan)
+            continue
+        hit = (their_starts >= start) & (their_starts <= limit) & (their_ends > end)
+        latencies.append(float(their_starts[hit].min() - end) if hit.any() else np.nan)
     return np.asarray(latencies, dtype=float), censored
 
 
