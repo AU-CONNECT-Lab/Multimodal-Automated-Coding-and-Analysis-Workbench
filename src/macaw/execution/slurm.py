@@ -207,9 +207,8 @@ def generate(config: MacawConfig, hpc: HPCConfig, recording_ids: list[str], want
     total = len(jobs.segments)
     for number, segment in enumerate(jobs.segments, start=1):
         _write(directory / f"segment_{number}.sh", segment_script(config, hpc, segment, f"{execution_id}, step {number} of {total}", run))
-    steps = [name for segment in jobs.segments for name in segment.extractors]
     planned_steps = [part for name in wanted for part in ("--wanted", _quote(name))]
-    _write(directory / "finish.sh", finish_script(hpc, steps, execution_id, [*run, "--planned", _quote(planned), *planned_steps]))
+    _write(directory / "finish.sh", finish_script(hpc, execution_id, [*run, "--planned", _quote(planned), *planned_steps]))
     _write(directory / "submit.sh", submit_script(config, hpc, jobs.segments, mapping))
     jobs.directory = directory
     return jobs
@@ -252,9 +251,9 @@ def segment_script(config: MacawConfig, hpc: HPCConfig, segment: Segment, commen
     return "\n".join(lines) + "\n"
 
 
-def finish_script(hpc: HPCConfig, steps: list[str], execution_id: str, run: list[str]) -> str:
+def finish_script(hpc: HPCConfig, execution_id: str, run: list[str]) -> str:
     lines = _preamble(hpc, f"{execution_id}: merges what the arrays wrote and lists what is left")
-    lines.append(" ".join(["python -m macaw hpc finish", *run, *(f"-e {name}" for name in steps)]))
+    lines.append(" ".join(["python -m macaw hpc finish", *run]))
     return "\n".join(lines) + "\n"
 
 

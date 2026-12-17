@@ -117,7 +117,6 @@ def finish(
     config: Path = typer.Option(..., "--config", "-c"),
     map_path: Path = typer.Option(..., "--map"),
     execution_id: str = typer.Option(..., "--execution-id"),
-    extractor: list[str] = typer.Option(..., "--extractor", "-e"),
     planned: Path = typer.Option(..., "--planned"),
     wanted: list[str] = typer.Option(None, "--wanted"),
 ) -> None:
@@ -128,7 +127,7 @@ def finish(
 
     resolved = resolve_config(config)
     summary = runner.finish(
-        resolved, sorted(read_map(map_path)), list(extractor), execution_id, parse_recordings_input(str(planned)), list(wanted or ())
+        resolved, sorted(read_map(map_path)), execution_id, parse_recordings_input(str(planned)), list(wanted or ())
     )
     write_stale_pages(resolved, sorted(read_map(map_path)))
     typer.echo(f"execution_id {execution_id}")
@@ -138,7 +137,8 @@ def finish(
     if summary.unfinished:
         typer.echo(
             f"not finished ({len(summary.unfinished)} step(s)): stopped by the scheduler (a time or memory limit, scancel), "
-            "never started, or left to run by a change made while the arrays ran; the array logs in logs/ say which:"
+            "never started, left out of the jobs (coding.judge with a model reached over the internet: run it where the model can be reached), "
+            "or left to run by a change made while the arrays ran; the array logs in logs/ say which:"
         )
         steps: dict[str, list[str]] = {}
         for task in summary.unfinished:

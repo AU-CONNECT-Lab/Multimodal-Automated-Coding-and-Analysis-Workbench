@@ -265,8 +265,8 @@ def test_an_element_the_scheduler_stopped_counts_as_not_finished_and_the_analyse
     assert not (arrays.output_dir / "analysis" / "people.csv").exists()
 
 
-@pytest.mark.parametrize(("wanted", "waits"), [(None, ["003"]), (["prep.media"], [])])
-def test_the_closing_job_counts_who_waits_among_every_recording_and_step_planned(project, monkeypatch, wanted, waits):
+@pytest.mark.parametrize(("wanted", "waits", "unfinished"), [(None, ["003"], ["004:text.asr"]), (["prep.media"], [], [])])
+def test_the_closing_job_counts_who_waits_and_what_is_left_among_every_recording_and_step_planned(project, monkeypatch, wanted, waits, unfinished):
     seen = {}
 
     # a gate is only seen where the graph handed over has it
@@ -275,18 +275,17 @@ def test_the_closing_job_counts_who_waits_among_every_recording_and_step_planned
         found = [runner_module.GateWait("003", "text.review", "check the transcript")] if "text.review" in dag.nodes else []
         return found, set(), {}
 
+    # a step of the plan never submitted, as a judge whose model the compute nodes cannot reach
     def task_states(config, dag, recording_ids, survey=None):
-        seen["states"] = set(dag.nodes)
-        return {}
+        return {"004:text.asr": "new"} if "text.asr" in dag.nodes else {}
 
     monkeypatch.setattr(runner_module, "check_gates", check_gates)
     monkeypatch.setattr(runner_module, "completed_on_disk", lambda *args, **kwargs: set())
     monkeypatch.setattr(runner_module, "task_states", task_states)
     # only 004 had steps to submit, and only prep.media; 003 waits at a gate of the plan from an earlier run
-    summary = runner_module.finish(project.resolved(), ["004"], ["prep.media"], "x", ["003", "004"], wanted)
+    summary = runner_module.finish(project.resolved(), ["004"], "x", ["003", "004"], wanted)
     assert seen["recordings"] == ["003", "004"] and [wait.recording_id for wait in summary.waiting] == waits
-    # what did not finish is still told among the steps submitted
-    assert "text.asr" not in seen["states"]
+    assert summary.unfinished == unfinished
 
 
 def test_prefetch_loads_each_model_once_into_the_shared_cache(project, monkeypatch):
